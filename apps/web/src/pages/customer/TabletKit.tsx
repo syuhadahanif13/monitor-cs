@@ -18,7 +18,7 @@ import {
   type Transaction,
 } from '@rajaemas/shared';
 import type { useCounterLive } from '../../api';
-import { CamPanel, TimbangProses } from '../../components/ui';
+import { CamPanel } from '../../components/ui';
 import { AirReveal, XrfReveal } from '../../components/customer';
 
 /** Labels of the numbered step bar per kind of transaction. */
@@ -154,6 +154,17 @@ export function RincianTabel({ tx, phase, aktifId }: { tx: Transaction; phase: P
 }
 
 type Live = ReturnType<typeof useCounterLive>;
+
+/** The scale's own number as it changes, for the customer (no officer instructions). */
+function BeratLangsung({ live }: { live: Live }) {
+  const r = live.weighing ? live.scale : live.scaleLive;
+  return (
+    <div className="badge">
+      <small>{live.weighing ? (r?.stable ? '● STABIL' : '● MENIMBANG…') : r?.value != null ? '● TIMBANGAN' : 'Menunggu emas ditaruh'}</small>
+      {r?.value != null && <b>{gram(r.value)}</b>}
+    </div>
+  );
+}
 type Tahap = 'foto' | 'timbang' | 'air' | 'xrf';
 
 /** "Tahapan pemeriksaan" (photo, scale, XRF, water scale) of the item being checked + the panel of one stage. */
@@ -205,17 +216,18 @@ export function TahapanPemeriksaan({ tx, live, phase, item }: { tx: Transaction;
             Langsung · {label}
           </span>
           {aktif === 'foto' && <CamPanel src={p.foto ?? live.frames.baki} live={p.foto ? undefined : { feed: live.feed, cam: 'baki' }} empty="Menunggu foto emas" />}
+          {/* the scale is shown live from its camera, as on the CS console; only the water scale is an animation */}
           {aktif === 'timbang' &&
-            (live.weighing ? (
-              <TimbangProses />
-            ) : p.berat != null ? (
-              <CamPanel src={p.beratFoto ?? undefined} empty="Kamera timbangan">
+            (p.berat != null && !live.weighing ? (
+              <CamPanel src={p.beratFoto ?? live.frames.timbangan} live={p.beratFoto ? undefined : { feed: live.feed, cam: 'timbangan' }} empty="Kamera timbangan">
                 <div className="badge">
                   <b>{gram(p.berat)}</b>
                 </div>
               </CamPanel>
             ) : (
-              <CamPanel empty="Kamera timbangan" />
+              <CamPanel src={live.frames.timbangan} live={{ feed: live.feed, cam: 'timbangan' }} empty="Menunggu gambar kamera timbangan">
+                <BeratLangsung live={live} />
+              </CamPanel>
             ))}
           {aktif === 'air' && (
             <AirReveal cek={tx.jenis === 'cek'} item={item} phase={phase} live={live.airLive} feed={live.frames.air ? live.feed : undefined} running={airJalan} since={live.airRun?.startedAt} />

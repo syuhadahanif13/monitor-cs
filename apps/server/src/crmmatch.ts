@@ -9,7 +9,7 @@ const STOP = new Set(['RAJA', 'EMAS', 'INDONESIA', 'OUTLET', 'KOTA', 'KAB', 'KAB
   'JL', 'JALAN', 'NO', 'NOMOR', 'LT', 'LANTAI', 'BLOK', 'RT', 'RW', 'DAN', 'THE', 'UNIT', 'RAYA', 'DKI', 'PROVINSI', 'DAERAH', 'KHUSUS', 'IBUKOTA']);
 const ALIAS: Record<string, string> = { MAL: 'MALL', PLASA: 'PLAZA', JAKSEL: 'SELATAN', JAKTIM: 'TIMUR', JAKBAR: 'BARAT', JAKUT: 'UTARA', JAKPUS: 'PUSAT', TANGSEL: 'TANGERANG' };
 
-function words(s: string | null | undefined) {
+export function words(s: string | null | undefined) {
   const toks = String(s ?? '')
     .toUpperCase()
     .replace(/[^A-Z0-9]+/g, ' ')

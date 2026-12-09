@@ -113,6 +113,26 @@ test('foto latih: simpan, cocokkan dengan catatan CS, cek admin pusat, unduh', {
   assert.equal(karatAcuan({ ...fase, acuan: { sumber: 'air', id: manual.json().air.id } }), 18);
   assert.equal(karatAcuan({ ...fase, airs: [{ ...manual.json().air, karat: null }], acuan: { sumber: 'air', id: manual.json().air.id } }), 18);
 
+  // Result from the water scale's cable: the proof photo is the edge camera when the result came in, not when CS saved it
+  const { EventEmitter } = await import('node:events');
+  const { joinAgent } = await import('./realtime.ts');
+  const edge = Object.assign(new EventEmitter(), { readyState: 1, OPEN: 1, send() {}, close() {} });
+  joinAgent(counter.id, edge as any);
+  const kirimEdge = (m: object) => edge.emit('message', Buffer.from(JSON.stringify(m)));
+  const gambar = (t: string) => ({ type: 'frame', cam: 'air', data: Buffer.from(t).toString('base64') });
+  kirimEdge(gambar('layar-saat-hasil-keluar'));
+  kirimEdge({ type: 'air_device', reading: { kadar: 75.5, karat: 18, densitas: 15.6 } });
+  kirimEdge(gambar('layar-sesudahnya'));
+  const alat = await call('cs', 'POST', `/api/items/${item.id}/air`, { phase: 'awal', from: 'device' });
+  assert.equal(alat.statusCode, 200, alat.body);
+  assert.equal(alat.json().air.sumber, 'rs232');
+  const { rows } = await pool.query(`SELECT awal_air FROM items WHERE id = $1`, [item.id]);
+  const rel = rows[0].awal_air.at(-1).foto as string;
+  assert.ok(rel.startsWith('air/'), rel);
+  const fsp = await import('node:fs/promises');
+  assert.equal((await fsp.readFile(`${process.env.STORAGE_DIR}/${rel}`)).toString(), 'layar-saat-hasil-keluar');
+  edge.emit('close');
+
   for (const role of ['cs', 'admin']) for (const u of ['/api/admin/latih-air', '/api/admin/latih-air.tar']) assert.equal((await call(role, 'GET', u)).statusCode, 403);
   const list = (await call('superadmin', 'GET', '/api/admin/latih-air?status=belum')).json();
   assert.ok(list.rows.some((r: any) => r.id === ids[2] && r.label.layar === 'hi' && r.url.startsWith('/files/latih-air/')));

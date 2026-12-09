@@ -15,7 +15,7 @@ for (const k of ['WA_DIAL_URL', 'WA_DIAL_PASSWORD', 'WA_WEBHOOK_URL', 'AI_API_KE
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
 test('grup finance & promo tablet', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE_URL belum diatur' }, async (t) => {
-  const { applySchema, one, pool } = await import('./db.ts');
+  const { applySchema, one, pool, q } = await import('./db.ts');
   const { hashPin } = await import('./auth.ts');
   const { routes } = await import('./routes.ts');
   const Fastify = (await import('fastify')).default;
@@ -73,6 +73,34 @@ test('grup finance & promo tablet', { skip: TEST_DATABASE_URL ? false : 'TEST_DA
   // Branch A is held by a group with a finance account: finance pusat no longer sees it, only the rest.
   const tP = await lihat(finPusat);
   assert.ok(!tP.includes(a.tx) && tP.includes(b.tx));
+
+  // Cash payout: CS's at the counter, so not on Finance's to-do list while the counter still serves it. CS closed
+  // the service without recording it: Finance's to settle, marked as left behind.
+  const tunai = await one(
+    `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, jenis, step, status, total, pembayaran, hs_validated_at)
+     SELECT $1, t.branch_id, t.counter_id, t.staff_id, '{"nama":"UJI TUNAI"}', 2000000, 'jual', 'pembayaran', 'menunggu_pembayaran', 500000, '{"metode":"tunai"}', now()
+       FROM transactions t WHERE t.id = $2 RETURNING id, counter_id`,
+    [`FG/TUNAI/${x}`, b.tx],
+  );
+  await q('UPDATE counters SET active_tx_id = $1 WHERE id = $2', [tunai.id, tunai.counter_id]);
+  assert.ok(!(await lihat(finPusat)).includes(tunai.id), 'tunai masih dilayani CS di counter');
+  await q('UPDATE counters SET active_tx_id = NULL WHERE id = $1', [tunai.counter_id]);
+  const perlu = (await call(finPusat, 'GET', '/api/finance/tx?status=menunggu_pembayaran')).body;
+  assert.equal(perlu.rows.find((r: any) => r.id === tunai.id)?.tunai_ditinggal, true, 'CS menutup layanan: tampil untuk finance');
+  assert.equal((await call(finPusat, 'POST', `/api/finance/tx/${tunai.id}/paid`, {})).status, 200);
+  assert.ok(!(await lihat(finPusat)).includes(tunai.id));
+
+  // Demo transaction waiting for a payout: hidden from the list, but counted so the page can say so.
+  const demoTx = await one(
+    `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, jenis, step, status, total, pembayaran, hs_validated_at, demo)
+     SELECT $1, t.branch_id, t.counter_id, t.staff_id, '{"nama":"UJI DEMO"}', 2000000, 'jual', 'pembayaran', 'menunggu_pembayaran', 700000, '{"metode":"transfer"}', now(), true
+       FROM transactions t WHERE t.id = $2 RETURNING id`,
+    [`FG/DEMO/${x}`, b.tx],
+  );
+  const tanpaDemo = (await call(finPusat, 'GET', '/api/finance/tx?status=menunggu_pembayaran')).body;
+  assert.ok(!tanpaDemo.rows.some((r: any) => r.id === demoTx.id) && tanpaDemo.demoPerlu >= 1);
+  const denganDemo = (await call(finPusat, 'GET', '/api/finance/tx?status=menunggu_pembayaran&demo=1')).body;
+  assert.ok(denganDemo.rows.some((r: any) => r.id === demoTx.id) && denganDemo.demoPerlu === 0);
   assert.equal((await call(finPusat, 'POST', `/api/finance/tx/${a.tx}/paid`, {})).status, 404);
   assert.ok(!((await call(finPusat, 'GET', '/api/finance/branches')).body as any[]).some((r) => r.id === a.id));
   assert.ok((await call(finPusat, 'GET', '/api/finance/tx')).body.dipegangGrup >= 1);

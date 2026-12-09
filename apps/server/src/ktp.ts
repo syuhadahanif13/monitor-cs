@@ -198,7 +198,7 @@ Balas HANYA JSON: {"nik":"3201010101010001"}. Jika tidak terbaca, {"nik":null}.`
  * Second try for the NIK only: the photo enlarged, sharpened and in grey (small digits on a light-blue, patterned card),
  * and the AI asked for nothing else.
  */
-async function readNikWithAi(image: Buffer): Promise<string | null> {
+async function readNikWithAi(image: Buffer, signal?: AbortSignal): Promise<string | null> {
   if (!ai) return null;
   try {
     const sharp = (await import('sharp')).default;
@@ -220,12 +220,12 @@ async function readNikWithAi(image: Buffer): Promise<string | null> {
           ],
         },
       ],
-    });
+    }, { signal });
     if (res.stop_reason === 'refusal') return null;
     const text = res.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
     return cleanNik((JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) as { nik?: unknown }).nik);
   } catch (err) {
-    console.warn('[ktp] gagal membaca ulang NIK dengan AI', err instanceof Error ? err.message : err);
+    if (!signal?.aborted) console.warn('[ktp] gagal membaca ulang NIK dengan AI', err instanceof Error ? err.message : err);
     return null;
   }
 }
@@ -389,27 +389,44 @@ export async function readIdDoc(jenis: 'sim' | 'paspor', image: Buffer, mime: st
 
 /**
  * KTP photo → NIK, name, date of birth, address. api.co.id OCR first; when it has no NIK that fits the card,
- * the AI reads the card too, and when still no NIK, the AI reads the NIK alone from an enlarged, sharpened copy.
- * Fields are combined from every read. A suggestion: CS checks the values against the card.
+ * the AI reads the whole card and, at the same time, the NIK alone from an enlarged, sharpened copy (the
+ * NIK-only read is stopped when the whole-card read already has a NIK that fits). Fields are combined from
+ * every read. A suggestion: CS checks the values against the card.
  */
 export async function readKtp(image: Buffer, mime: string): Promise<KtpData> {
+  const mulai = performance.now();
+  const ms: Record<string, number> = {};
+  const catat = (hasil: KtpData, jalur: string) => {
+    ms.total = Math.round(performance.now() - mulai);
+    console.info(`[ktp] dibaca dalam ${ms.total} ms (${jalur})`, JSON.stringify({ ms, nik: !!hasil.nik, sumber: hasil.source }));
+    return hasil;
+  };
   let note: string | undefined;
   let ocr: KtpData | null = null;
   if (env.idvApiKey) {
+    const t = performance.now();
     const r = await ocrApiCoId(image, mime);
+    ms.ocr = Math.round(performance.now() - t);
     if ('error' in r) note = `OCR KTP: ${r.error}`;
     else {
       ocr = r;
-      if (r.nik && nikWajar(r.nik) && nikCocokTgl(r.nik, r.tglLahir)) return r;
+      if (r.nik && nikWajar(r.nik) && nikCocokTgl(r.nik, r.tglLahir)) return catat(r, 'OCR');
       if (!r.nik) note = 'OCR KTP tidak menemukan NIK';
     }
   }
-  const viaAi = await readWithAi(image, mime);
-  let hasil = gabungKtp([ocr, viaAi]);
-  if (!hasil.nik || !nikWajar(hasil.nik) || !nikCocokTgl(hasil.nik, hasil.tglLahir)) {
-    const ulang = await readNikWithAi(image);
-    if (ulang) hasil = gabungKtp([ocr, viaAi], [ulang]);
-  }
-  if (!hasil.nik && !hasil.nama) return { ...EMPTY, note };
-  return { ...hasil, note: hasil.note ?? (hasil.nik ? undefined : note ?? 'NIK tidak terbaca — ketik dari kartu') };
+  const t = performance.now();
+  const henti = new AbortController();
+  const nikPas = (r: KtpData | null) => !!r?.nik && nikWajar(r.nik) && nikCocokTgl(r.nik, r.tglLahir ?? ocr?.tglLahir ?? null);
+  const [viaAi, ulang] = await Promise.all([
+    readWithAi(image, mime).then((r) => {
+      ms.ai = Math.round(performance.now() - t);
+      // the whole-card read already has a NIK that fits: the NIK-only read is not needed
+      if (nikPas(r)) henti.abort();
+      return r;
+    }),
+    readNikWithAi(image, henti.signal).then((r) => ((ms.aiNik = Math.round(performance.now() - t)), r)),
+  ]);
+  const hasil = gabungKtp([ocr, viaAi], ulang ? [ulang] : []);
+  if (!hasil.nik && !hasil.nama) return catat({ ...EMPTY, note }, 'tidak terbaca');
+  return catat({ ...hasil, note: hasil.note ?? (hasil.nik ? undefined : note ?? 'NIK tidak terbaca — ketik dari kartu') }, 'AI');
 }

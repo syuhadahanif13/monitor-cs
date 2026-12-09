@@ -45,7 +45,7 @@ import {
 import { api, fmtTime, getToken, setToken, useCounterLive, type AntrianCall, type UnassignedXrf } from '../../api';
 import { ELEMENT_NAMES } from '../../components/customer';
 import { CamPanel, CheckSlider, RunClock, ItemTable, Qr, RekeningBadge, ScaleBadge, StepBar, TopBar, scaleSourceText, useToast } from '../../components/ui';
-import { DeviceVideo, captureJpeg, captureJpegTunggu, useVideoDevices } from '../../components/deviceCam';
+import { DeviceVideo, ambilBingkai, captureJpeg, captureJpegTunggu, kecilkanGambar, useVideoDevices } from '../../components/deviceCam';
 import { BeliDone, BeliItems } from './Beli';
 import { TtdCs } from '../../components/TtdCs';
 import { FotoProfil } from '../../components/FotoProfil';
@@ -641,6 +641,7 @@ function NewTx({
   const [deviceId, setDeviceId] = useState(localStorage.getItem('re_ktp_cam') ?? '');
   const { devices, error: camError } = useVideoDevices(source === 'device');
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const kameraRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [idv, setIdv] = useState<IdvState | null>(null);
   const [idvBusy, setIdvBusy] = useState(false);
@@ -699,7 +700,11 @@ function NewTx({
 
   /** The picture just taken, shown at once while the server stores and reads it. */
   const [pratinjau, setPratinjau] = useState<string | null>(null);
-  async function readKtp(body: { fromCamera?: boolean; image?: string; mentah?: boolean }, foto?: string | null) {
+  /**
+   * Sends the photo to be read. `mentah`: the full-resolution original (device camera), sent after the reading
+   * so CS does not wait for its upload.
+   */
+  async function readKtp(body: { fromCamera?: boolean; image?: string }, foto?: string | null, mentah?: () => string | null) {
     if (foto) setPratinjau(foto);
     setBusy(true);
     setNote('');
@@ -709,7 +714,7 @@ function NewTx({
     try {
       const r = await api<{
         ref: string;
-        preview: string;
+        preview?: string;
         nik?: string | null;
         nomor?: string | null;
         kewarganegaraan?: string | null;
@@ -720,9 +725,16 @@ function NewTx({
         kota?: string | null;
         source: string | null;
         note?: string;
-      }>(`/api/counters/${counterId}/ktp`, { body: { ...body, jenis: idJenis } });
+      }>(`/api/counters/${counterId}/ktp`, { body: { ...body, jenis: idJenis, pratinjau: !body.image } });
       const detik = ((performance.now() - mulai) / 1000).toLocaleString('id-ID', { maximumFractionDigits: 1 });
-      setKtp({ ref: r.ref, preview: r.preview });
+      setKtp({ ref: r.ref, preview: r.preview ?? body.image ?? '' });
+      if (mentah) {
+        // after the screen has shown the result: encoding a 4K picture takes a moment on a tablet
+        setTimeout(() => {
+          const image = mentah();
+          if (image) api(`/api/counters/${counterId}/ktp-mentah`, { body: { ktpRef: r.ref, image } }).catch((e) => console.warn('foto mentah KTP gagal dikirim', e));
+        }, 300);
+      }
       setPratinjau(null);
       setC((prev) => ({
         ...prev,
@@ -846,7 +858,12 @@ function NewTx({
           {source === 'device' && (
             <>
               {camError ? (
-                <div className="error">{camError}</div>
+                <>
+                  <div className="error">{camError}</div>
+                  <button className="btn sm" style={{ marginTop: 10 }} disabled={busy} onClick={() => kameraRef.current?.click()}>
+                    📷 Buka aplikasi kamera tablet
+                  </button>
+                </>
               ) : (
                 <>
                   {devices.length > 0 && <DeviceVideo deviceId={deviceId} videoRef={videoRef} />}
@@ -873,7 +890,7 @@ function NewTx({
                     style={{ marginTop: 10 }}
                     disabled={busy || devices.length === 0}
                     onClick={async () => {
-                      // full camera resolution: the server keeps this original (foto mentah) next to the compressed copy
+                      // full camera resolution is kept by the server as foto mentah, sent after the reading copy
                       setNote('Mengambil gambar…');
                       // a small copy first, on screen at once; the full-size picture is made after it is painted
                       const cepat = await captureJpegTunggu(() => videoRef.current, 960, 0.7);
@@ -881,12 +898,17 @@ function NewTx({
                         setPratinjau(cepat);
                         await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
                       }
-                      const img = cepat && captureJpeg(videoRef.current, Infinity, 0.85);
-                      if (img) readKtp({ image: img, mentah: true }, cepat);
+                      // one frame: a copy sized for reading goes now, the full-resolution original after the reading
+                      const bingkai = cepat ? ambilBingkai(videoRef.current) : null;
+                      const img = bingkai?.salin(2000, 0.88) ?? (cepat && captureJpeg(videoRef.current, 2000, 0.88));
+                      if (img) readKtp({ image: img }, cepat, bingkai ? () => bingkai.salin(Infinity, 0.85) : undefined);
                       else setNote('Kamera belum menampilkan gambar. Tunggu sampai gambar kamera muncul di atas, pilih kamera lain, atau unggah file.');
                     }}
                   >
                     📷 {ktp ? 'Foto ulang' : `Ambil foto ${docLabel}`}
+                  </button>
+                  <button className="btn ghost sm" style={{ marginTop: 10, marginLeft: 8 }} disabled={busy} onClick={() => kameraRef.current?.click()}>
+                    Pakai aplikasi kamera tablet
                   </button>
                 </>
               )}
@@ -898,6 +920,22 @@ function NewTx({
               Pilih foto {docLabel} (JPG/PNG)
             </button>
           )}
+          {/* the device's own camera app: works where the in-page camera cannot open (some tablets' WebView) */}
+          <input
+            ref={kameraRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              if (f) {
+                const img = await kecilkanGambar(await fileToDataUrl(f));
+                await readKtp({ image: img }, img);
+              }
+              e.target.value = '';
+            }}
+          />
           <input
             ref={fileRef}
             type="file"
@@ -906,7 +944,7 @@ function NewTx({
             onChange={async (e) => {
               const f = e.target.files?.[0];
               if (f) {
-                const img = await fileToDataUrl(f);
+                const img = await kecilkanGambar(await fileToDataUrl(f));
                 await readKtp({ image: img }, img);
               }
               e.target.value = '';
@@ -1431,7 +1469,7 @@ function GoldPhoto({
   phase: Phase;
   saved: string | null;
   live: ReturnType<typeof useCounterLive>;
-  run: (fn: () => Promise<unknown>, ok?: string) => void;
+  run: (fn: () => Promise<unknown>, ok?: string) => Promise<void> | void;
 }) {
   const [source, setSource] = useState<KtpSource>((localStorage.getItem('re_photo_src') as KtpSource) || 'baki');
   const [deviceId, setDeviceId] = useState(localStorage.getItem('re_photo_cam') ?? '');
@@ -1445,11 +1483,37 @@ function GoldPhoto({
     setSource(k);
     localStorage.setItem('re_photo_src', k);
   };
-  const save = (image?: string, mentah = false) =>
-    run(() => api(`/api/items/${itemId}/photo`, { body: { phase, image, mentah } }), 'Foto emas disimpan — tampil di tablet pelanggan');
+  // the picture just taken, on screen at once while it is saved; the saved photo takes over after that
+  const [pratinjau, setPratinjau] = useState<string | null>(null);
+  const [menyimpan, setMenyimpan] = useState(false);
+  useEffect(() => setPratinjau(null), [itemId, phase, saved]);
+  const save = async (image?: string, mentah = false, tampil?: string | null) => {
+    setPratinjau(tampil ?? image ?? null);
+    setMenyimpan(true);
+    let gagal = false;
+    await run(async () => {
+      try {
+        await api(`/api/items/${itemId}/photo`, { body: { phase, image, mentah } });
+      } catch (e) {
+        gagal = true;
+        throw e;
+      }
+    }, 'Foto emas disimpan — tampil di tablet pelanggan');
+    setMenyimpan(false);
+    if (gagal) setPratinjau(null);
+  };
+  const hasil = pratinjau ?? saved;
 
   return (
     <>
+      {hasil && (
+        <div className="foto-hasil">
+          <a href={saved ?? undefined} target="_blank" rel="noreferrer" className="ktp-pratinjau">
+            <img src={hasil} alt="Foto emas" />
+            <span className={menyimpan ? 'ktp-membaca' : 'foto-hasil-tanda'}>{menyimpan ? 'Menyimpan foto…' : '✓ Foto tersimpan · tampil di tablet pelanggan'}</span>
+          </a>
+        </div>
+      )}
       {source === 'baki' && <CamPanel src={live.frames.baki} live={{ feed: live.feed, cam: 'baki' }} empty="Kamera baki belum mengirim gambar" />}
       {source === 'device' &&
         (camError ? (
@@ -1477,7 +1541,6 @@ function GoldPhoto({
             )}
           </>
         ))}
-      {source === 'file' && saved && <img src={saved} alt="Foto emas" style={{ width: '100%', borderRadius: 12, maxHeight: 260, objectFit: 'contain', background: '#17110f' }} />}
       <div className="chips photo-src" style={{ marginTop: 12 }}>
         {(
           [
@@ -1493,21 +1556,21 @@ function GoldPhoto({
       </div>
       <div className="row" style={{ marginTop: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         {source === 'baki' && (
-          <button className="btn sm" disabled={!live.frames.baki} onClick={() => save()}>
-            📷 Ambil foto
+          <button className="btn sm" disabled={!live.frames.baki || menyimpan} onClick={() => save(undefined, false, live.feed.latest.baki ?? live.frames.baki)}>
+            📷 {hasil ? 'Foto ulang' : 'Ambil foto'}
           </button>
         )}
         {source === 'device' && (
           <button
             className="btn sm"
-            disabled={devices.length === 0}
+            disabled={devices.length === 0 || menyimpan}
             onClick={async () => {
               const img = await captureJpegTunggu(() => videoRef.current, Infinity, 0.85);
-              if (img) save(img, true);
+              if (img) void save(img, true);
               else alert('Kamera belum menampilkan gambar. Tunggu sampai gambar kamera muncul, pilih kamera lain, atau unggah file.');
             }}
           >
-            📷 Ambil foto
+            📷 {hasil ? 'Foto ulang' : 'Ambil foto'}
           </button>
         )}
         {source === 'file' && (
@@ -1522,15 +1585,10 @@ function GoldPhoto({
           hidden
           onChange={async (e) => {
             const f = e.target.files?.[0];
-            if (f) save(await fileToDataUrl(f));
+            if (f) void save(await fileToDataUrl(f));
             e.target.value = '';
           }}
         />
-        {saved && (
-          <a href={saved} target="_blank" style={{ fontSize: 13 }}>
-            lihat foto tersimpan
-          </a>
-        )}
       </div>
     </>
   );

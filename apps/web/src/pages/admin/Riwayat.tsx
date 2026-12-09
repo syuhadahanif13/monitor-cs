@@ -10,6 +10,7 @@ interface Row {
   id: string;
   no: string;
   status: TxStatus;
+  demo?: boolean;
   rating: number | null;
   step: string;
   nama: string;
@@ -278,6 +279,11 @@ export default function Riwayat() {
                   <td data-label="Petugas">{r.staff}</td>
                   <td data-label="Status">
                     <span className={`pill ${r.status === 'lunas' || r.status === 'dicek' ? 'ok' : r.status === 'batal' ? 'bad' : 'live'}`}>{STATUS_LABEL[r.status] ?? r.status}</span>
+                    {r.demo && (
+                      <span className="pill" style={{ marginLeft: 4 }} title="Transaksi akun demo: tidak masuk Perlu dibayar Finance kecuali transaksi demo ditampilkan">
+                        Demo
+                      </span>
+                    )}
                     {r.invalid_at && (
                       <div style={{ marginTop: 4 }} title={r.invalid_alasan ?? ''}>
                         <span className="pill bad">Tidak berlaku</span>

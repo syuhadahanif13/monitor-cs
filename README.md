@@ -85,7 +85,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 | **CS / petugas** | Ya | Konsol transaksi (jual & beli LM), timbang, foto, XRF, timbangan air, pilih pengukuran untuk harga, bayar tunai, riwayat |
 | **Finance pusat** (`finance`) | Ya → langsung ke `/finance` | Pembayaran transfer ke penjual di **semua cabang**: unggah bukti, batalkan status dibayar (dengan alasan). Setiap pembayaran mencatat petugas finance yang melakukannya. Hanya admin pusat yang bisa membuat akun finance |
 | **Checker emas** (`checker`) | Ya → langsung ke `/checker` | Melihat emas yang dibeli cabangnya dan mencetak label termal |
-| **Head Store** (`headstore`) | Ya → langsung ke `/headstore` | Kepala toko cabang. Memeriksa setiap transaksi jual cabangnya setelah pelanggan menandatangani BAST (hasil timbang & kadar awal → final, foto, identitas, rekening tujuan), lalu **Validasi** (naik ke Finance / CS tunai) atau **Tolak** dengan alasan (transaksi batal). Dibuat admin cabang di *Pengaturan → Tambah petugas*, atau sekaligus untuk semua cabang oleh admin pusat (*Buat akun Head Store semua cabang* → `headstore.<kode>`, PIN acak, CSV diunduh sekali) |
+| **Head Store** (`headstore`) | Ya → langsung ke `/headstore` | Kepala toko cabang. Memeriksa setiap transaksi jual cabangnya setelah pelanggan menandatangani BAST (hasil timbang & kadar awal → final, foto, identitas, rekening tujuan), lalu **Validasi** (naik ke Finance / CS tunai) atau **Tolak** dengan alasan (transaksi batal). Akun pribadi tiap Head Store / Vice Head dari data karyawan REI (username = NIP, mis. `ema.0223004`; lihat bagian *Head Store dari data karyawan REI*). Cabang tanpa akun pribadi memakai akun umum `headstore.<kode>`. Admin pusat membuat PIN-nya sekaligus (*Buat akun / PIN Head Store*, CSV diunduh sekali) |
 | **Akun demo** (`staff.demo = true`) | Ya | Seperti CS, tetapi tanpa foto KTP & verifikasi Dukcapil, dan bisa **mengisi berat + XRF otomatis**. Transaksinya ditandai `demo` dan disembunyikan dari Finance secara bawaan. Untuk peragaan saja |
 | **Pelanggan / penjual** | **Tidak pernah login** | Hanya tablet di meja CS (dikenali dari token counter di URL), lalu nota & laporan dari QR (link bertanda tangan) |
 | **Edge** (laptop/mini PC/tablet) | Token agent per counter | Mengirim gambar kamera ke server |
@@ -107,7 +107,7 @@ checker → Checker.
 | `akun-cs.csv` | CS tiap cabang dari CRM, dengan PIN awal acak |
 | `akun-checker.csv` | Checker tiap cabang `checker.<kode>` (135 cabang, termasuk PUSAT) |
 | `akun-demo.csv` | Akun demo `demo.cengkareng` |
-| `akun-headstore.csv` | Head Store tiap cabang `headstore.<kode>` (diunduh admin pusat dari Pengaturan) |
+| `akun-headstore.csv` | Head Store / Vice Head (username = NIP) dan akun umum `headstore.<kode>` yang masih aktif (diunduh admin pusat dari Pengaturan) |
 
 Semua file `akun-*.csv` diabaikan git dan berisi PIN; simpan di tempat aman. Akun checker baru bisa
 dibuat admin cabang di *Pengaturan → Tambah petugas* (peran *Checker emas*), akun finance oleh admin pusat.
@@ -1061,6 +1061,7 @@ File `apps/server/.env` (tidak ikut git). Contoh di `apps/server/.env.example`.
 | `EZMETERAI_WEBHOOK_TOKEN` | – | Webhook token dari ezMeterai; tanpa ini webhook ditolak dan status diperiksa berkala |
 | `EZMETERAI_BASE_URL` | `https://api.ezmeterai.id` | Ganti untuk sandbox |
 | `REI_API_KEY` | – | Token Bearer API-REI (daftar cabang website). Nama, alamat, telepon, jam buka, dan tautan peta cabang diambil dari sini tiap 6 jam. Kosong = mengikuti CRM |
+| `KARYAWAN_API_KEY` | – | Kunci (`X-API-Key`) Dashboard API Karyawan REI. Head Store & Vice Head mendapat akun pribadi (username = NIP), tiap 6 jam. Kosong = akun umum `headstore.<kode>`. `KARYAWAN_API_URL` bawaan `https://api-rei-a.vercel.app/api/v1/employees` |
 | `REI_API_URL` | `https://rei-api.rajaemas.dev/api/branches.php` | Endpoint daftar cabang REI |
 | `ANTRIAN_API_KEY` | – | Kunci acak untuk mesin antrian, dipakai di dua arah ([docs/ANTRIAN-API.md](docs/ANTRIAN-API.md)). Kosong = tidak ada yang dicatat atau dikirim |
 | `ANTRIAN_WEBHOOK_URL` | – | Alamat penerima di sistem antrian. Kosong = mesin antrian mengambil sendiri lewat API |
@@ -1149,7 +1150,10 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | GET | `/api/headstore/tx/:id` | Head Store: detail transaksi |
 | POST | `/api/headstore/tx/:id/validasi` | `{catatan?}` → naik ke Finance (transfer) / CS (tunai) |
 | POST | `/api/headstore/tx/:id/tolak` | `{alasan}` → transaksi batal |
-| POST | `/api/admin/headstore-accounts` | Admin pusat: buat akun `headstore.<kode>` (PIN acak) untuk cabang yang belum punya; PIN dikembalikan sekali |
+| POST | `/api/admin/headstore-accounts` | Admin pusat: PIN acak untuk akun Head Store dari data karyawan yang belum punya PIN, dan akun `headstore.<kode>` untuk cabang yang belum punya Head Store; PIN dikembalikan sekali |
+| GET | `/api/admin/karyawan-headstore` | Admin pusat: status sinkron data karyawan REI, pasangan nama cabang, akun Head Store pribadi |
+| PUT | `/api/admin/karyawan-headstore/cabang` | `{nama, branchId}` (`null` = bukan cabang toko) → pilihan admin, lalu sinkron |
+| POST | `/api/admin/karyawan-headstore/sync` | `{paksa?}` → sinkron sekarang (paksa: lewati pengaman penonaktifan massal) |
 
 **Checker** (peran `checker` / admin)
 
@@ -1219,6 +1223,21 @@ Setelah cabang tertaut ke REI (`branches.rei_branch_id`), sinkron CRM tidak lagi
 - Enam pasangan yang nama atau teleponnya berbeda antara CRM dan REI sudah ditetapkan di kode (`PASANGAN_AWAL`), misalnya BINJAI ← "Medan - Binjai". Mall Ambassador tercatat dua kali di CRM IONBIT: outlet 33 (KUNINGAN-MALL-AMBASSADOR, tempat CS-nya) dipakai, outlet 28 dilewati sinkron (`GANDA` di `crmmatch.ts`).
 - Admin pusat memperbaiki atau mengisi tautan di Pengaturan → *Data cabang dari API-REI*. Pilihan admin tidak diubah lagi oleh sinkron.
 - Bila REI mengirim data kurang dari `pagination.total`, sinkron dibatalkan dan data cabang tidak diubah.
+
+**Head Store dari data karyawan REI**
+
+Karyawan berjabatan (`kategori_jabatan`) **Head Store** atau **Vice Head** di Dashboard API Karyawan REI
+(`KARYAWAN_API_KEY`, `apps/server/src/karyawansource.ts`, `GET /api/v1/employees`, header `X-API-Key`) mendapat akun
+`headstore` pribadi di cabangnya, saat server menyala dan tiap 6 jam. Username = NIP huruf kecil (`ema.0223004`); PIN dibuat
+admin pusat lewat *Buat akun / PIN Head Store* (CSV diunduh sekali).
+
+- Nama cabang di data karyawan pendek ("Bekasi (MBH)", "Tangcity Mall2"). Dipasangkan otomatis bila semua katanya ada di tepat
+  satu nama cabang; yang tidak bisa ditetapkan di kode (`CABANG_AWAL`). Sisanya dipilih admin pusat di Pengaturan → *Head Store dari
+  data karyawan REI*; pilihan admin tidak diubah sinkron. Karyawan yang cabangnya belum dikenali belum mendapat akun.
+- Orang yang tidak lagi Head Store / Vice Head, atau hilang dari data karyawan: akunnya dinonaktifkan (riwayat tetap).
+- Selama cabang punya akun pribadi yang aktif, akun umum `headstore.<kode>` cabang itu nonaktif; aktif lagi bila tidak ada.
+- Pengaman: data kurang dari `total`, tanpa Head Store sama sekali, atau akan menonaktifkan lebih dari 10 / 10% akun pribadi
+  sekaligus → tidak ada yang diubah (yang terakhir bisa dipaksa admin pusat).
 
 **API mesin antrian (untuk tim lain, kunci `ANTRIAN_API_KEY`)**
 

@@ -73,7 +73,7 @@ import { loadTx, loadTxMany, notaUrlOf, hasilUrlOf } from './txview.ts';
 import { LOKASI_SQL, POSISI_SQL, mutasiRoutes } from './mutasi.ts';
 import { saveFile, readStored, fileUrl, kompres } from './storage.ts';
 import { checkReading, saveReading, type TruexReading } from './xrfdevice.ts';
-import { deviceAirReading, broadcast, latestFrame, publishTx, sendScaleRoi, sendAirRoi, publishUnassigned, unassignedXrf, room, joinAgent, joinClient, joinDeviceCam, sendToAgent, setPreview, setXrfRun, touchXrfRun, publishXrfRun, setAirRun, endAirRun, XRF_SESI_SQL } from './realtime.ts';
+import { deviceAirReading, deviceAirFoto, broadcast, latestFrame, publishTx, sendScaleRoi, sendAirRoi, publishUnassigned, unassignedXrf, room, joinAgent, joinClient, joinDeviceCam, sendToAgent, setPreview, setXrfRun, touchXrfRun, publishXrfRun, setAirRun, endAirRun, XRF_SESI_SQL } from './realtime.ts';
 import { BankValError, bankValEnabled, checkAccount, listBanks, type BankCheck } from './bankval.ts';
 import { readXrfPdf } from './xrfpdf.ts';
 import { frameForReading, prepareFrame, startWeighing, stopWeighing } from './scale.ts';
@@ -83,6 +83,7 @@ import { batalPanggil, catatLayanan, layaniPanggilan, panggil, rapikanTiket, tik
 import { branchTable, hargaApiEnabled, hargaStatus } from './harga.ts';
 import { crmSourceEnabled, crmStaffStatus, syncCrmStaff } from './crmsource.ts';
 import { reiEnabled, reiStatus, syncRei } from './reisource.ts';
+import { karyawanEnabled, karyawanStatus, syncKaryawan } from './karyawansource.ts';
 import { STATUS_LATIH, cleanLabel, cocokkanLatih, daftarLatih, labelDariJawaban, simpanLatih, unduhLatih } from './airlatih.ts';
 import { airReadById, keepAirRead, readAirFrame } from './airvision.ts';
 import { antreMeterai, kuotaMeterai, meteraiEnabled, ulangiMeterai, webhookMeterai, webhookSah } from './meterai.ts';
@@ -209,7 +210,21 @@ async function simpanMentah(
   return r.id as string;
 }
 
-const idvRef = (id: string) => id + '|' + sign('idv:' + id);
+/**
+ * Full-resolution KTP photo, stored after the reading has started (or finished): when the transaction was
+ * already started with that KTP meanwhile, the photo is linked to it here.
+ */
+async function simpanMentahKtp(s: StaffSession, img: { buf: Buffer; ext: string }, counterId: string, ktpPath: string) {
+  const id = await simpanMentah(s, img, { counterId, jenis: 'identitas', ktpPath });
+  await q(
+    `UPDATE foto_mentah f SET tx_id = t.id FROM transactions t
+      WHERE f.id = $1 AND f.tx_id IS NULL AND t.ktp_path = $2`,
+    [id, ktpPath],
+  );
+  return id;
+}
+
+const idvRef =(id: string) => id + '|' + sign('idv:' + id);
 function parseIdvRef(ref: string): string | null {
   const i = ref.lastIndexOf('|');
   if (i < 0) return null;
@@ -417,7 +432,15 @@ export async function routes(app: FastifyInstance) {
       throw new HttpError(401, 'Username atau PIN/password salah');
     }
     loginOk(login);
-    if (!s.active) throw new HttpError(401, 'Akun nonaktif (tidak terdaftar lagi di CRM untuk outlet ini) — hubungi admin');
+    if (!s.active)
+      throw new HttpError(
+        401,
+        s.nip
+          ? 'Akun nonaktif (tidak tercatat lagi sebagai Head Store / Vice Head di data karyawan REI) — hubungi admin'
+          : s.nonaktif_sinkron
+            ? 'Akun Head Store cabang ini tidak dipakai lagi — Head Store login dengan akun pribadi (username = NIP)'
+            : 'Akun nonaktif (tidak terdaftar lagi di CRM untuk outlet ini) — hubungi admin',
+      );
     return { token: issueStaffToken({ sid: s.id, branchId: s.branch_id, nama: s.nama, role: s.role }), role: s.role };
   });
 
@@ -694,7 +717,17 @@ export async function routes(app: FastifyInstance) {
         WHERE NOT b.gudang AND NOT EXISTS (SELECT 1 FROM staff x WHERE x.branch_id = b.id AND x.role = 'headstore')
         ORDER BY b.kode`,
     );
-    const dibuat: { kode: string; cabang: string; username: string; pin: string }[] = [];
+    const dibuat: { kode: string; cabang: string; nama: string; username: string; pin: string }[] = [];
+    // Personal accounts from the REI employee data (karyawansource.ts) arrive without a PIN: give them one too.
+    const tanpaPin = await q(
+      `SELECT s.id, s.nama, s.username, b.kode, b.nama AS cabang FROM staff s JOIN branches b ON b.id = s.branch_id
+        WHERE s.role = 'headstore' AND s.nip IS NOT NULL AND s.active AND s.pin_hash = '' ORDER BY b.kode, s.nama`,
+    );
+    for (const p of tanpaPin) {
+      const pin = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+      await q("UPDATE staff SET pin_hash = $2 WHERE id = $1 AND pin_hash = ''", [p.id, hashPin(pin)]);
+      dibuat.push({ kode: p.kode, cabang: p.cabang, nama: p.nama, username: p.username, pin });
+    }
     for (const b of branches) {
       const base = `headstore.${String(b.kode).toLowerCase().replace(/[^a-z0-9._-]/g, '-')}`.slice(0, 30);
       let username = base;
@@ -702,7 +735,7 @@ export async function routes(app: FastifyInstance) {
       const pin = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
       const nama = `HEAD STORE ${String(b.nama).replace(/^RAJA EMAS\s*-\s*/i, '')}`.toUpperCase().slice(0, 80);
       await q('INSERT INTO staff (branch_id, nama, username, pin_hash, role) VALUES ($1,$2,$3,$4,$5)', [b.id, nama, username, hashPin(pin), 'headstore']);
-      dibuat.push({ kode: b.kode, cabang: b.nama, username, pin });
+      dibuat.push({ kode: b.kode, cabang: b.nama, nama, username, pin });
     }
     await audit(null, s.nama, 'staff.headstore_bulk', { jumlah: dibuat.length, usernames: dibuat.map((d) => d.username) });
     return { dibuat };
@@ -734,10 +767,12 @@ export async function routes(app: FastifyInstance) {
     const active = (req.body as any)?.active;
     if (typeof active !== 'boolean') throw bad('active harus true atau false');
     if (id === s.sid) throw bad('Akun sendiri tidak bisa dinonaktifkan');
-    const p = /^[0-9a-f-]{36}$/.test(id) ? await one('SELECT username, crm_cs_id FROM staff WHERE id = $1 AND branch_id = $2', [id, s.branchId]) : null;
+    const p = /^[0-9a-f-]{36}$/.test(id) ? await one('SELECT username, crm_cs_id, nip FROM staff WHERE id = $1 AND branch_id = $2', [id, s.branchId]) : null;
     if (!p) throw new HttpError(404, 'Petugas tidak ditemukan di cabang ini');
     if (p.crm_cs_id != null) throw bad('CS ini mengikuti CRM — nonaktifkan atau aktifkan di CRM');
-    await q('UPDATE staff SET active = $2 WHERE id = $1', [id, active]);
+    if (p.nip) throw bad('Akun ini mengikuti data karyawan REI (Head Store / Vice Head) — ubah jabatannya di data karyawan');
+    // An admin choice: the employee sync no longer switches this shared account back on or off by itself.
+    await q('UPDATE staff SET active = $2, nonaktif_sinkron = false WHERE id = $1', [id, active]);
     await audit(null, s.nama, active ? 'staff.aktif' : 'staff.nonaktif', { id, username: p.username });
     return { ok: true };
   });
@@ -999,6 +1034,32 @@ export async function routes(app: FastifyInstance) {
 
   app.post('/api/admin/rei-branches/sync', async (req) => syncRei((await pusatOf(req)).nama));
 
+  // ---------- Admin pusat: Head Store & Vice Head accounts from the REI employee data (karyawansource.ts) ----------
+  app.get('/api/admin/karyawan-headstore', async (req) => {
+    await pusatOf(req);
+    return karyawanStatus();
+  });
+
+  // Which branch an employee-data branch name means; branchId null = not a shop. The sync keeps this choice.
+  app.put('/api/admin/karyawan-headstore/cabang', async (req) => {
+    const s = await pusatOf(req);
+    if (!karyawanEnabled()) throw bad('Integrasi data karyawan belum diatur (KARYAWAN_API_KEY)');
+    const b = (req.body ?? {}) as { nama?: string; branchId?: string | null };
+    const nama = String(b.nama ?? '').trim();
+    if (!(await one('SELECT 1 FROM karyawan_cabang WHERE nama = $1', [nama]))) throw new HttpError(404, 'Nama cabang tidak dikenal');
+    const branchId = b.branchId ? String(b.branchId) : null;
+    const br = branchId && /^[0-9a-f-]{36}$/.test(branchId) ? await one('SELECT kode FROM branches WHERE id = $1 AND NOT gudang', [branchId]) : null;
+    if (branchId && !br) throw bad('Cabang tidak dikenal');
+    await q('UPDATE karyawan_cabang SET branch_id = $2, manual = true WHERE nama = $1', [nama, branchId]);
+    await audit(null, s.nama, 'karyawan.cabang', { nama, kode: br?.kode ?? null });
+    return syncKaryawan(s.nama);
+  });
+
+  app.post('/api/admin/karyawan-headstore/sync', async (req) => {
+    const s = await pusatOf(req);
+    return syncKaryawan(s.nama, (req.body as any)?.paksa === true);
+  });
+
   // ---------- Transactions ----------
   // KTP photo: from the tray camera (fromCamera) or an uploaded image. NIK & name are
   // read by AI when available; the file stays private (never under the public /files URL).
@@ -1007,9 +1068,10 @@ export async function routes(app: FastifyInstance) {
     const { cid } = req.params as { cid: string };
     await counterForStaff(s, cid);
     await tungguMulai(cid);
-    const b = (req.body ?? {}) as { image?: string; fromCamera?: boolean; jenis?: string; mentah?: boolean };
+    const b = (req.body ?? {}) as { image?: string; fromCamera?: boolean; jenis?: string; mentah?: boolean; pratinjau?: boolean };
     // jenis: identity document — 'ktp' (default), 'sim' or 'paspor' (the latter two without Dukcapil)
     const jenis = b.jenis === 'sim' || b.jenis === 'paspor' ? b.jenis : 'ktp';
+    const mulai = performance.now();
     let img: { buf: Buffer; ext: string; mime: string };
     if (b.fromCamera) {
       const frame = latestFrame(cid, 'baki');
@@ -1018,19 +1080,44 @@ export async function routes(app: FastifyInstance) {
     } else {
       img = decodeUpload(b.image ?? '', false);
     }
+    const bytesMasuk = img.buf.length;
     let asli: { buf: Buffer; ext: string } | null = null;
     if (b.mentah && !b.fromCamera) {
-      // Full-resolution device photo: kept at full resolution (foto mentah); reading and the transaction use the usual compressed copy.
+      // Full-resolution device photo in the same request (older clients; the web console now sends it
+      // afterwards to /ktp-mentah): kept as foto mentah; reading and the transaction use the compressed copy.
       asli = img;
       const k = await kompres('ktp', img.buf, img.ext);
       img = { buf: k.buf, ext: k.ext, mime: k.ext === 'png' ? 'image/png' : 'image/jpeg' };
     }
-    const path = await saveFile('ktp', img.buf, img.ext);
-    if (asli) await simpanMentah(s, asli, { counterId: cid, jenis: 'identitas', ktpPath: path });
-    const preview = `data:${img.mime};base64,${img.buf.toString('base64')}`;
-    if (jenis !== 'ktp') return { ref: ktpRef(path), preview, jenis, ...(await readIdDoc(jenis, img.buf, img.mime)) };
-    const read = await readKtp(img.buf, img.mime as 'image/jpeg' | 'image/png');
+    // Storing and reading run side by side: the reading does not wait for the upload to storage.
+    const t0 = performance.now();
+    let msSimpan = 0;
+    const simpan = saveFile('ktp', img.buf, img.ext).then((p) => ((msSimpan = performance.now() - t0), p));
+    const baca = jenis === 'ktp' ? readKtp(img.buf, img.mime as 'image/jpeg' | 'image/png') : readIdDoc(jenis, img.buf, img.mime);
+    const [path, read] = await Promise.all([simpan, baca]);
+    if (asli) {
+      const a = asli;
+      void simpanMentahKtp(s, a, cid, path).catch((e) => req.log.warn({ err: e }, 'foto mentah KTP gagal disimpan'));
+    }
+    req.log.info(
+      { ktpMs: { total: Math.round(performance.now() - mulai), simpan: Math.round(msSimpan) }, bytesMasuk, jenis, sumber: read.source },
+      'baca identitas',
+    );
+    // The client that uploaded the photo already shows it: no need to send it back (pratinjau: false).
+    const preview = b.pratinjau === false && !b.fromCamera ? undefined : `data:${img.mime};base64,${img.buf.toString('base64')}`;
     return { ref: ktpRef(path), preview, jenis, ...read };
+  });
+
+  // Full-resolution device photo of the KTP (foto mentah), sent after the reading copy so CS does not wait for it.
+  app.post('/api/counters/:cid/ktp-mentah', { bodyLimit: 20 * 1024 * 1024 }, async (req) => {
+    const s = staffOf(req);
+    const { cid } = req.params as { cid: string };
+    await counterForStaff(s, cid);
+    const b = (req.body ?? {}) as { ktpRef?: string; image?: string };
+    const ktpPath = parseKtpRef(b.ktpRef ?? '');
+    if (!ktpPath) throw bad('Foto KTP tidak dikenal');
+    const id = await simpanMentahKtp(s, decodeUpload(b.image ?? '', false), cid, ktpPath);
+    return { ok: true, id };
   });
 
   // Verify NIK + name + date of birth (+ KTP photo) against official population data.
@@ -1055,9 +1142,12 @@ export async function routes(app: FastifyInstance) {
     if (known && known.nama === nama && known.tgl_lahir === dob && known.idv_check_id) {
       return { result: 'verified', referenceNumber: known.idv_reference, cached: true, ref: idvRef(known.idv_check_id), checkedAt: known.verified_at };
     }
+    const t0 = performance.now();
     const buf = await readStored(ktpPath);
+    const msAmbil = performance.now() - t0;
     try {
       const r = await verifyIdentity({ nik, name: nama, dob, image: buf, mime: ktpPath.endsWith('.png') ? 'image/png' : 'image/jpeg' });
+      req.log.info({ idvMs: { total: Math.round(performance.now() - t0), ambilFoto: Math.round(msAmbil) }, result: r.result }, 'verifikasi Dukcapil');
       const row = await one(
         `INSERT INTO idv_checks (nik, name, dob, result, reference_number, message, reject_code, reject_reason, raw, staff_id)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id, created_at`,
@@ -1083,6 +1173,7 @@ export async function routes(app: FastifyInstance) {
         checkedAt: row.created_at,
       };
     } catch (e) {
+      req.log.warn({ idvMs: { total: Math.round(performance.now() - t0) }, err: (e as Error).message }, 'verifikasi Dukcapil gagal');
       if (e instanceof IdvError) return reply.status(e.providerDown ? 503 : e.status >= 400 && e.status < 500 ? 400 : 502).send({ error: e.message, providerDown: e.providerDown });
       throw e;
     }
@@ -1424,7 +1515,7 @@ export async function routes(app: FastifyInstance) {
     const status = f.status === 'tidak_berlaku' ? null : f.status && /^[a-z_]{2,30}$/.test(f.status) ? f.status : null;
     const rows = await q(
       `SELECT t.id, t.no, t.status, t.step, t.customer->>'nama' AS nama, t.customer->>'hp' AS hp, t.total, t.created_at, t.rating,
-              t.jenis, t.google_review, s.nama AS staff, t.batal_kode, t.batal_alasan, t.batal_catatan, t.batal_oleh,
+              t.jenis, t.demo, t.google_review, s.nama AS staff, t.batal_kode, t.batal_alasan, t.batal_catatan, t.batal_oleh,
               t.invalid_at, t.invalid_alasan, b.nama AS branch, t.hs_validated_nama, t.paid_by_nama, t.paid_at,
               (SELECT count(*)::int FROM foto_mentah f WHERE f.tx_id = t.id) AS foto_mentah,
               (SELECT count(*)::int FROM tablet_foto f WHERE f.tx_id = t.id) AS foto_tablet,
@@ -1645,12 +1736,14 @@ export async function routes(app: FastifyInstance) {
     const rows = await q(
       `SELECT t.id, t.no, t.status, t.step, t.jenis, t.total, t.bank, t.pembayaran, t.paid_at, t.received_at, t.created_at, t.demo, t.paid_by, t.paid_by_nama,
               t.hs_validated_at, t.hs_validated_nama, t.paid_proof_path, t.pusat_ttd_at, t.pusat_ttd_nama, t.customer->>'nama' AS nama, t.customer->>'hp' AS hp, b.id AS branch_id, b.nama AS branch, c.nama AS counter,
-              s.nama AS staff, (SELECT d.signed_at FROM documents d WHERE d.tx_id = t.id AND d.kind = 'persetujuan') AS signed_at
+              s.nama AS staff, (SELECT d.signed_at FROM documents d WHERE d.tx_id = t.id AND d.kind = 'persetujuan') AS signed_at,
+              (t.pembayaran->>'metode' = 'tunai' AND c.active_tx_id IS DISTINCT FROM t.id) AS tunai_ditinggal
          FROM transactions t JOIN branches b ON b.id = t.branch_id JOIN counters c ON c.id = t.counter_id JOIN staff s ON s.id = t.staff_id
         WHERE t.jenis <> 'beli' AND t.status = ANY($1::text[])
           -- "Perlu dibayar" is Finance's to-do list: cash is handed over by CS at the counter, so it is left out
-          -- there (still listed under "Semua" and, once paid, "Selesai")
-          AND NOT ($6 AND t.status = 'menunggu_pembayaran' AND t.pembayaran->>'metode' = 'tunai')
+          -- there while the counter still serves it (still listed under "Semua" and, once paid, "Selesai").
+          -- CS closed the service without recording the cash payout: Finance's to settle.
+          AND NOT ($6 AND t.status = 'menunggu_pembayaran' AND t.pembayaran->>'metode' = 'tunai' AND c.active_tx_id IS NOT DISTINCT FROM t.id)
           AND ($2::uuid IS NULL OR t.branch_id = $2) AND ($4 OR NOT t.demo)
           AND ($3::text IS NULL OR t.no ILIKE '%' || $3 || '%' OR t.customer->>'nama' ILIKE '%' || $3 || '%')
           AND ($5::uuid IS NULL OR t.paid_by = $5) AND ($7::uuid[] IS NULL OR t.branch_id = ANY($7))
@@ -1671,12 +1764,24 @@ export async function routes(app: FastifyInstance) {
       [f.demo === '1', f.branch || null, cabang, grup?.id ?? null, fs.role === 'superadmin'],
     );
     const sum = await q(
-      `SELECT status, count(*)::int AS n, COALESCE(sum(total),0)::bigint AS total FROM transactions
+      `SELECT status, count(*)::int AS n, COALESCE(sum(total),0)::bigint AS total FROM transactions t
         WHERE jenis <> 'beli' AND status IN ('menunggu_pembayaran','dibayar','lunas') AND ($1 OR NOT demo)
-          AND NOT (status = 'menunggu_pembayaran' AND pembayaran->>'metode' = 'tunai')
+          AND NOT (status = 'menunggu_pembayaran' AND pembayaran->>'metode' = 'tunai' AND EXISTS (SELECT 1 FROM counters c WHERE c.active_tx_id = t.id))
           AND ($2::uuid IS NULL OR branch_id = $2) AND ($3::uuid[] IS NULL OR branch_id = ANY($3)) GROUP BY status`,
       [f.demo === '1', f.branch || null, cabang],
     );
+    // Demo transactions waiting for a payout while the page hides them: the page says so, so they are not taken for lost.
+    const demoPerlu =
+      f.demo === '1'
+        ? 0
+        : (
+            await one(
+              `SELECT count(*)::int AS n FROM transactions t
+                WHERE t.demo AND t.jenis <> 'beli' AND t.status = 'menunggu_pembayaran' AND ($1::uuid[] IS NULL OR t.branch_id = ANY($1))
+                  AND NOT (t.pembayaran->>'metode' = 'tunai' AND EXISTS (SELECT 1 FROM counters c WHERE c.active_tx_id = t.id))`,
+              [cabang],
+            )
+          ).n;
     // Transfers that became payable since the page last looked (?sejak=ISO): the page notifies Finance of them.
     const sejak = f.sejak && !Number.isNaN(Date.parse(f.sejak)) ? new Date(f.sejak) : null;
     const baru = sejak
@@ -1694,6 +1799,7 @@ export async function routes(app: FastifyInstance) {
       dipegangGrup,
       now: new Date().toISOString(),
       baru: baru.map((r) => ({ ...r, total: Number(r.total) })),
+      demoPerlu,
       ringkasan: Object.fromEntries(sum.map((r) => [r.status, { n: r.n, total: Number(r.total) }])),
       rekap: rekap.map((r) => ({ ...r, total: Number(r.total) })),
       rows: rows.map(({ paid_proof_path, ...r }) => ({ ...r, total: Number(r.total), paidProofUrl: fileUrl(paid_proof_path), notaUrl: notaUrlOf(r.id, r.status) })),
@@ -2310,6 +2416,7 @@ export async function routes(app: FastifyInstance) {
       return n;
     };
     let src: any;
+    let fotoAlat: Buffer | null = null;
     const baca = b.from === 'kamera' && b.bacaId ? airReadById(it.counter_id, b.bacaId) : null;
     // The picture these numbers were read from is gone: whatever the camera shows now is no proof of them.
     if (b.from === 'kamera' && b.bacaId && !baca) throw new HttpError(410, 'Gambar bukti bacaan ini sudah tidak tersimpan (lebih dari 10 menit). Angkanya dikosongkan: baca ulang layar atau ukur ulang');
@@ -2319,6 +2426,7 @@ export async function routes(app: FastifyInstance) {
       if (Date.now() - new Date(d.at).getTime() > 10 * 60_000) throw bad('Hasil timbangan air sudah lebih dari 10 menit — ukur ulang');
       if (list.some((x) => x.sumber === 'rs232' && x.deviceAt === d.at)) throw bad('Hasil alat ini sudah dicatat — ukur ulang untuk pengukuran berikutnya');
       src = { ...d, sumber: 'rs232', deviceAt: d.at };
+      fotoAlat = deviceAirFoto(it.counter_id);
     } else {
       // manual: typed by CS; kamera: numbers CS took from the water-scale display read by the camera
       src = {
@@ -2336,8 +2444,9 @@ export async function routes(app: FastifyInstance) {
     const kadarAlat = src.kadar ?? null;
     const kadarVal = kadarAlat ?? kadarDariDensitas(densitas);
     if (kadarVal == null) throw bad('Isi berat di udara & di air, densitas, atau kadar Au %');
-    // Proof photo: the picture the AI read, else the water-scale camera (edge camera "air") at this moment
-    const airFrame = baca?.frame ?? latestFrame(it.counter_id, 'air', 15_000);
+    // Proof photo from the edge's water-scale camera: the picture taken when the scale sent this result, the picture
+    // the AI read, else the camera at this moment
+    const airFrame = fotoAlat ?? baca?.frame ?? latestFrame(it.counter_id, 'air', 15_000);
     const foto = airFrame ? await saveFile('air', airFrame) : null;
     const air: AirReading & { deviceAt?: string } = {
       id: crypto.randomUUID(),

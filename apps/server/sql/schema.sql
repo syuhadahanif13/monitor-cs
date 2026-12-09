@@ -761,3 +761,19 @@ INSERT INTO branches (kode, nama, alamat, gudang) VALUES ('GUDANG', 'RAJA EMAS -
 -- v46: materi grafis di layar tunggu. promo.tempat = 'selesai' (setelah transaksi selesai, seperti v37) atau 'tunggu'
 -- (satu layar penuh di tablet pelanggan selama transaksi menunggu validasi Head Store, bergantian).
 ALTER TABLE promo ADD COLUMN IF NOT EXISTS tempat text NOT NULL DEFAULT 'selesai';
+
+-- v47: Head Store dan Vice Head dari data karyawan REI (API karyawan, karyawansource.ts). Tiap orang mendapat akun
+-- headstore pribadi (username = NIP, mis. ema.0223004; PIN dibuat admin pusat). staff.nip menautkan akun ke karyawan;
+-- akun yang orangnya tidak lagi Head Store/Vice Head dinonaktifkan. Akun umum headstore.<kode> dinonaktifkan selama
+-- cabangnya punya akun pribadi yang aktif (nonaktif_sinkron = true), dan aktif lagi bila tidak.
+-- karyawan_cabang: nama cabang di data karyawan ("Bekasi (MBH)") → cabang di sini; manual = dipilih admin pusat,
+-- tidak diubah sinkron (branch_id NULL + manual = bukan cabang toko).
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS nip text UNIQUE;
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS jabatan text;
+ALTER TABLE staff ADD COLUMN IF NOT EXISTS nonaktif_sinkron boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS karyawan_cabang (
+  nama text PRIMARY KEY,
+  branch_id uuid REFERENCES branches(id) ON DELETE SET NULL,
+  manual boolean NOT NULL DEFAULT false,
+  seen_at timestamptz NOT NULL DEFAULT now()
+);

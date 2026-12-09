@@ -1,8 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import util from 'node:util';
 import { fileURLToPath } from 'node:url';
 
-if (fs.existsSync('.env')) process.loadEnvFile('.env');
+// .env fills only what the process does not already have: process.loadEnvFile overwrote variables set by the
+// caller, so `npm run dev` could not switch integrations off and tests ran against the database in .env.
+if (fs.existsSync('.env')) {
+  for (const [k, v] of Object.entries(util.parseEnv(fs.readFileSync('.env', 'utf8')))) if (process.env[k] === undefined) process.env[k] = v;
+}
+// Tests: never any database other than TEST_DATABASE_URL (on 2026-12-09 test syncs reached production this way).
+if (process.env.TEST_DATABASE_URL) process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 
 /** Object storage for the evidence files. All four or none: half a setting would quietly lose files again. */
 function s3Env() {

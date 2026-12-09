@@ -160,6 +160,171 @@ function MeteraiCard() {
   );
 }
 
+interface KaryawanInfo {
+  enabled: boolean;
+  url: string;
+  everyHours: number;
+  jabatan: string[];
+  lastSync: {
+    at: string | null;
+    ok: boolean;
+    error: string | null;
+    karyawan: number;
+    heads: number;
+    held: { deactivate: number; active: number } | null;
+    changes: { added: string[]; updated: string[]; deactivated: string[]; umumOff: string[]; umumOn: string[]; paired: string[] } | null;
+  };
+  pairs: { nama: string; branch_id: string | null; manual: boolean; seen_at: string; kode: string | null }[];
+  akun: { id: string; username: string; nama: string; nip: string; jabatan: string | null; active: boolean; has_pin: boolean; kode: string }[];
+  branches: { id: string; kode: string; nama: string }[];
+}
+
+/** Admin pusat: Head Store & Vice Head accounts from the REI employee data, and which branch each employee-data branch name means. */
+function KaryawanHeadStoreCard({ toast }: { toast: (m: string) => void }) {
+  const [d, setD] = useState<KaryawanInfo | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [lihatAkun, setLihatAkun] = useState(false);
+  const load = () => api<KaryawanInfo>('/api/admin/karyawan-headstore').then(setD, (e) => toast(e.message));
+  useEffect(() => {
+    load();
+  }, []);
+  if (!d) return null;
+  const hasil = (r: { ok: boolean; error?: string }, ok: string) => toast(r.ok ? ok : `Sinkron gagal: ${r.error}`);
+  const sinkron = async (paksa = false) => {
+    if (paksa && !confirm(`Paksa sinkron? ${d.lastSync.held?.deactivate ?? ''} akun Head Store pribadi akan dinonaktifkan.`)) return;
+    setBusy('sync');
+    try {
+      hasil(await api<{ ok: boolean; error?: string }>('/api/admin/karyawan-headstore/sync', { body: { paksa } }), 'Akun Head Store disinkronkan dari data karyawan REI');
+      await load();
+    } catch (e: any) {
+      toast(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const pilih = async (nama: string, branchId: string) => {
+    setBusy(nama);
+    try {
+      hasil(
+        await api<{ ok: boolean; error?: string }>('/api/admin/karyawan-headstore/cabang', { method: 'PUT', body: { nama, branchId: branchId || null } }),
+        'Cabang disimpan, akun Head Store disinkronkan',
+      );
+      await load();
+    } catch (e: any) {
+      toast(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const aktif = d.akun.filter((a) => a.active);
+  const tanpaPin = aktif.filter((a) => !a.has_pin).length;
+  const belum = d.pairs.filter((p) => !p.branch_id && !p.manual);
+  const rows = [...d.pairs].sort((a, b) => Number(!!a.branch_id || a.manual) - Number(!!b.branch_id || b.manual) || a.nama.localeCompare(b.nama));
+  return (
+    <div className="card" style={{ marginTop: 16 }}>
+      <header>
+        Head Store dari data karyawan REI <small>{d.jabatan.join(' & ')} · akun pribadi · sinkron otomatis tiap {d.everyHours} jam</small>
+        <span className={`pill ${!d.enabled ? 'wait' : d.lastSync.at && !d.lastSync.ok ? 'bad' : 'ok'}`}>
+          {!d.enabled ? 'belum aktif' : d.lastSync.at && !d.lastSync.ok ? 'bermasalah' : 'aktif'}
+        </span>
+      </header>
+      <div className="body">
+        {!d.enabled ? (
+          <p className="muted" style={{ margin: 0 }}>
+            Isi <code>KARYAWAN_API_KEY</code> di server (kunci dari Dashboard API Karyawan REI). Tanpa itu Head Store memakai akun umum{' '}
+            <code>headstore.&lt;kode&gt;</code>.
+          </p>
+        ) : (
+          <>
+            <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
+              {d.lastSync.at
+                ? d.lastSync.ok
+                  ? `Sinkron terakhir ${new Date(d.lastSync.at).toLocaleString('id-ID')}: ${d.lastSync.heads} Head Store / Vice Head dari ${d.lastSync.karyawan} karyawan. `
+                  : `Sinkron terakhir gagal (${new Date(d.lastSync.at).toLocaleString('id-ID')}): ${d.lastSync.error}. Akun tidak diubah. `
+                : 'Belum pernah sinkron sejak server jalan. '}
+              <b>{aktif.length}</b> akun pribadi aktif{tanpaPin ? <>, <b>{tanpaPin}</b> belum punya PIN (buat lewat “Buat akun / PIN Head Store” di atas)</> : ''}.
+              Username = NIP. Selama cabang punya akun pribadi yang aktif, akun umum <code>headstore.&lt;kode&gt;</code> cabang itu nonaktif.
+              {belum.length ? (
+                <>
+                  {' '}
+                  <b>{belum.length}</b> nama cabang belum dikenali — pilih cabangnya di bawah supaya Head Store-nya mendapat akun.
+                </>
+              ) : null}
+            </p>
+            <div className="row" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+              <button className="btn ghost" disabled={busy === 'sync'} onClick={() => sinkron()}>
+                Sinkronkan sekarang
+              </button>
+              {d.lastSync.held && (
+                <button className="btn" disabled={busy === 'sync'} onClick={() => sinkron(true)}>
+                  Paksa sinkron
+                </button>
+              )}
+              <label className="muted" style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 14 }}>
+                <input type="checkbox" checked={lihatAkun} onChange={(e) => setLihatAkun(e.target.checked)} /> Tampilkan akun ({d.akun.length})
+              </label>
+            </div>
+          </>
+        )}
+      </div>
+      {d.enabled && lihatAkun && (
+        <table className="items">
+          <tbody>
+            {d.akun.map((a) => (
+              <tr key={a.id} style={a.active ? undefined : { opacity: 0.55 }}>
+                <td data-label="Nama">
+                  <b>{a.nama}</b>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    {a.jabatan ?? '–'} · {a.kode}
+                  </div>
+                </td>
+                <td data-label="Username">
+                  <code>{a.username}</code>
+                </td>
+                <td data-label="Status" className="muted" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                  {!a.active ? 'nonaktif' : a.has_pin ? 'aktif' : 'belum ada PIN'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {d.enabled && rows.length > 0 && (
+        <table className="items">
+          <tbody>
+            {rows.map((p) => (
+              <tr key={p.nama}>
+                <td data-label="Cabang di data karyawan">
+                  <b>{p.nama}</b>
+                </td>
+                <td data-label="Cabang" style={{ minWidth: 280 }}>
+                  <select
+                    className="in"
+                    disabled={busy === p.nama}
+                    value={p.branch_id ?? (p.manual ? '' : 'pilih')}
+                    onChange={(e) => e.target.value !== 'pilih' && pilih(p.nama, e.target.value)}
+                  >
+                    {!p.branch_id && !p.manual && <option value="pilih">— pilih cabang —</option>}
+                    <option value="">Bukan cabang toko</option>
+                    {d.branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.kode} — {b.nama}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+                <td data-label="Asal" className="muted" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                  {p.manual ? 'dipilih admin' : p.branch_id ? 'otomatis' : ''}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
 interface ReiInfo {
   enabled: boolean;
   url: string;
@@ -1171,18 +1336,19 @@ export default function Pengaturan() {
                 <div style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--line, #eee)' }}>
                   <b>Akun Head Store semua cabang</b>
                   <p className="muted" style={{ fontSize: 13, margin: '4px 0 8px' }}>
-                    Membuat akun <code>headstore.&lt;kode cabang&gt;</code> dengan PIN acak untuk tiap cabang yang belum punya Head Store. Daftar
-                    username + PIN diunduh sekali sebagai CSV — simpan di tempat aman dan bagikan ke Head Store masing-masing.
+                    Memberi PIN acak ke akun Head Store / Vice Head dari data karyawan REI yang belum punya PIN (username = NIP), dan membuat akun{' '}
+                    <code>headstore.&lt;kode cabang&gt;</code> untuk tiap cabang yang belum punya Head Store sama sekali. Daftar username + PIN diunduh
+                    sekali sebagai CSV — simpan di tempat aman dan bagikan ke Head Store masing-masing.
                   </p>
                   <button
                     className="btn"
                     onClick={() => {
-                      if (!confirm('Buat akun Head Store untuk semua cabang yang belum punya?')) return;
+                      if (!confirm('Buat PIN untuk akun Head Store yang belum punya, dan akun Head Store untuk cabang yang belum punya?')) return;
                       run(async () => {
-                        const r = await api<{ dibuat: { kode: string; cabang: string; username: string; pin: string }[] }>('/api/admin/headstore-accounts', { body: {} });
-                        if (!r.dibuat.length) return alert('Semua cabang sudah punya akun Head Store.');
+                        const r = await api<{ dibuat: { kode: string; cabang: string; nama: string; username: string; pin: string }[] }>('/api/admin/headstore-accounts', { body: {} });
+                        if (!r.dibuat.length) return alert('Semua akun Head Store sudah punya PIN, dan semua cabang sudah punya Head Store.');
                         const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
-                        const csv = ['kode,cabang,username,pin', ...r.dibuat.map((d) => [d.kode, d.cabang, d.username, d.pin].map(esc).join(','))].join('\n');
+                        const csv = ['kode,cabang,nama,username,pin', ...r.dibuat.map((d) => [d.kode, d.cabang, d.nama, d.username, d.pin].map(esc).join(','))].join('\n');
                         const a = document.createElement('a');
                         a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
                         a.download = 'akun-headstore.csv';
@@ -1190,7 +1356,7 @@ export default function Pengaturan() {
                       }, 'Akun Head Store dibuat — CSV diunduh');
                     }}
                   >
-                    Buat akun Head Store semua cabang
+                    Buat akun / PIN Head Store
                   </button>
                 </div>
               )}
@@ -1536,6 +1702,7 @@ export default function Pengaturan() {
         {me.staff.role === 'superadmin' && <PromoCard toast={showToast} tempat="tunggu" />}
         {me.staff.role === 'superadmin' && <UlasanGoogleCard toast={showToast} />}
         {me.staff.role === 'superadmin' && <ReiCard toast={showToast} />}
+        {me.staff.role === 'superadmin' && <KaryawanHeadStoreCard toast={showToast} />}
 
         <div className="card" style={{ marginTop: 16 }}>
           <header>Petugas cabang</header>

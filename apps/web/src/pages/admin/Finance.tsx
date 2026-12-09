@@ -16,6 +16,8 @@ interface Row {
   total: number;
   bank: Transaction['bank'];
   pembayaran: { metode: 'tunai' | 'transfer' } | null;
+  /** Cash sale whose counter CS already closed before recording the payout: Finance settles it. */
+  tunai_ditinggal?: boolean;
   paid_at: string | null;
   paid_by: string | null;
   paid_by_nama: string | null;
@@ -52,6 +54,8 @@ interface Data {
   now: string;
   baru: { id: string; no: string; total: number; branch: string }[];
   ringkasan: Partial<Record<TxStatus, { n: number; total: number }>>;
+  /** Demo transactions waiting for a payout, hidden while "tampilkan transaksi demo" is off. */
+  demoPerlu?: number;
   rekap: Rekap[];
   rows: Row[];
 }
@@ -243,6 +247,14 @@ export default function Finance() {
             <input type="checkbox" checked={demo} onChange={(e) => setDemo(e.target.checked)} /> tampilkan transaksi demo
           </label>
         </div>
+        {!demo && !!data?.demoPerlu && (
+          <div className="muted" style={{ fontSize: 13, margin: '-4px 0 12px' }}>
+            Ada {data.demoPerlu} transaksi demo (akun CS demo) yang menunggu pembayaran dan tidak dihitung di atas.{' '}
+            <a href="#" onClick={(e) => (e.preventDefault(), setDemo(true))}>
+              Tampilkan transaksi demo
+            </a>
+          </div>
+        )}
 
         <div className="row" style={{ alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
           <div className="card fin-table-wrap" style={{ flex: 2, minWidth: 520 }}>
@@ -361,7 +373,14 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
               </div>
             </div>
           ) : (
-            <div>Penjual memilih tunai — dibayar CS di counter {row.counter}.</div>
+            <div>
+              Penjual memilih tunai — dibayar CS di counter {row.counter}.
+              {row.tunai_ditinggal && row.status === 'menunggu_pembayaran' && (
+                <div className="error" style={{ marginTop: 6 }}>
+                  CS sudah menutup layanan sebelum penyerahan uang tunai dicatat. Pastikan uang sudah diterima penjual, lalu tandai sudah dibayar.
+                </div>
+              )}
+            </div>
           )}
         </div>
         <dl className="kv" style={{ fontSize: 14 }}>

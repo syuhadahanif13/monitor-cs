@@ -14,6 +14,7 @@ import { startHargaSync } from './harga.ts';
 import { startHargaJualSync } from './hargajual.ts';
 import { startCrmStaffSync } from './crmsource.ts';
 import { startReiSync } from './reisource.ts';
+import { startKaryawanSync } from './karyawansource.ts';
 import { startMeterai } from './meterai.ts';
 import { antrianRoutes, startAntrian } from './antrian.ts';
 
@@ -40,6 +41,8 @@ await startHargaJualSync();
 await startCrmStaffSync();
 // Name, address, phone, hours of each branch from the REI API (REI_API_KEY): every 6 hours.
 startReiSync();
+// Head Store & Vice Head accounts from the REI employee data (KARYAWAN_API_KEY): every 6 hours.
+startKaryawanSync();
 // E-meterai queue for signed ownership letters (EZMETERAI_API_KEY).
 startMeterai();
 // Service status for the queue machine (ANTRIAN_API_KEY).

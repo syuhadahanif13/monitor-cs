@@ -2422,6 +2422,9 @@ select.in.in-kecil { width: auto; min-width: 0; padding: 6px 34px 6px 12px; font
 /* Console: KTP picture shown as soon as it is taken; the reading runs on top of it */
 .ktp-pratinjau { position: relative; margin-bottom: 8px; border-radius: 12px; overflow: hidden; background: #17110f; }
 .ktp-pratinjau img { display: block; width: 100%; max-height: 220px; object-fit: contain; }
+.foto-hasil { margin-bottom: 10px; }
+.foto-hasil .ktp-pratinjau { display: block; margin-bottom: 0; }
+.foto-hasil-tanda { position: absolute; left: 8px; bottom: 8px; padding: 4px 10px; border-radius: 999px; background: rgba(22, 128, 61, .9); color: #fff; font-size: 12px; font-weight: 600; }
 .ktp-membaca { position: absolute; left: 8px; bottom: 8px; padding: 4px 10px; border-radius: 999px; background: rgba(0, 0, 0, .65); color: #fff; font-size: 12px; font-weight: 600; animation: pulse 1.6s ease-in-out infinite; }
 
 /* Surat mutasi: destination with search */
@@ -2937,3 +2940,11 @@ html body .display .btn:not(.ghost):not(.gold):not(.danger):not(:disabled):hover
 .air-hasil-daftar { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .air-hasil-daftar li { display: flex; gap: 8px; align-items: baseline; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.25); font-size: 13px; }
 .air-hasil-daftar li.on { border-color: var(--gold-2, #E1C162); }
+
+/* Title = the full logo picture (mark + "RAJA EMAS INDONESIA"), not text. Its name is light gold: on brand purple. */
+.brand.brand-logo, .display .topbar .brand.brand-logo, body.has-appnav .topbar.topbar .brand.brand-logo {
+  background: var(--fg-title, #371F76); border-radius: 10px; padding: 3px 10px; gap: 0; }
+.brand.brand-logo img.brand-lengkap { width: auto; height: 40px; max-width: none; object-fit: contain; display: block; }
+.sb-logo-lengkap { height: 52px; width: auto; flex: none; padding: 4px 12px; border-radius: 12px; background: var(--fg-title, #371F76); object-fit: contain; box-sizing: border-box; }
+@media (max-width: 480px) { .brand.brand-logo img.brand-lengkap { height: 30px; } }
+@media print { .brand.brand-logo { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }

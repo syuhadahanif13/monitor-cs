@@ -110,6 +110,7 @@ interface Room {
   deviceScale: { value: number | null; stable: boolean; note: string | null; at: number; source: 'rs232' | 'kamera' } | null;
   /** Last measurement from the water scale (density meter) on the edge. */
   deviceAir: DeviceAir | null;
+  deviceAirFoto: Buffer | null; // water-scale camera when deviceAir came in
   /** Water-scale display read from its camera on the edge (latest number). */
   airCam: { value: number | null; stable: boolean; note: string | null; at: string } | null;
   /** XRF test started by CS ("Mulai uji XRF"): the customer tablet animates until it stops. */
@@ -125,7 +126,7 @@ const rooms = new Map<string, Room>();
 export function room(counterId: string): Room {
   let r = rooms.get(counterId);
   if (!r) {
-    r = { clients: new Set(), agent: null, deviceCams: new Set(), frames: new Map(), scale: null, weighing: false, previewUntil: 0, edgeStatus: null, edgeAt: 0, deviceScale: null, deviceAir: null, airCam: null, xrfRun: null, airRun: null };
+    r = { clients: new Set(), agent: null, deviceCams: new Set(), frames: new Map(), scale: null, weighing: false, previewUntil: 0, edgeStatus: null, edgeAt: 0, deviceScale: null, deviceAir: null, deviceAirFoto: null, airCam: null, xrfRun: null, airRun: null };
     rooms.set(counterId, r);
   }
   return r;
@@ -288,6 +289,8 @@ export function joinAgent(counterId: string, ws: WebSocket) {
         raw: typeof x.raw === 'string' ? x.raw.slice(0, 400) : null,
         at: new Date().toISOString(),
       };
+      // proof: the water-scale camera at the moment the measurement finished (the display shows the result)
+      r.deviceAirFoto = latestFrame(counterId, 'air', 15_000);
       broadcast(counterId, { type: 'air_live', reading: r.deviceAir });
       return;
     }
@@ -452,3 +455,5 @@ export interface DeviceAir {
 }
 /** Last water-scale measurement of a counter (null when none since the server started). */
 export const deviceAirReading = (counterId: string): DeviceAir | null => room(counterId).deviceAir;
+/** The water-scale camera picture taken when that measurement came in (null when the camera sent none). */
+export const deviceAirFoto = (counterId: string): Buffer | null => room(counterId).deviceAirFoto;

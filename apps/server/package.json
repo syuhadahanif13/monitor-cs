@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "EZMETERAI_API_KEY= CRM_API_URL= ANTRIAN_API_KEY= tsx watch src/index.ts",
+    "dev": "EZMETERAI_API_KEY= CRM_API_URL= ANTRIAN_API_KEY= KARYAWAN_API_KEY= tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "seed": "tsx src/seed.ts",
     "test": "S3_BUCKET= tsx --test --test-concurrency=1 src/*.test.ts",

@@ -29,7 +29,7 @@ import {
   phaseStarted, } from '@rajaemas/shared';
 import TidakJadi from '../../components/TidakJadi';
 import { api, useCounterLive } from '../../api';
-import { LOGO_MARK_URL } from '../../config';
+import { LOGO_URL } from '../../config';
 import { TABLET_KEY } from './Home';
 import { FotoCs } from '../../components/FotoProfil';
 import { SignaturePad } from '../../components/SignaturePad';
@@ -105,8 +105,8 @@ export default function Tablet() {
       <div className="display standby">
         <header className="sb-header">
           <img
-            className="sb-logo"
-            src={LOGO_MARK_URL}
+            className="sb-logo-lengkap"
+            src={LOGO_URL}
             alt="Raja Emas Indonesia"
             draggable={false}
             onPointerDown={holdStart}
@@ -116,7 +116,6 @@ export default function Tablet() {
             onContextMenu={(e) => e.preventDefault()}
             style={{ userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none' } as React.CSSProperties}
           />
-          <span className="sb-brand">RAJA EMAS INDONESIA</span>
         </header>
         <main className="sb-main">
           <section className="sb-teks">
@@ -727,8 +726,14 @@ function CekSelesai({ tx, post }: { tx: Transaction; post: (p: string, b: unknow
 }
 
 /** Step 6 (jual): signed — the Head Store checks the transaction before the money is paid. */
-/** Seconds the details (total, rating) show first, and again after the customer taps the graphic. */
+/**
+ * Seconds the details (total, CS rating, Google review QR) show first, and again after the customer taps the
+ * graphic. Not rated yet: longer, since once the Head Store approves a transfer the customer may leave the counter.
+ * Rated: a little more time to scan the Google review QR.
+ */
 const TUNGGU_DETAIL_AWAL = 15;
+const TUNGGU_DETAIL_BELUM_NILAI = 60;
+const TUNGGU_DETAIL_SETELAH_NILAI = 20;
 const TUNGGU_DETAIL_SENTUH = 30;
 
 /**
@@ -739,8 +744,16 @@ const TUNGGU_DETAIL_SENTUH = 30;
 function LayarTunggu({ tx, post, token }: { tx: Transaction; post: (p: string, b: unknown) => Promise<unknown> | void; token: string }) {
   const [materi, setMateri] = useState<Promo[]>([]);
   const [i, setI] = useState(0);
-  const [detailSampai, setDetailSampai] = useState(() => Date.now() + TUNGGU_DETAIL_AWAL * 1000);
+  const [detailSampai, setDetailSampai] = useState(() => Date.now() + (tx.rating ? TUNGGU_DETAIL_AWAL : TUNGGU_DETAIL_BELUM_NILAI) * 1000);
   const [, setDetik] = useState(0);
+  // the customer just rated the CS: time to scan the Google review QR before the graphics start
+  const dinilai = !!tx.rating;
+  const dinilaiAwal = useRef(dinilai);
+  useEffect(() => {
+    if (!dinilai || dinilaiAwal.current) return;
+    dinilaiAwal.current = true;
+    setDetailSampai(Date.now() + TUNGGU_DETAIL_SETELAH_NILAI * 1000);
+  }, [dinilai]);
   useEffect(() => {
     api<Promo[]>(`/api/display/${encodeURIComponent(token)}/promo?tempat=tunggu`, { auth: false }).then(
       (p) => {
@@ -812,26 +825,30 @@ function Dana({ tx, post }: { tx: Transaction; post: (p: string, b: unknown) => 
     <>
       <h1 className="tb-judul">Konfirmasi penerimaan dana</h1>
       <div className="tb-grid sama">
-        <section className="card">
-          <h2>Detail transaksi</h2>
-          <Baris
-            rows={[
-              ['Jumlah', <b className="tb-jumlah">{rupiah(totalTx(tx, 'final'))}</b>],
-              ...(tx.bank
-                ? ([
-                    ['Bank tujuan', tx.bank.bank],
-                    ['Nomor rekening', tx.bank.norek],
-                    ['Rekening penerima', tx.bank.atasNama],
-                  ] as [string, ReactNode][])
-                : ([
-                    ['Metode', 'Tunai di counter'],
-                    ['Penerima', tx.customer.nama],
-                  ] as [string, ReactNode][])),
-              ['Waktu', waktuId(tx.approvedAt ?? tx.createdAt)],
-              ['No. referensi', tx.no],
-            ]}
-          />
-        </section>
+        <div className="tb-kolom">
+          <section className="card">
+            <h2>Detail transaksi</h2>
+            <Baris
+              rows={[
+                ['Jumlah', <b className="tb-jumlah">{rupiah(totalTx(tx, 'final'))}</b>],
+                ...(tx.bank
+                  ? ([
+                      ['Bank tujuan', tx.bank.bank],
+                      ['Nomor rekening', tx.bank.norek],
+                      ['Rekening penerima', tx.bank.atasNama],
+                    ] as [string, ReactNode][])
+                  : ([
+                      ['Metode', 'Tunai di counter'],
+                      ['Penerima', tx.customer.nama],
+                    ] as [string, ReactNode][])),
+                ['Waktu', waktuId(tx.approvedAt ?? tx.createdAt)],
+                ['No. referensi', tx.no],
+              ]}
+            />
+          </section>
+          {/* while waiting, not at the end: after the Head Store approves a transfer the customer may already leave */}
+          <UlasanGoogle tx={tx} />
+        </div>
         <div className="tb-kolom">
           <section className="card tb-status">
             <h2>Tanda terima dana</h2>
