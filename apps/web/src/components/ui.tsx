@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';
 import { LOGO_URL } from '../config';
-import type { FrameFeed } from '../api';
+import { peranTerakhir, type FrameFeed } from '../api';
 import {
   XRF_POINTS,
   itemSelesai,
@@ -59,10 +59,14 @@ export function useStaffPage() {
     if (!STAFF_PAGE.test(window.location.pathname)) return;
     document.documentElement.classList.add('has-appnav');
     document.body.classList.add('has-appnav');
+    // CS header (Figma) from the role last seen here, until AdminLinks knows the role from /api/me
+    const cs = peranTerakhir() === 'cs';
+    if (cs) document.body.classList.add('cs-nav-bawah');
     return () => {
       // the next staff page sets it again before it paints
       document.documentElement.classList.remove('has-appnav');
       document.body.classList.remove('has-appnav');
+      if (cs) document.body.classList.remove('cs-nav-bawah');
     };
   }, []);
 }

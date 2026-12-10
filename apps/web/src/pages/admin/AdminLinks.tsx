@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { setToken } from '../../api';
+import { ingatPeran, peranTerakhir, setToken } from '../../api';
 
 const COUNTER = ['cs', 'admin', 'superadmin'];
 const ADMIN = ['admin', 'superadmin'];
@@ -53,7 +53,9 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
     document.body.classList.toggle('no-menu', !menu);
     return () => document.body.classList.remove('no-menu');
   }, [menu]);
-  const cs = role === 'cs';
+  // role still loading: the role last seen here, so the header does not switch when /api/me answers
+  const cs = (role ?? peranTerakhir()) === 'cs';
+  useEffect(() => ingatPeran(role), [role]);
   useLayoutEffect(() => {
     document.body.classList.toggle('cs-nav-bawah', cs);
     return () => document.body.classList.remove('cs-nav-bawah');

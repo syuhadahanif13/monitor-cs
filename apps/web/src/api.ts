@@ -2,7 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 import type { ScaleReading, ScaleSource, Transaction } from '@rajaemas/shared';
 
 export const getToken = () => localStorage.getItem('re_token');
-export const setToken = (t: string | null) => (t ? localStorage.setItem('re_token', t) : localStorage.removeItem('re_token'));
+export const setToken = (t: string | null) => {
+  if (t) localStorage.setItem('re_token', t);
+  else {
+    localStorage.removeItem('re_token');
+    localStorage.removeItem('re_peran');
+  }
+};
+/**
+ * Role of the signed-in account as last seen on this device. Only for the first paint: the page layout (CS header
+ * vs. the other staff header) is chosen before /api/me answers, so the wrong header does not flash while it loads.
+ */
+export const peranTerakhir = () => localStorage.getItem('re_peran');
+export const ingatPeran = (role: string | undefined) => {
+  if (role) localStorage.setItem('re_peran', role);
+};
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; auth?: boolean } = {}): Promise<T> {
   const headers: Record<string, string> = {};

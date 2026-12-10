@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { api, setToken } from '../../api';
+import { api, ingatPeran, setToken } from '../../api';
 import { LogoLengkap } from '../../components/ui';
 
 export default function Login() {
@@ -20,6 +20,7 @@ export default function Login() {
     try {
       const r = await api<{ token: string; role: string }>('/api/login', { body: { username, pin }, auth: false });
       setToken(r.token);
+      ingatPeran(r.role);
       // Each role lands on its own page.
       nav(next ?? (r.role === 'finance' ? '/finance' : r.role === 'checker' ? '/checker' : r.role === 'headstore' ? '/headstore' : '/admin'));
     } catch (e: any) {
