@@ -18,6 +18,12 @@ const ITEMS = [
 ];
 /** One-page roles: nothing to switch to, so no menu (the logout button stays). Every role has Riwayat now. */
 const NO_MENU: string[] = [];
+/** CS (Figma "CS monitoring"): the three pages as a floating pill bar at the bottom, icons from the design. */
+const CS_NAV = [
+  { to: '/admin', label: 'Beranda', icon: 'nav-beranda', end: true },
+  { to: '/admin/riwayat', label: 'Riwayat', icon: 'nav-riwayat' },
+  { to: '/admin/kamera', label: 'Kamera', icon: 'nav-kamera' },
+];
 
 /**
  * Staff/admin navigation: a row of menu links inside the app bar at the top (the TopBar's .topnav-slot),
@@ -44,6 +50,11 @@ export default function AdminLinks({ role }: { role?: string }) {
     document.body.classList.toggle('no-menu', !menu);
     return () => document.body.classList.remove('no-menu');
   }, [menu]);
+  const cs = role === 'cs';
+  useLayoutEffect(() => {
+    document.body.classList.toggle('cs-nav-bawah', cs);
+    return () => document.body.classList.remove('cs-nav-bawah');
+  }, [cs]);
   return (
     <>
       <button
@@ -58,7 +69,20 @@ export default function AdminLinks({ role }: { role?: string }) {
       >
         <span className="ms">logout</span>
       </button>
+      {cs &&
+        createPortal(
+          <nav className="cs-nav" aria-label="Menu CS">
+            {CS_NAV.map((i) => (
+              <NavLink key={i.to} to={i.to} end={i.end} className="cs-nav-item">
+                <i aria-hidden style={{ WebkitMaskImage: `url(/figma-cs/${i.icon}.svg)`, maskImage: `url(/figma-cs/${i.icon}.svg)` }} />
+                {i.label}
+              </NavLink>
+            ))}
+          </nav>,
+          document.body,
+        )}
       {menu &&
+        !cs &&
         slot &&
         createPortal(
           <nav className="topnav" aria-label="Menu petugas">
