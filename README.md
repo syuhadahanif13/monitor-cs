@@ -1339,7 +1339,13 @@ lalu ikut di `service.ticket`. Bila mesin antrian belum tersambung, CS mengetik 
 
 ## 14. Database
 
-Skema di `apps/server/sql/schema.sql`, diterapkan otomatis saat server menyala (idempoten).
+Skema dikelola dengan **migrasi bernomor** di `apps/server/sql/migrations/` (`apps/server/src/migrate.ts`). Saat server menyala, migrasi yang belum pernah dijalankan di database itu diterapkan berurutan, masing-masing sekali, lalu dicatat di tabel `schema_migrations` (versi, nama berkas, checksum, waktu). Proses yang menyala bersamaan (cluster/replika) antre di kunci advisory, jadi hanya satu yang menerapkan.
+
+- `0001_baseline.sql` = `schema.sql` lama sampai v49. Isinya idempoten: di database yang sudah memakai skema itu, baseline tidak mengubah apa pun dan hanya dicatat.
+- **Menambah perubahan skema:** buat berkas baru dengan nomor berikutnya, misalnya `0002_branch_sumber.sql` (4 digit, huruf kecil, `_`). Jangan mengubah berkas yang sudah diterapkan; server akan melaporkannya di log dan tidak menjalankannya ulang.
+- Tiap berkas berjalan dalam satu transaksi bersama catatannya: kalau gagal, tidak ada yang berubah dan dicoba lagi saat server menyala berikutnya. Karena itu jangan pakai perintah yang tidak boleh di dalam transaksi (misalnya `CREATE INDEX CONCURRENTLY`).
+- Pembaruan data sekali jalan ditulis di migrasi juga (tidak perlu lagi penjaga `migrasi_sekali`).
+- Versi lama aplikasi yang masih berjalan pada database yang sama mengabaikan `schema_migrations` dan tetap menjalankan `schema.sql` miliknya; karena baseline idempoten, keduanya tidak bertabrakan. Migrasi baru (0002 dst.) harus tetap aman untuk versi lama selama masa peralihan (tambah kolom/tabel, jangan hapus atau ganti nama dulu).
 
 | Tabel | Isi |
 |---|---|

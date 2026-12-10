@@ -1,6 +1,6 @@
-import fs from 'node:fs';
 import pg from 'pg';
 import { env } from './env.ts';
+import { migrate } from './migrate.ts';
 
 // numeric -> JS number (weights/kadar fit easily); bigint (Rupiah) -> number
 pg.types.setTypeParser(1700, (v) => Number(v));
@@ -34,9 +34,9 @@ export async function one<T = any>(sql: string, params: unknown[] = []): Promise
   return rows[0] ?? null;
 }
 
-export async function applySchema() {
-  const sql = fs.readFileSync(new URL('../sql/schema.sql', import.meta.url), 'utf8');
-  await pool.query(sql);
+/** Applies the numbered migrations in sql/migrations that this database has not had yet (see migrate.ts). */
+export async function applySchema(log: (m: string) => void = () => {}) {
+  return migrate(pool, { log });
 }
 
 export async function audit(txId: string | null, actor: string, action: string, data?: unknown) {

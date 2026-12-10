@@ -27,9 +27,9 @@ const app = Fastify({ logger: { level: 'info' }, bodyLimit: 2 * 1024 * 1024 });
 for (let attempt = 1; ; attempt++) {
   try {
     // Many processes boot at once (cluster workers × replicas): one at a time applies the
-    // schema and bootstraps, the rest wait on the lock and then find everything in place.
+    // pending migrations (sql/migrations) and bootstraps, the rest wait on the lock and then find everything in place.
     await withSchemaLock(async () => {
-      await applySchema();
+      await applySchema((m) => console.log(m));
       await bootstrap((m) => console.log(m));
     });
     break;

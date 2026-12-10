@@ -95,6 +95,7 @@ test('akun checker per cabang dinonaktifkan sekali saja', { skip: TEST_DATABASE_
   const aktif = async (u: string) => (await one(`SELECT active FROM staff WHERE username = $1`, [u])).active as boolean;
 
   await q(`DELETE FROM migrasi_sekali WHERE kode = 'v42-checker-keliling'`); // as on the first start after the update
+  await q(`DELETE FROM schema_migrations WHERE versi = '0001'`); // the baseline (which holds v42) runs again
   await applySchema();
   assert.equal(await aktif(`checker.cm-${x}`), false);
   assert.equal(await aktif(`checker-${x}`), true);
@@ -104,8 +105,9 @@ test('akun checker per cabang dinonaktifkan sekali saja', { skip: TEST_DATABASE_
   assert.equal(await peran('checker4'), 'admin');
   await q(`DELETE FROM staff WHERE username IN ('checker3', 'checker4')`);
 
-  // switched on again by admin pusat: later starts leave it alone
+  // switched on again by admin pusat: later starts leave it alone, even when the baseline runs again
   await q(`UPDATE staff SET active = true WHERE username = $1`, [`checker.cm-${x}`]);
+  await q(`DELETE FROM schema_migrations WHERE versi = '0001'`);
   await applySchema();
   assert.equal(await aktif(`checker.cm-${x}`), true);
 });

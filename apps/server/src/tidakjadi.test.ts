@@ -170,6 +170,7 @@ test('Beli brand lain + alasan tidak jadi sampai ke API CRM', { skip: TEST_DATAB
   await q(`INSERT INTO audit_log (tx_id, actor, action, data) VALUES ($1, 'CS LAMA', 'tx.cancel', '{"alasan":"pelanggan pergi"}')`, [e]);
   const f = await mulai('beli', 'persetujuan', 'batal');
   await q(`INSERT INTO audit_log (tx_id, actor, action, data) VALUES ($1, 'pelanggan', 'tx.decline', '{"total":1}')`, [f]);
+  await q(`DELETE FROM schema_migrations WHERE versi = '0001'`); // a database from before the baseline: it runs once
   await applySchema();
   const g = await mulai('jual', 'cek');
   await q('UPDATE transactions SET demo = true WHERE id = $1', [g]);
