@@ -2474,8 +2474,10 @@ select.in.in-kecil { width: auto; min-width: 0; padding: 6px 34px 6px 12px; font
 :root {
   --fg-bg: #F6F6FF;
   --fg-glow:
-    radial-gradient(860px 860px at -240px -400px, rgba(146, 128, 238, .18), transparent 70%),
-    radial-gradient(900px 900px at calc(100% + 240px) calc(100% + 240px), rgba(225, 193, 98, .18), transparent 70%);
+    /* Figma: an 860 px circle at left -240 / top -400 (centre 190, 30) and a 900 px circle at left 640 / top 530 of the
+       1280 × 1090 frame (centre 190 px from the right, 110 px from the bottom); each fades out at 70 % of its radius */
+    radial-gradient(circle 430px at 190px 30px, rgba(146, 128, 238, .18), rgba(146, 128, 238, 0) 70%),
+    radial-gradient(circle 450px at calc(100% - 190px) calc(100% - 110px), rgba(225, 193, 98, .18), rgba(225, 193, 98, 0) 70%);
   --fg-line: var(--primary-100);
   --fg-card: rgba(255, 255, 255, .7);
   --fg-card-border: rgba(255, 255, 255, .9);
