@@ -119,6 +119,8 @@ interface Changes {
   csTerpasang: string[];
   /** Old CRM CS accounts no employee matches: switched off (the employee data decides who is CS). */
   csLamaNonaktif: string[];
+  /** Doubled branches (same employee-data name) folded into one. */
+  cabangDobel: string[];
 }
 /** A CS employee without an account, at a branch that still has unpaired CRM CS accounts: admin pusat pairs or creates. */
 export interface Menunggu {
@@ -239,6 +241,36 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
   //    history stay); a name with none gets a new branch. A branch claimed by more than one name goes to one of them:
   //    admin pusat's pick, else the name the branch already carries, else the name whose words are in the branch name, else the one sharing most words with the
   //    branch name and code, else the fewest extra words, else the most people. The others get branches of their own. Every paired branch then carries the employee-data name.
+  // Two branches carrying the same employee-data name (an earlier version made such doubles): keep one (the CRM-linked
+  // one, else the shortest code), move the other's accounts and name pairs over, and remove it when it has no history;
+  // a double that has history only loses the name.
+  const perNama = new Map<string, typeof branches>();
+  for (const b of branches) if (b.nama_karyawan) perNama.set(b.nama_karyawan, [...(perNama.get(b.nama_karyawan) ?? []), b]);
+  for (const [nama, bs] of perNama) {
+    if (bs.length < 2) continue;
+    const crm = new Set((await c.query('SELECT id FROM branches WHERE id = ANY($1::uuid[]) AND crm_outlet_id IS NOT NULL', [bs.map((b) => b.id)])).rows.map((r) => r.id));
+    const [tetap, ...dobel] = [...bs].sort((a, b) => Number(crm.has(b.id)) - Number(crm.has(a.id)) || a.kode.length - b.kode.length || a.kode.localeCompare(b.kode));
+    for (const d of dobel) {
+      await c.query('UPDATE staff SET branch_id = $2 WHERE branch_id = $1', [d.id, tetap.id]);
+      await c.query('UPDATE karyawan_cabang SET branch_id = $2 WHERE branch_id = $1', [d.id, tetap.id]);
+      await c.query('SAVEPOINT dobel');
+      try {
+        await c.query('DELETE FROM counters WHERE branch_id = $1', [d.id]);
+        await c.query('DELETE FROM branches WHERE id = $1', [d.id]);
+        await c.query('RELEASE SAVEPOINT dobel');
+        branches.splice(branches.indexOf(d), 1);
+        byKode.delete(d.kode);
+        byId.delete(d.id);
+        ch.cabangDobel.push(`${d.kode} → ${tetap.kode} (${nama}, dihapus)`);
+      } catch {
+        await c.query('ROLLBACK TO SAVEPOINT dobel');
+        await c.query('UPDATE branches SET nama_karyawan = NULL WHERE id = $1', [d.id]);
+        d.nama_karyawan = null;
+        ch.cabangDobel.push(`${d.kode} → ${tetap.kode} (${nama}, ada riwayat: tetap ada)`);
+      }
+    }
+  }
+
   const pairs = new Map((await c.query('SELECT nama, branch_id, manual FROM karyawan_cabang')).rows.map((r) => [r.nama, r]));
   const jumlah = new Map<string, number>();
   for (const k of people) { const n = teks(k.cabang); if (n && diToko(peranKaryawan(k))) jumlah.set(n, (jumlah.get(n) ?? 0) + 1); }
@@ -441,7 +473,7 @@ async function doSync(actor: string, force: boolean): Promise<KaryawanResult> {
     const cs = withCs ? all.filter(isCsKaryawan) : [];
     if (!heads.length) throw new Error('data karyawan tidak berisi Head Store / Vice Head — sinkron dibatalkan, akun tidak diubah');
     if (withCs && !cs.length) throw new Error('data karyawan tidak berisi CS (Frontliner) — sinkron dibatalkan, akun tidak diubah');
-    const changes: Changes = { added: [], updated: [], deactivated: [], umumOff: [], umumOn: [], paired: [], cabangBaru: [], cabangNama: [], csTerpasang: [], csLamaNonaktif: [] };
+    const changes: Changes = { added: [], updated: [], deactivated: [], umumOff: [], umumOn: [], paired: [], cabangBaru: [], cabangNama: [], csTerpasang: [], csLamaNonaktif: [], cabangDobel: [] };
     let menunggu: Menunggu[] = [];
     const c = await pool.connect();
     try {

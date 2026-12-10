@@ -166,6 +166,15 @@ test('sinkron karyawan: akun pribadi, akun umum, pilihan admin, pengaman', { ski
   const ulang = await syncKaryawan('uji');
   assert.ok(ulang.ok && !ulang.changes.cabangBaru.length && !ulang.changes.cabangNama.length, 'sinkron kedua tidak mengubah cabang');
 
+  // A double of Bravo… Park (an earlier version made such): folded into the first, its account moved over.
+  const dobel = await one(`INSERT INTO branches (kode, nama, nama_karyawan) VALUES ($1, $2, $2) RETURNING id`, [`${park.kode}-2`, `Bravo${x} Park`]);
+  await q(`INSERT INTO counters (branch_id, nama, display_token, agent_token) VALUES ($1, 'Counter 1', $2, $3)`, [dobel.id, `d1-${x}`, `d2-${x}`]);
+  await q('UPDATE staff SET branch_id = $2 WHERE nip = $1', [`T${n}.4`, dobel.id]);
+  const lipat = await syncKaryawan('uji');
+  assert.ok(lipat.ok && lipat.changes.cabangDobel.length === 1, JSON.stringify(lipat));
+  assert.equal(await one('SELECT 1 FROM branches WHERE id = $1', [dobel.id]), null, 'cabang dobel tanpa riwayat dihapus');
+  assert.equal((await akun(4)).branch_id, park.id);
+
   // Admin pusat: "Bravo… Park" is Bravo. The choice is kept.
   await q('UPDATE karyawan_cabang SET branch_id = $2, manual = true WHERE nama = $1', [`Bravo${x} Park`, bravo.id]);
   assert.ok((await syncKaryawan('uji')).ok);
