@@ -41,12 +41,13 @@ async function s3Fetch(method: 'GET' | 'PUT' | 'HEAD', rel: string, body?: Buffe
 // Longest side in px and JPEG quality. ID cards and transfer proofs stay sharper: people read the small text.
 // Not listed = stored as it came (signatures and PDFs are hashed or signed, latih-air is training material).
 // mozjpeg: the same quality in a smaller file.
-const KOMPRES: Record<string, { sisi: number; mutu: number }> = {
+const KOMPRES: Record<string, { sisi: number; mutu: number; /** target size vs. the original; the quality steps down to mutuMin until reached */ target?: number; mutuMin?: number }> = {
   timbangan: { sisi: 1280, mutu: 80 },
   air: { sisi: 1280, mutu: 80 },
   baki: { sisi: 1280, mutu: 80 },
   'xrf-device': { sisi: 1280, mutu: 80 },
-  ktp: { sisi: 2000, mutu: 88 },
+  // KTP: at most half the original JPEG (the browser already sends a ~2000 px JPEG); quality not below 65 so the NIK stays readable.
+  ktp: { sisi: 2000, mutu: 85, target: 0.5, mutuMin: 65 },
   bukti: { sisi: 2400, mutu: 88 },
   promo: { sisi: 1920, mutu: 85 },
   // Device-camera originals: full resolution up to 4K (detail for later checks), compressed like a phone photo.
@@ -60,12 +61,19 @@ export async function kompres(folder: string, buf: Buffer, ext: string): Promise
   const k = KOMPRES[folder];
   if (!k || ext === 'pdf') return { buf, ext };
   try {
-    const out = await sharp(buf)
+    const kecil = await sharp(buf)
       .autoOrient()
       .resize({ width: k.sisi, height: k.sisi, fit: 'inside', withoutEnlargement: true })
       .flatten({ background: '#fff' })
-      .jpeg({ quality: k.mutu, mozjpeg: true })
-      .toBuffer();
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const jpeg = (mutu: number) => sharp(kecil.data, { raw: kecil.info }).jpeg({ quality: mutu, mozjpeg: true }).toBuffer();
+    let out = await jpeg(k.mutu);
+    if (k.target) {
+      // step the quality down until the target size is reached (or the floor)
+      for (let mutu = k.mutu - 5; out.length > buf.length * k.target && mutu >= (k.mutuMin ?? k.mutu); mutu -= 5) out = await jpeg(mutu);
+      return out.length < buf.length ? { buf: out, ext: 'jpg' } : { buf, ext };
+    }
     // A second JPEG round costs detail: only when it really saves space.
     return out.length < buf.length * 0.8 ? { buf: out, ext: 'jpg' } : { buf, ext };
   } catch {

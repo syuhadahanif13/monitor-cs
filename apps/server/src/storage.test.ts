@@ -65,6 +65,10 @@ test('KTP PNG menjadi JPG 2000 px; tanda tangan, PDF, bahan latih dan gambar rus
   const ktp = await saveFile('ktp', await sharp(await foto(2600, 1600)).png().toBuffer(), 'png');
   assert.match(ktp, /\.jpg$/);
   assert.equal((await sharp(await readStored(ktp)).metadata()).width, 2000);
+  // a KTP JPEG already sent at 2000 px (as the console does) is stored at most half its size
+  const kirim = await sharp(await foto(2000, 1260)).jpeg({ quality: 88 }).toBuffer();
+  const ktp2 = await saveFile('ktp', kirim, 'jpg');
+  assert.ok((await readStored(ktp2)).length <= kirim.length * 0.5, 'KTP ≤ 50% dari JPEG asli');
   const png = await sharp(await foto(2600, 900)).png().toBuffer();
   for (const [folder, buf, ext] of [['ttd', png, 'png'], ['bukti', Buffer.from('%PDF-1.4 uji'), 'pdf'], ['latih-air', await foto(1920, 1080), 'jpg'], ['timbangan', Buffer.from('bukan gambar'), 'jpg']] as const) {
     const rel = await saveFile(folder, buf, ext);
