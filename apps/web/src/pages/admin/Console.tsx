@@ -172,16 +172,7 @@ export default function Console() {
         }
         right={
           me.staff.role === 'cs' ? (
-            <AdminLinks
-              role={me.staff.role}
-              nama={me.staff.nama}
-              akun={
-                <span className="cs-akun-foto">
-                  <FotoProfil foto={me.staff.foto} nama={me.staff.nama} onChange={(foto) => setMe({ ...me, staff: { ...me.staff, foto } })} onError={showToast} />
-                  Foto profil <small>tampil di tablet pelanggan</small>
-                </span>
-              }
-            />
+            <AdminLinks role={me.staff.role} nama={me.staff.nama} />
           ) : (
             <>
               <FotoProfil foto={me.staff.foto} nama={me.staff.nama} onChange={(foto) => setMe({ ...me, staff: { ...me.staff, foto } })} onError={showToast} />{' '}
@@ -725,7 +716,8 @@ function NewTx({
   const [ktp, setKtp] = useState<{ ref: string; preview: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
-  const [source, setSource] = useState<KtpSource>('baki');
+  // ID photo: device camera or file only (the tray camera is for the gold, not the card)
+  const [source, setSource] = useState<'device' | 'file'>('device');
   const [deviceId, setDeviceId] = useState(localStorage.getItem('re_ktp_cam') ?? '');
   const { devices, error: camError } = useVideoDevices(source === 'device');
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -900,8 +892,7 @@ function NewTx({
             {demo && <small> · opsional (akun demo)</small>}
           </span>
           <span className="cs-pilih">
-            <select className="in" aria-label="Sumber foto" value={source} onChange={(e) => setSource(e.target.value as KtpSource)}>
-              <option value="baki">Kamera baki</option>
+            <select className="in" aria-label="Sumber foto" value={source} onChange={(e) => setSource(e.target.value as 'device' | 'file')}>
               <option value="device">Kamera perangkat</option>
               <option value="file">Unggah file</option>
             </select>
@@ -927,29 +918,6 @@ function NewTx({
               <img src={pratinjau ?? ktp!.preview} alt={`Foto ${docLabel}`} />
               {busy && <span className="ktp-membaca">Membaca {docLabel}…</span>}
             </div>
-          )}
-
-          {source === 'baki' && (
-            <>
-              {!ktp && (
-                <div className="cs-kamera">
-                  <CamPanel src={live.frames.baki} live={{ feed: live.feed, cam: 'baki' }} empty={live.agentOnline ? 'Menyalakan kamera baki…' : 'Kamera baki offline — pakai kamera perangkat atau unggah file'} />
-                  <span className="cs-bingkai" aria-hidden>
-                    <i />
-                    Letakkan {docLabel} di dalam kotak
-                  </span>
-                  {live.frames.baki && (
-                    <span className="cs-langsung">
-                      <i /> Langsung · Kamera baki
-                    </span>
-                  )}
-                </div>
-              )}
-              <button className="btn block cs-ambil" disabled={busy || !live.frames.baki} onClick={() => readKtp({ fromCamera: true }, live.feed.latest.baki ?? live.frames.baki)}>
-                <img src="/figma-cs/kamera.svg" alt="" width={20} height={20} />
-                {ktp ? 'Foto ulang dari kamera baki' : `Ambil foto ${docLabel}`}
-              </button>
-            </>
           )}
 
           {source === 'device' && (

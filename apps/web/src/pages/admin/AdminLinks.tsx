@@ -15,6 +15,7 @@ const ITEMS = [
   { to: '/edge', label: 'Edge', icon: 'router', roles: ADMIN },
   { to: '/admin/akun', label: 'Akun', icon: 'group', roles: ['superadmin'] },
   { to: '/admin/pengaturan', label: 'Pengaturan', icon: 'settings', roles: ADMIN },
+  { to: '/admin/profil', label: 'Profil', icon: 'person', roles: [...COUNTER, 'headstore', 'checker', 'finance'] },
 ];
 /** One-page roles: nothing to switch to, so no menu (the logout button stays). Every role has Riwayat now. */
 const NO_MENU: string[] = [];
@@ -22,7 +23,9 @@ const NO_MENU: string[] = [];
 const CS_NAV = [
   { to: '/admin', label: 'Beranda', icon: 'nav-beranda', end: true },
   { to: '/admin/riwayat', label: 'Riwayat', icon: 'nav-riwayat' },
-  { to: '/admin/kamera', label: 'Kamera', icon: 'nav-kamera' },
+  // Kamera: superadmin only
+  { to: '/admin/kamera', label: 'Kamera', icon: 'nav-kamera', roles: ['superadmin'] },
+  { to: '/admin/profil', label: 'Profil', icon: 'nav-profil' },
 ];
 
 /**
@@ -77,6 +80,12 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
           <summary title="Akun">{nama || 'Akun'}</summary>
           <div className="cs-akun-menu">
             {akun}
+            <NavLink to="/admin/profil" className="cs-akun-profil">
+              <span className="ms" aria-hidden>
+                person
+              </span>
+              Profil saya
+            </NavLink>
             <button type="button" className="cs-akun-keluar" onClick={keluar}>
               <span className="ms" aria-hidden>
                 logout
@@ -99,7 +108,7 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
       {cs &&
         createPortal(
           <nav className="cs-nav" aria-label="Menu CS">
-            {CS_NAV.map((i) => (
+            {CS_NAV.filter((i) => !('roles' in i) || i.roles!.includes(role ?? '')).map((i) => (
               <NavLink key={i.to} to={i.to} end={i.end} className="cs-nav-item">
                 <i aria-hidden style={{ WebkitMaskImage: `url(/figma-cs/${i.icon}.svg)`, maskImage: `url(/figma-cs/${i.icon}.svg)` }} />
                 {i.label}

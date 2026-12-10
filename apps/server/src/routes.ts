@@ -470,6 +470,79 @@ export async function routes(app: FastifyInstance) {
     return { foto: fileUrl(path) };
   });
 
+  // Own profile (Profil page, every role). The name follows the employee data (NIP) or the CRM when synced from
+  // there, the e-mail follows the CRM: those fields are read-only, a sync would overwrite them.
+  const profil = async (sid: string) => {
+    const r = await one(
+      `SELECT s.nama, s.username, s.email, s.nip, s.jabatan, s.role, s.foto_path, s.crm_cs_id, b.nama AS cabang
+         FROM staff s JOIN branches b ON b.id = s.branch_id WHERE s.id = $1`,
+      [sid],
+    );
+    if (!r) throw new HttpError(401, 'Akun tidak ditemukan, silakan login ulang');
+    return {
+      nama: r.nama as string,
+      username: r.username as string,
+      email: (r.email as string | null) ?? null,
+      nip: (r.nip as string | null) ?? null,
+      jabatan: (r.jabatan as string | null) ?? null,
+      role: r.role as string,
+      cabang: r.cabang as string,
+      foto: fileUrl(r.foto_path),
+      namaDari: (r.nip ? 'karyawan' : r.crm_cs_id != null ? 'crm' : null) as 'karyawan' | 'crm' | null,
+      emailDari: (r.crm_cs_id != null ? 'crm' : null) as 'crm' | null,
+    };
+  };
+  app.get('/api/me/profil', async (req) => profil(staffOf(req).sid));
+  app.put('/api/me/profil', async (req) => {
+    const s = staffOf(req);
+    const b = (req.body ?? {}) as { nama?: string; email?: string | null };
+    const p = await profil(s.sid);
+    const set: string[] = [];
+    const val: unknown[] = [s.sid];
+    if (b.nama !== undefined) {
+      const nama = String(b.nama).trim().replace(/\s+/g, ' ').toUpperCase();
+      if (nama !== p.nama) {
+        if (p.namaDari) throw bad(p.namaDari === 'karyawan' ? 'Nama mengikuti data karyawan REI — ubah lewat HR' : 'Nama mengikuti data CRM — ubah di CRM');
+        if (nama.length < 2 || nama.length > 80) throw bad('Nama 2–80 huruf');
+        val.push(nama);
+        set.push(`nama = $${val.length}`);
+      }
+    }
+    if (b.email !== undefined) {
+      const email = String(b.email ?? '').trim().toLowerCase() || null;
+      if (email !== p.email) {
+        if (p.emailDari) throw bad('Email mengikuti data CRM — ubah di CRM');
+        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw bad('Format email tidak valid');
+        // the e-mail also works as a login name: never one another account uses
+        if (email && (await one('SELECT 1 FROM staff WHERE id <> $1 AND (lower(email) = $2 OR username = $2)', [s.sid, email]))) throw bad('Email sudah dipakai akun lain');
+        val.push(email);
+        set.push(`email = $${val.length}`);
+      }
+    }
+    if (set.length) {
+      await q(`UPDATE staff SET ${set.join(', ')} WHERE id = $1`, val);
+      await audit(null, s.nama, 'staff.profil', { nama: b.nama, email: b.email });
+    }
+    const baru = await profil(s.sid);
+    // the name rides in the session token: a fresh one with the same expiry
+    const sisaJam = Math.max(0.1, (s.exp - Date.now()) / 3600_000);
+    const token = baru.nama !== s.nama ? issueStaffToken({ sid: s.sid, branchId: s.branchId, nama: baru.nama, role: s.role }, sisaJam) : undefined;
+    return { ...baru, token };
+  });
+  app.put('/api/me/pin', async (req) => {
+    const s = staffOf(req);
+    const { lama, baru } = (req.body ?? {}) as { lama?: string; baru?: string };
+    const r = await one('SELECT pin_hash, demo FROM staff WHERE id = $1', [s.sid]);
+    if (!r) throw new HttpError(401, 'Akun tidak ditemukan, silakan login ulang');
+    if (r.demo) throw bad('PIN akun demo tidak bisa diubah');
+    if (!r.pin_hash || !checkPin(String(lama ?? ''), r.pin_hash)) throw bad('PIN lama salah');
+    if (!/^\d{6}$/.test(String(baru ?? ''))) throw bad('PIN baru harus 6 angka');
+    if (baru === lama) throw bad('PIN baru sama dengan PIN lama');
+    await q('UPDATE staff SET pin_hash = $2 WHERE id = $1', [s.sid, hashPin(String(baru))]);
+    await audit(null, s.nama, 'staff.pin', {});
+    return { ok: true };
+  });
+
   // CS signs the nota ("Dibayar oleh") after the customer signed, before the Head Store validates.
   app.post('/api/tx/:id/ttd-cs', async (req) => {
     const s = staffOf(req);

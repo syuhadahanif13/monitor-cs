@@ -3216,3 +3216,23 @@ html body.cs-nav-bawah .topbar.topbar .who { flex: none; margin-left: 12px; disp
 .cs-akun-keluar .ms { font-size: 20px; width: 40px; text-align: center; }
 /* tablet: layar sambut memakai logo emas yang sama, tanpa bidang ungu */
 .sb-logo-lengkap.sb-logo-emas { background: transparent; padding: 0; border-radius: 0; height: 44px; width: auto; }
+
+/* ---------- Profil saya (semua peran) ---------- */
+.profil-halaman { max-width: 720px; }
+.profil-halaman > h1 { margin: 0 0 16px; }
+.profil-halaman .card { margin-bottom: 16px; }
+.profil-kepala { display: flex; align-items: center; gap: 16px; padding: 20px; }
+.profil-kepala .foto-profil { width: 72px; height: 72px; flex: none; }
+.profil-kepala b { display: block; font-size: 18px; color: var(--fg-title); }
+.profil-kepala span { display: block; font-size: 14px; color: var(--fg-text-2); margin-top: 2px; }
+.profil-kepala small { display: block; font-size: 12px; color: var(--fg-text-2); margin-top: 6px; }
+.profil-form label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--fg-text); margin-bottom: 14px; }
+.profil-form label small { font-size: 12px; color: var(--fg-text-2); }
+.profil-form label small.error { color: var(--error-700); }
+.profil-form .row { display: flex; gap: 10px; justify-content: flex-end; }
+.profil-info { display: grid; grid-template-columns: 120px 1fr; gap: 8px 12px; margin: 4px 0 18px; font-size: 14px; }
+.profil-info dt { color: var(--fg-text-2); }
+.profil-info dd { margin: 0; color: var(--fg-text); font-weight: 500; }
+.cs-akun-profil { display: flex; align-items: center; gap: 10px; padding: 10px 8px; border-radius: 10px; font-size: 14px; color: var(--fg-text); text-decoration: none; }
+.cs-akun-profil:hover { background: var(--primary-50); }
+.cs-akun-profil .ms { font-size: 20px; width: 40px; text-align: center; }
