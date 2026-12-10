@@ -203,7 +203,7 @@ export default function Riwayat() {
   const [status, setStatus] = useState('');
   const [branch, setBranch] = useState('');
   const [branches, setBranches] = useState<{ id: string; nama: string }[]>([]);
-  const [me, setMe] = useState<{ staff: { role: string }; branch: { nama: string } } | null>(null);
+  const [me, setMe] = useState<{ staff: { role: string; nama?: string }; branch: { nama: string } } | null>(null);
   const role = me?.staff.role;
   const lintas = role === 'finance'; // several branches: show the branch column and filter
   const counter = role === 'cs' || role === 'admin' || role === 'superadmin';
@@ -239,7 +239,7 @@ export default function Riwayat() {
   const setReview = (id: string, status: GoogleReview) => api(`/api/tx/${id}/google-review`, { body: { status } }).then(() => load());
   return (
     <>
-      <TopBar where={me ? <BranchSwitch role={me.staff.role} nama={lintas ? 'Finance' : me.branch.nama} /> : undefined} right={<AdminLinks role={role} />} />
+      <TopBar where={me ? <BranchSwitch role={me.staff.role} nama={lintas ? 'Finance' : me.branch.nama} /> : undefined} right={<AdminLinks role={role}  nama={me?.staff.nama} />} />
       <div className="page">
         <div className="page-head">
           <h1>Riwayat transaksi</h1>

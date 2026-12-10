@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { setToken } from '../../api';
@@ -29,7 +29,7 @@ const CS_NAV = [
  * Staff/admin navigation: a row of menu links inside the app bar at the top (the TopBar's .topnav-slot),
  * like a website header. The logout button stays at the right end of the bar.
  */
-export default function AdminLinks({ role }: { role?: string }) {
+export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS: name in the header, opens the account menu */ nama?: string; /** CS: extra rows in the account menu */ akun?: ReactNode }) {
   const nav = useNavigate();
   const menu = !NO_MENU.includes(role ?? '');
   // the slot is in the app bar this button sits in; found after the bar is in the page
@@ -55,20 +55,47 @@ export default function AdminLinks({ role }: { role?: string }) {
     document.body.classList.toggle('cs-nav-bawah', cs);
     return () => document.body.classList.remove('cs-nav-bawah');
   }, [cs]);
+  const keluar = () => {
+    setToken(null);
+    nav('/admin/login');
+  };
+  const akunRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (!cs) return;
+    // the account menu closes on a click elsewhere
+    const tutup = (e: MouseEvent) => {
+      const d = akunRef.current;
+      if (d?.open && !d.contains(e.target as Node)) d.open = false;
+    };
+    document.addEventListener('click', tutup);
+    return () => document.removeEventListener('click', tutup);
+  }, [cs]);
   return (
     <>
+      {cs ? (
+        <details className="cs-akun" ref={akunRef}>
+          <summary title="Akun">{nama || 'Akun'}</summary>
+          <div className="cs-akun-menu">
+            {akun}
+            <button type="button" className="cs-akun-keluar" onClick={keluar}>
+              <span className="ms" aria-hidden>
+                logout
+              </span>
+              Keluar
+            </button>
+          </div>
+        </details>
+      ) : (
       <button
         type="button"
         className="icon-btn on-dark"
         title="Keluar"
         aria-label="Keluar"
-        onClick={() => {
-          setToken(null);
-          nav('/admin/login');
-        }}
+        onClick={keluar}
       >
         <span className="ms">logout</span>
       </button>
+      )}
       {cs &&
         createPortal(
           <nav className="cs-nav" aria-label="Menu CS">

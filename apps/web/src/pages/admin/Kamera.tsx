@@ -16,7 +16,7 @@ type Role = (typeof ROLES)[number]['key'];
 type Mapping = Record<Role, string>; // deviceId or ''
 
 interface Me {
-  staff: { role: string };
+  staff: { role: string; nama?: string };
   branch: { nama: string };
   counters: { id: string; nama: string }[];
 }
@@ -111,7 +111,7 @@ export default function Kamera() {
 
   return (
     <>
-      <TopBar where={me ? <BranchSwitch role={me.staff.role} nama={me.branch.nama} /> : undefined} right={<AdminLinks role={me?.staff.role} />} />
+      <TopBar where={me ? <BranchSwitch role={me.staff.role} nama={me.branch.nama} /> : undefined} right={<AdminLinks role={me?.staff.role}  nama={me?.staff.nama} />} />
       <div className="page">
         <div className="page-head">
         <h1>Kamera perangkat</h1>

@@ -44,7 +44,7 @@ import {
 } from '@rajaemas/shared';
 import { api, fmtTime, getToken, setToken, useCounterLive, type AntrianCall, type UnassignedXrf } from '../../api';
 import { ELEMENT_NAMES } from '../../components/customer';
-import { CamPanel, RunClock, ItemTable, Qr, RekeningBadge, ScaleBadge, TopBar, scaleSourceText, useToast } from '../../components/ui';
+import { CamPanel, RunClock, ItemTable, Qr, RekeningBadge, ScaleBadge, TopBar, namaCabang, scaleSourceText, useToast } from '../../components/ui';
 import { DeviceVideo, ambilBingkai, captureJpeg, captureJpegTunggu, kecilkanGambar, useVideoDevices } from '../../components/deviceCam';
 import { BeliDone, BeliItems } from './Beli';
 import { TtdCs } from '../../components/TtdCs';
@@ -153,7 +153,7 @@ export default function Console() {
         where={
           <>
             <span className="where-branch">
-              <BranchSwitch role={me.staff.role} nama={me.branch.nama} />
+              <BranchSwitch role={me.staff.role} nama={me.staff.role === 'cs' ? namaCabang(me.branch.nama) : me.branch.nama} />
             </span>
             <select
               className="where-counter"
@@ -171,11 +171,23 @@ export default function Console() {
           </>
         }
         right={
-          <>
-            <FotoProfil foto={me.staff.foto} nama={me.staff.nama} onChange={(foto) => setMe({ ...me, staff: { ...me.staff, foto } })} onError={showToast} />{' '}
-            <b>{me.staff.nama}</b>{' '}
-            <AdminLinks role={me.staff.role} />
-          </>
+          me.staff.role === 'cs' ? (
+            <AdminLinks
+              role={me.staff.role}
+              nama={me.staff.nama}
+              akun={
+                <span className="cs-akun-foto">
+                  <FotoProfil foto={me.staff.foto} nama={me.staff.nama} onChange={(foto) => setMe({ ...me, staff: { ...me.staff, foto } })} onError={showToast} />
+                  Foto profil <small>tampil di tablet pelanggan</small>
+                </span>
+              }
+            />
+          ) : (
+            <>
+              <FotoProfil foto={me.staff.foto} nama={me.staff.nama} onChange={(foto) => setMe({ ...me, staff: { ...me.staff, foto } })} onError={showToast} />{' '}
+              <b>{me.staff.nama}</b> <AdminLinks role={me.staff.role} />
+            </>
+          )
         }
       />
       <div className="page cs-halaman">

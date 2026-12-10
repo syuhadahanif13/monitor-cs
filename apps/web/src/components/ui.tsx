@@ -28,6 +28,9 @@ import {
   phaseStarted,
 } from '@rajaemas/shared';
 
+/** Branch as in the CS / tablet header ("Jakarta Pusat – Petojo"): without the "RAJA EMAS - " prefix. */
+export const namaCabang = (nama: string) => nama.replace(/^RAJA EMAS\s*-\s*/i, '');
+
 /** Full logo (emblem + wordmark as one image) for the login pages, on a dark header. */
 export function LogoLengkap() {
   return <img className="logo-lengkap" src={LOGO_URL} alt="Raja Emas Indonesia" />;
@@ -38,6 +41,8 @@ export function Brand() {
     // the full logo picture (mark + name), never the name as text; on brand purple, the name is light gold
     <div className="brand brand-logo">
       <img className="brand-lengkap" src={LOGO_URL} alt="Raja Emas Indonesia" />
+      {/* CS pages (Figma "CS monitoring"): the gold logo straight on the light header; shown by CSS on body.cs-nav-bawah */}
+      <img className="brand-cs" src="/figma-cs/logo-header.png" alt="Raja Emas Indonesia" width={221} height={44} loading="lazy" />
     </div>
   );
 }

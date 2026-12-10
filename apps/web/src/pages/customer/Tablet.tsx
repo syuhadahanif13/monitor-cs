@@ -29,11 +29,10 @@ import {
   phaseStarted, } from '@rajaemas/shared';
 import TidakJadi from '../../components/TidakJadi';
 import { api, useCounterLive } from '../../api';
-import { LOGO_URL } from '../../config';
 import { TABLET_KEY } from './Home';
 import { FotoCs } from '../../components/FotoProfil';
 import { SignaturePad } from '../../components/SignaturePad';
-import { Qr, TopBar, useToast } from '../../components/ui';
+import { Qr, TopBar, namaCabang, useToast } from '../../components/ui';
 import { BatasTunai, Timeline } from '../../components/customer';
 import { BeliApproval, BeliPayment, BeliProduk, BeliReceipt } from './TabletBeli';
 import { useFotoTahap } from '../../components/fotoTahap';
@@ -105,8 +104,8 @@ export default function Tablet() {
       <div className="display standby">
         <header className="sb-header">
           <img
-            className="sb-logo-lengkap"
-            src={LOGO_URL}
+            className="sb-logo-lengkap sb-logo-emas"
+            src="/figma-cs/logo-header.png"
             alt="Raja Emas Indonesia"
             draggable={false}
             onPointerDown={holdStart}
@@ -124,7 +123,7 @@ export default function Tablet() {
             {where && (
               <span className="sb-lokasi">
                 <span className="ms" aria-hidden>location_on</span>
-                {where.branch}
+                {namaCabang(where.branch)}
               </span>
             )}
             <div className="sb-layanan">
@@ -183,7 +182,7 @@ export default function Tablet() {
       <TopBar
         right={
           <span className="tablet-cs">
-            <span className="tc-lokasi">{tx.branch.nama}</span>
+            <span className="tc-lokasi">{namaCabang(tx.branch.nama)}</span>
             <i className="tc-garis" aria-hidden />
             <span className="tc-loket">{tx.counter.nama}</span>
             <span className="tc-oleh">
