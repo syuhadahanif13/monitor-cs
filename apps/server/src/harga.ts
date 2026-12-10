@@ -77,16 +77,24 @@ async function syncBranchK24() {
   }
 }
 
-export async function startHargaSync() {
+async function loadSavedHarga() {
+  const saved = await one<{ data: ApiData; fetched_at: Date }>('SELECT data, fetched_at FROM harga_api WHERE id = 1');
+  if (saved && valid(saved.data)) latest = { data: saved.data, fetchedAt: saved.fetched_at };
+}
+
+/**
+ * Every process keeps the price list in memory. Only the leader fetches the API (and writes the
+ * database copy); followers re-read that copy, so all processes serve the same prices.
+ */
+export async function startHargaSync(isLeader: () => boolean = () => true) {
   if (!hargaApiEnabled()) {
     console.log('[harga] HARGA_API_URL kosong — harga emas murni diatur manual oleh admin');
     return;
   }
-  const saved = await one<{ data: ApiData; fetched_at: Date }>('SELECT data, fetched_at FROM harga_api WHERE id = 1');
-  if (saved && valid(saved.data)) latest = { data: saved.data, fetchedAt: saved.fetched_at };
-  const ok = await refreshHarga();
+  await loadSavedHarga();
+  const ok = isLeader() ? await refreshHarga() : false;
   console.log(`[harga] sumber ${HARGA_API_URL} — ${ok ? 'terambil' : latest ? 'memakai salinan ' + latest.fetchedAt.toISOString() : 'BELUM ADA DATA'}`);
-  setInterval(() => void refreshHarga(), 5 * 60_000).unref();
+  setInterval(() => void (isLeader() ? refreshHarga() : loadSavedHarga().catch(() => {})), 5 * 60_000).unref();
 }
 
 export function hargaStatus() {

@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import crypto from 'node:crypto';
+import { onBackplane, publish } from './backplane.ts';
 import {
   XRF_POINTS,
   type AcuanPilihan,
@@ -129,7 +130,12 @@ const edgeSockets = new Map<string, Set<any>>();
 function reconnectEdges(staffId: string | null | undefined, why: string) {
   if (!staffId) return;
   for (const ws of edgeSockets.get(staffId) ?? []) ws.close(4005, why);
+  publish({ t: 'edge_close', counterId: '-', staffId, why });
 }
+onBackplane((ev) => {
+  if (ev.t !== 'edge_close') return;
+  for (const ws of edgeSockets.get(String(ev.staffId)) ?? []) ws.close(4005, String(ev.why ?? 'reconnect'));
+});
 
 // Login brute-force guard: shared with the Antrian API's /staff/verify (auth.ts).
 function loginCheck(login: string) {

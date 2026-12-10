@@ -3,7 +3,7 @@ import sharp from 'sharp';
 import type { ScaleRoi } from '@rajaemas/shared';
 import { env } from './env.ts';
 import { one } from './db.ts';
-import { broadcast, latestFrame, onDeviceScale, room, scaleSource, setScale } from './realtime.ts';
+import { broadcast, latestFrame, onDeviceScale, room, scaleSource, setScale, setWeighing } from './realtime.ts';
 
 /**
  * Reads the gold scale's LCD from the "timbangan" camera frame.
@@ -231,7 +231,7 @@ function rs232Waiting(counterId: string): { note: string; source: 'rs232' } | nu
 export function startWeighing(counterId: string) {
   stopWeighing(counterId);
   const r = room(counterId);
-  r.weighing = true;
+  setWeighing(counterId, true);
   setScale(counterId, { value: null, stable: false, at: new Date().toISOString(), ...rs232Waiting(counterId) });
   if (deviceFresh(counterId)) applyDeviceScale(counterId);
 
@@ -322,7 +322,7 @@ export function stopWeighing(counterId: string) {
   loops.delete(counterId);
   const r = room(counterId);
   if (r.weighing) {
-    r.weighing = false;
+    setWeighing(counterId, false);
     broadcast(counterId, { type: 'scale', reading: r.scale, weighing: false });
   }
 }
