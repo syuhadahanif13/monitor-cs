@@ -5,7 +5,8 @@
 //                             mengikuti CRM. Untuk cabang yang tertaut ke API-REI (reisource.ts), nama, alamat, dan
 //                             telepon mengikuti REI; kota tetap dari CRM. Yang bukan toko (Shopee, event, …) dilewati (lewatiOutlet).
 //                             Outlet yang hilang dari CRM: cabangnya dibiarkan (riwayat transaksi).
-//   GET /customer-services  → CS beserta outlet-nya
+//   GET /customer-services  → CS beserta outlet-nya. Hanya bila CS_SUMBER=crm: selain itu akun CS mengikuti data
+//                             karyawan REI (karyawansource.ts) dan dari CRM hanya diambil outlet/cabang.
 // CS mendapat cabang dari outlet-nya, sebagai petugas (role cs).
 // CS yang tidak ada lagi di CRM, atau pindah ke outlet yang tidak ditautkan, dinonaktifkan
 // (tidak bisa login); riwayat transaksinya tetap utuh. PIN tetap diatur admin di aplikasi ini.
@@ -15,7 +16,8 @@
 import type { PoolClient } from 'pg';
 import { one, pool, q, audit } from './db.ts';
 import { randomToken } from './auth.ts';
-import { lewatiOutlet, matchOutlets, namaOutlet } from './crmmatch.ts';
+import { lewatiOutlet, matchOutlets, namaCabangCrm, namaOutlet } from './crmmatch.ts';
+import { csDariKaryawan } from './karyawancs.ts';
 
 const base = (process.env.CRM_API_URL ?? '').trim().replace(/\/+$/, '');
 export const CRM_API_URL = !base ? '' : /\/api\/v\d+$/.test(base) ? base : base + '/api/v1';
@@ -124,24 +126,34 @@ type SyncResult = { ok: true; outlets: number; cs: number; changes: SyncChanges 
 
 async function doSync(actor: string, force: boolean): Promise<SyncResult> {
   try {
-    const [outlets, css] = await Promise.all([all<CrmOutlet>('/outlets', 200), all<CrmCs>('/customer-services', 200)]);
+    // CS accounts follow the REI employee data now (karyawansource.ts): from the CRM only its shops.
+    const denganCs = !csDariKaryawan();
+    const [outlets, css] = await Promise.all([all<CrmOutlet>('/outlets', 200), denganCs ? all<CrmCs>('/customer-services', 200) : Promise.resolve([])]);
     const changes: SyncChanges = { branches: { linked: [], created: [], updated: [] }, added: [], updated: [], deactivated: [] };
     // An empty answer is far more likely a CRM fault than "every CS left": never deactivate everyone on it.
-    if (!css.length && (await one('SELECT 1 FROM staff WHERE crm_cs_id IS NOT NULL AND active LIMIT 1')))
+    if (denganCs && !css.length && (await one('SELECT 1 FROM staff WHERE crm_cs_id IS NOT NULL AND active LIMIT 1')))
       throw new Error('CRM mengembalikan 0 CS — sinkron dibatalkan, data petugas tidak diubah');
     const c = await pool.connect();
     try {
       await c.query('BEGIN');
       for (const o of outlets)
         await c.query(
-          `INSERT INTO crm_outlets (id, name, city, province, synced_at) VALUES ($1,$2,$3,$4, now())
-           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, city = EXCLUDED.city, province = EXCLUDED.province, synced_at = now()`,
-          [o.id, o.name, o.city?.name ?? null, o.province ?? null],
+          `INSERT INTO crm_outlets (id, name, city, province, phone, address, synced_at) VALUES ($1,$2,$3,$4,$5,$6, now())
+           ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, city = EXCLUDED.city, province = EXCLUDED.province,
+             phone = EXCLUDED.phone, address = EXCLUDED.address, synced_at = now()`,
+          [o.id, o.name, o.city?.name ?? null, o.province ?? null, o.phone?.trim() || null, o.address?.trim() || null],
         );
       // Outlets gone from the CRM: drop from the list (a branch keeps its link until the admin changes it).
       await c.query('DELETE FROM crm_outlets WHERE NOT (id = ANY($1::int[]))', [outlets.map((o) => o.id)]);
       await syncBranches(c, outlets, changes.branches);
 
+      if (!denganCs) {
+        await c.query('COMMIT');
+        status = { at: new Date().toISOString(), ok: true, error: null, outlets: outlets.length, cs: 0, changes, held: null };
+        const br = changes.branches;
+        if (br.linked.length || br.created.length || br.updated.length) await audit(null, actor, 'crm.sync', changes);
+        return { ok: true, outlets: outlets.length, cs: 0, changes };
+      }
       const branchOf = new Map<number, string>(
         (await c.query('SELECT id, crm_outlet_id FROM branches WHERE crm_outlet_id IS NOT NULL')).rows.map((b) => [b.crm_outlet_id, b.id]),
       );
@@ -224,10 +236,7 @@ async function doSync(actor: string, force: boolean): Promise<SyncResult> {
   }
 }
 
-const branchName = (o: CrmOutlet) => {
-  const n = namaOutlet(o.name).toUpperCase();
-  return /^RAJA EMAS\b/.test(n) ? n : `RAJA EMAS - ${n}`;
-};
+const branchName = (o: CrmOutlet) => namaCabangCrm(o.name);
 const branchKode = (o: CrmOutlet) =>
   namaOutlet(o.name)
     .toUpperCase()
@@ -304,14 +313,16 @@ export async function syncCrmStaff(actor = 'sistem', opts: { force?: boolean } =
   return running;
 }
 
-export async function startCrmStaffSync() {
+/** Starts the sync; the promise is the first run (the REI sync waits for it: it compares with the CRM outlets). */
+export function startCrmStaffSync(): Promise<unknown> {
   if (!crmSourceEnabled()) {
     console.log('[crm] CRM_API_URL / CRM_API_KEY kosong — cabang & petugas diatur manual');
-    return;
+    return Promise.resolve();
   }
-  // Not awaited: a slow CRM must not hold up the server start.
-  void syncCrmStaff().then((r) => console.log(`[crm] sumber ${CRM_API_URL} — ${r.ok ? `${r.outlets} outlet, ${r.cs} CS` : 'GAGAL: ' + r.error}`));
+  // Not awaited by the server: a slow CRM must not hold up the start.
+  const pertama = syncCrmStaff().then((r) => console.log(`[crm] sumber ${CRM_API_URL} — ${r.ok ? `${r.outlets} outlet, ${r.cs} CS` : 'GAGAL: ' + r.error}`));
   setInterval(() => void syncCrmStaff(), SYNC_EVERY_MS).unref();
+  return pertama;
 }
 
 export async function crmStaffStatus(branchId: string) {

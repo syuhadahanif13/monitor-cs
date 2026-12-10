@@ -13,6 +13,7 @@ const ITEMS = [
   { to: '/finance', label: 'Finance', icon: 'payments', roles: ['finance', 'superadmin'] },
   { to: '/checker', label: 'Checker', icon: 'fact_check', roles: ['checker', 'headstore', ...ADMIN] },
   { to: '/edge', label: 'Edge', icon: 'router', roles: ADMIN },
+  { to: '/admin/akun', label: 'Akun', icon: 'group', roles: ['superadmin'] },
   { to: '/admin/pengaturan', label: 'Pengaturan', icon: 'settings', roles: ADMIN },
 ];
 /** One-page roles: nothing to switch to, so no menu (the logout button stays). Every role has Riwayat now. */

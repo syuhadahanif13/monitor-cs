@@ -245,8 +245,9 @@ interface VisitRow {
   branch_kode: string;
   crm_outlet_id: number | null;
   crm_cs_id: number | null;
+  nip: string | null;
 }
-const VISIT_COLS = 't.id, t.updated_at, b.kode AS branch_kode, b.crm_outlet_id, s.crm_cs_id';
+const VISIT_COLS = 't.id, t.updated_at, b.kode AS branch_kode, b.crm_outlet_id, s.crm_cs_id, s.nip';
 const VISIT_FROM = 'transactions t JOIN branches b ON b.id = t.branch_id JOIN staff s ON s.id = t.staff_id';
 
 function visitOut(tx: Transaction, row: VisitRow, meta: Meta) {
@@ -272,7 +273,8 @@ function visitOut(tx: Transaction, row: VisitRow, meta: Meta) {
     },
     branch: { id: tx.branch.id, crm_outlet_id: row.crm_outlet_id, code: row.branch_kode, name: tx.branch.nama },
     counter: { id: tx.counter.id, name: tx.counter.nama },
-    staff: { id: tx.staff.id, crm_cs_id: row.crm_cs_id, name: tx.staff.nama },
+    // nip = employee number (REI employee data): CS accounts follow it since 2026-12-10, new CS have no crm_cs_id.
+    staff: { id: tx.staff.id, crm_cs_id: row.crm_cs_id, nip: row.nip ?? null, name: tx.staff.nama },
     transaction_type: tx.jenis,
     transaction_type_label: JENIS_TX_LABEL[tx.jenis] ?? tx.jenis,
     status: tx.status,

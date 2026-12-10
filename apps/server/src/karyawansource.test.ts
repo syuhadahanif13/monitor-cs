@@ -31,6 +31,35 @@ test('nama cabang data karyawan dicocokkan dengan nama cabang', async () => {
   assert.equal(cocokCabang('Pejaten Park', b), null);
 });
 
+test('CS dari data karyawan: siapa CS, pasangan akun CRM lama', async () => {
+  const { isCsKaryawan, pasangkanCs } = await import('./karyawancs.ts');
+  const k = (sub_divisi: string, kategori_jabatan: string) => ({ nip: 'x', nama: 'x', cabang: 'x', sub_divisi, kategori_jabatan });
+  assert.ok(isCsKaryawan(k('Frontliner', 'Staff')));
+  assert.ok(isCsKaryawan(k(' frontliner', 'Koordinator')));
+  assert.ok(!isCsKaryawan(k('Frontliner', 'Head Store')), 'Head Store mendapat akun headstore');
+  assert.ok(!isCsKaryawan(k('Frontliner', 'Vice Head')));
+  assert.ok(!isCsKaryawan(k('Security', 'Staff')));
+
+  const akun = [
+    { id: 'a1', nama: 'SITI NURHALIZA', branchId: 'B1' }, // same branch, same name
+    { id: 'a2', nama: 'BUDI  santoso', branchId: 'B1' }, // moved to B2 since the CRM
+    { id: 'a3', nama: 'DEWI LESTARI', branchId: 'B1' }, // words of the shorter name all in the longer one
+    { id: 'a4', nama: 'ANDI', branchId: 'B1' }, // one word: too weak
+    { id: 'a5', nama: 'RINA PUTRI', branchId: 'B1' }, // two employees named alike: left for admin
+    { id: 'a6', nama: 'JOKO WIDODO', branchId: 'B3' },
+  ];
+  const orang = [
+    { nip: 'n1', nama: 'Siti Nurhaliza', branchId: 'B1' },
+    { nip: 'n2', nama: 'Budi Santoso', branchId: 'B2' },
+    { nip: 'n3', nama: 'Dewi Lestari Ayu', branchId: 'B1' },
+    { nip: 'n4', nama: 'Andi Wijaya', branchId: 'B1' },
+    { nip: 'n5', nama: 'Rina Putri', branchId: 'B2' },
+    { nip: 'n6', nama: 'Rina Putri', branchId: 'B4' },
+    { nip: 'n7', nama: 'Joko Susilo', branchId: 'B3' },
+  ];
+  assert.deepEqual(Object.fromEntries(pasangkanCs(akun, orang)), { a1: 'n1', a2: 'n2', a3: 'n3' });
+});
+
 test('jabatan, username, pasangan awal', async () => {
   const { isHeadStore, usernameNip, CABANG_AWAL } = await import('./karyawansource.ts');
   assert.ok(isHeadStore({ nip: 'x', nama: 'x', cabang: 'x', kategori_jabatan: 'Head Store' }));
@@ -60,6 +89,7 @@ test('sinkron karyawan: akun pribadi, akun umum, pilihan admin, pengaman', { ski
     emp(2, `Alfa${x}`, 'Vice Head'),
     emp(3, `Alfa${x}`, 'Staff'),
     emp(4, `Bravo${x} Park`, 'Head Store'), // no branch has "PARK": left for the admin
+    emp(5, `Alfa${x}`, 'Koordinator'), // CS too
   ];
   let total: number | null = null;
   const srv = http.createServer((req, res) => {
@@ -104,7 +134,8 @@ test('sinkron karyawan: akun pribadi, akun umum, pilihan admin, pengaman', { ski
   assert.equal(a1.nama, `ORANG 1 ${x}`);
   assert.equal(a1.jabatan, 'Head Store');
   assert.equal((await akun(2)).jabatan, 'Vice Head');
-  assert.equal(await akun(3), null, 'staf biasa tidak mendapat akun');
+  const a3 = await akun(3);
+  assert.deepEqual([a3.role, a3.branch_id, a3.username, a3.pin_hash], ['cs', alfa.id, `t${n}.3`, ''], 'Frontliner: akun CS, PIN dibuat admin');
   assert.equal(await akun(4), null, 'cabang belum dikenali: belum ada akun');
   assert.equal(await aktif(umumA), false, 'akun umum cabang yang punya akun pribadi dinonaktifkan');
   assert.equal(await aktif(umumB), true);
@@ -115,8 +146,8 @@ test('sinkron karyawan: akun pribadi, akun umum, pilihan admin, pengaman', { ski
   assert.equal((await akun(4)).branch_id, bravo.id);
   assert.equal(await aktif(umumB), false);
 
-  // Person 4 is no longer Head Store: account off, Bravo's shared account back on.
-  data = data.map((k) => (k.nip === `T${n}.4` ? { ...k, kategori_jabatan: 'Staff' } : k));
+  // Person 4 is no longer Head Store (and no longer Frontliner): account off, Bravo's shared account back on.
+  data = data.map((k) => (k.nip === `T${n}.4` ? { ...k, kategori_jabatan: 'Staff', sub_divisi: 'Security' } : k));
   const r3 = await syncKaryawan('uji');
   assert.ok(r3.ok);
   assert.equal((await akun(4)).active, false);
@@ -129,6 +160,12 @@ test('sinkron karyawan: akun pribadi, akun umum, pilihan admin, pengaman', { ski
   assert.equal((await akun(1)).active, true);
   total = null;
 
+  // Person 3 becomes Vice Head: the same account turns into a Head Store account.
+  data = data.map((k) => (k.nip === `T${n}.3` ? { ...k, kategori_jabatan: 'Vice Head' } : k));
+  const r35 = await syncKaryawan('uji');
+  assert.ok(r35.ok, JSON.stringify(r35));
+  assert.deepEqual([(await akun(3)).role, (await akun(3)).id], ['headstore', a3.id]);
+
   // No Head Store at all: held.
   const simpan = data;
   data = data.map((k) => ({ ...k, kategori_jabatan: 'Staff' }));
@@ -140,4 +177,66 @@ test('sinkron karyawan: akun pribadi, akun umum, pilihan admin, pengaman', { ski
   const r5 = await syncKaryawan('uji');
   assert.equal(r5.ok, false);
   assert.match(r5.ok ? '' : r5.error, /401/);
+});
+
+test('sinkron karyawan: akun CS dari CRM dipasangkan, karyawan baru menunggu admin', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE_URL belum diatur' }, async (t) => {
+  const n = randomInt(1_000_000, 900_000_000);
+  const x = Array.from({ length: 8 }, () => String.fromCharCode(65 + randomInt(26))).join('');
+  const emp = (i: number, nama: string, cabang: string, kategori = 'Staff') => ({
+    nip: `C${n}.${i}`,
+    nama,
+    cabang,
+    sub_divisi: 'Frontliner',
+    posisi_jabatan: kategori,
+    kategori_jabatan: kategori,
+  });
+  const data = [
+    emp(1, `Head ${x}`, `Charlie${x}`, 'Head Store'),
+    emp(2, `Siti ${x}`, `Charlie${x}`), // = CRM account at Charlie
+    emp(3, `Baru ${x}`, `Charlie${x}`), // no account, Charlie still has an unpaired CRM account: waits
+    emp(4, `Lain ${x}`, `Delta${x}`), // no account, Delta has none unpaired: new account
+  ];
+  const srv = http.createServer((req, res) => {
+    const u = new URL(req.url!, 'http://x');
+    const off = Number(u.searchParams.get('offset'));
+    const lim = Number(u.searchParams.get('limit'));
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ total: data.length, limit: lim, offset: off, data: data.slice(off, off + lim) }));
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  t.after(() => srv.close());
+  process.env.DATABASE_URL = TEST_DATABASE_URL;
+  process.env.APP_SECRET = 'test-secret';
+  process.env.KARYAWAN_API_URL = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/v1/employees`;
+  process.env.KARYAWAN_API_KEY = 'kunci-karyawan';
+  const { applySchema, one, q } = await import('./db.ts');
+  const { syncKaryawan, menungguAkun } = await import('./karyawansource.ts');
+  await applySchema();
+  await q('UPDATE staff SET nip = NULL, active = false WHERE nip LIKE $1 OR nip LIKE $2', ['T%', 'C%']);
+  const cabang = (kode: string, nama: string) => one(`INSERT INTO branches (kode, nama, alamat) VALUES ($1,$2,'') RETURNING id`, [kode, nama]);
+  const charlie = await cabang(`C-${x}`, `RAJA EMAS - CHARLIE${x}`);
+  const delta = await cabang(`D-${x}`, `RAJA EMAS - DELTA${x}`);
+  const crm = (nama: string, u: string, id: number) =>
+    one(`INSERT INTO staff (branch_id, nama, username, pin_hash, role, crm_cs_id) VALUES ($1,$2,$3,'hash-lama','cs',$4) RETURNING id`, [charlie.id, nama, u, id]);
+  const siti = await crm(`SITI ${x}`, `siti.${x.toLowerCase()}`, n);
+  const lama = await crm(`ORANG LAMA ${x}`, `lama.${x.toLowerCase()}`, n + 1);
+
+  const r = await syncKaryawan('uji');
+  assert.ok(r.ok, JSON.stringify(r));
+  const s = await one('SELECT * FROM staff WHERE id = $1', [siti.id]);
+  assert.deepEqual([s.nip, s.username, s.pin_hash, s.active], [`C${n}.2`, `siti.${x.toLowerCase()}`, 'hash-lama', true], 'username, PIN tetap');
+  assert.equal(await one('SELECT 1 FROM staff WHERE nip = $1', [`C${n}.3`]), null, 'menunggu admin, tidak dibuat dobel');
+  assert.deepEqual(
+    menungguAkun().map((m) => [m.nip, m.kode]),
+    [[`C${n}.3`, `C-${x}`]],
+  );
+  const d = await one('SELECT * FROM staff WHERE nip = $1', [`C${n}.4`]);
+  assert.deepEqual([d.role, d.branch_id, d.username], ['cs', delta.id, `c${n}.4`]);
+  assert.equal((await one('SELECT active FROM staff WHERE id = $1', [lama.id])).active, true, 'akun CRM yang belum tertaut tidak dimatikan sinkron');
+
+  // Admin pusat pairs the old account with the waiting employee: it follows the employee data from then on.
+  await q('UPDATE staff SET nip = $2 WHERE id = $1', [lama.id, `C${n}.3`]);
+  assert.ok((await syncKaryawan('uji')).ok);
+  assert.equal((await one('SELECT nama FROM staff WHERE id = $1', [lama.id])).nama, `BARU ${x}`);
+  assert.deepEqual(menungguAkun(), []);
 });

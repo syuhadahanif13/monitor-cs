@@ -98,7 +98,7 @@ X-Event-Id: 1024
   "call_next": true,
   "branch": { "id": "d9026a01-9e16-4baa-aae6-2a81af75ec1c", "crm_outlet_id": 12, "code": "PST", "name": "RAJA EMAS - PUSAT" },
   "counter": { "id": "042d2f6c-2ba3-4e3c-9395-4fb39a75411d", "name": "Counter 1", "status": "available",
-    "staff": { "id": "0a9d3c1e-5b7f-4c1a-9a53-6f1c2f0b7d11", "crm_cs_id": 345, "name": "CS SATU" } },
+    "staff": { "id": "0a9d3c1e-5b7f-4c1a-9a53-6f1c2f0b7d11", "crm_cs_id": 345, "nip": "ema.0223004", "name": "CS SATU" } },
   "service": {
     "id": "c91274e3-0ffc-4332-9b51-f86f55e1d8ac",
     "no": "RE/2026/00012",
@@ -122,7 +122,7 @@ X-Event-Id: 1024
 | `call_next` | `true` = counter kosong, panggil nomor berikutnya. `false` = jangan memanggil. Selalu `false` di `service.started`. |
 | `branch` | Cabang. `code` adalah kode cabang, misalnya `PST` atau `OUTLET-LEMBANG-BANDUNG`. `crm_outlet_id` adalah ID outlet di CRM, `null` bila belum ditautkan. |
 | `counter.status` | `available` (kosong) atau `serving` (sedang melayani) |
-| `counter.staff` | CS di counter itu: yang sedang atau baru saja melayani, selain itu CS yang tablet pelanggannya terpasang di counter. `crm_cs_id` adalah ID CS di CRM. `null` bila belum ada CS. |
+| `counter.staff` | CS di counter itu: yang sedang atau baru saja melayani, selain itu CS yang tablet pelanggannya terpasang di counter. `crm_cs_id` adalah ID CS di CRM (kosong untuk CS baru sejak 10 Desember 2026); `nip` adalah NIP di data karyawan REI, sumber akun CS sejak tanggal itu. `null` bila belum ada CS. |
 | `service.id`, `service.no` | ID dan nomor transaksi |
 | `service.type` | `jual` (pelanggan menjual emas), `beli` (pelanggan membeli emas), `cek` (cek emas) |
 | `service.started_at`, `service.finished_at` | Mulai dan selesai. `finished_at` bernilai `null` di `service.started`. |
@@ -257,7 +257,7 @@ Daftar cabang, counter, dan CS yang bertugas, beserta keadaannya saat ini. Pakai
       "name": "Counter 1",
       "branch": { "id": "d9026a01-9e16-4baa-aae6-2a81af75ec1c", "crm_outlet_id": 12, "code": "PST", "name": "RAJA EMAS - PUSAT" },
       "status": "available",
-      "staff": { "id": "0a9d3c1e-5b7f-4c1a-9a53-6f1c2f0b7d11", "crm_cs_id": 345, "name": "CS SATU" },
+      "staff": { "id": "0a9d3c1e-5b7f-4c1a-9a53-6f1c2f0b7d11", "crm_cs_id": 345, "nip": "ema.0223004", "name": "CS SATU" },
       "service": null
     }
   ]
@@ -361,7 +361,7 @@ Jawaban bila benar:
 ```json
 {
   "valid": true,
-  "staff": { "id": "9f1c…", "crm_cs_id": 412, "username": "cs.contoh", "name": "NAMA PETUGAS", "role": "cs", "demo": false },
+  "staff": { "id": "9f1c…", "crm_cs_id": 412, "nip": "ema.0223004", "username": "cs.contoh", "name": "NAMA PETUGAS", "role": "cs", "demo": false },
   "branch": { "id": "3bf4…", "crm_outlet_id": 17, "code": "CENGKARENG", "name": "RAJA EMAS - CENGKARENG" }
 }
 ```

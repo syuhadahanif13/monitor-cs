@@ -55,6 +55,7 @@ test('sinkron CRM: cabang, CS, dan yang keluar', { skip: TEST_DATABASE_URL ? fal
   process.env.APP_SECRET = 'test-secret';
   process.env.CRM_API_URL = `http://127.0.0.1:${(crm.address() as AddressInfo).port}`;
   process.env.CRM_API_KEY = 'kunci-uji';
+  process.env.CS_SUMBER = 'crm'; // these tests are about CS from the CRM (.env may hold KARYAWAN_API_KEY)
   const { applySchema, one, q, pool } = await import('./db.ts');
   const { syncCrmStaff } = await import('./crmsource.ts');
   t.after(async () => {

@@ -83,7 +83,8 @@ import { batalPanggil, catatLayanan, layaniPanggilan, panggil, rapikanTiket, tik
 import { branchTable, hargaApiEnabled, hargaStatus } from './harga.ts';
 import { crmSourceEnabled, crmStaffStatus, syncCrmStaff } from './crmsource.ts';
 import { reiEnabled, reiStatus, syncRei } from './reisource.ts';
-import { karyawanEnabled, karyawanStatus, syncKaryawan } from './karyawansource.ts';
+import { karyawanEnabled, karyawanStatus, menungguAkun, syncKaryawan, usernameNip } from './karyawansource.ts';
+import { csDariKaryawan } from './karyawancs.ts';
 import { STATUS_LATIH, cleanLabel, cocokkanLatih, daftarLatih, labelDariJawaban, simpanLatih, unduhLatih } from './airlatih.ts';
 import { airReadById, keepAirRead, readAirFrame } from './airvision.ts';
 import { antreMeterai, kuotaMeterai, meteraiEnabled, ulangiMeterai, webhookMeterai, webhookSah } from './meterai.ts';
@@ -436,7 +437,9 @@ export async function routes(app: FastifyInstance) {
       throw new HttpError(
         401,
         s.nip
-          ? 'Akun nonaktif (tidak tercatat lagi sebagai Head Store / Vice Head di data karyawan REI) — hubungi admin'
+          ? s.role === 'cs'
+            ? 'Akun nonaktif (tidak tercatat lagi sebagai Frontliner di data karyawan REI) — hubungi admin'
+            : 'Akun nonaktif (tidak tercatat lagi sebagai Head Store / Vice Head di data karyawan REI) — hubungi admin'
           : s.nonaktif_sinkron
             ? 'Akun Head Store cabang ini tidak dipakai lagi — Head Store login dengan akun pribadi (username = NIP)'
             : 'Akun nonaktif (tidak terdaftar lagi di CRM untuk outlet ini) — hubungi admin',
@@ -769,8 +772,8 @@ export async function routes(app: FastifyInstance) {
     if (id === s.sid) throw bad('Akun sendiri tidak bisa dinonaktifkan');
     const p = /^[0-9a-f-]{36}$/.test(id) ? await one('SELECT username, crm_cs_id, nip FROM staff WHERE id = $1 AND branch_id = $2', [id, s.branchId]) : null;
     if (!p) throw new HttpError(404, 'Petugas tidak ditemukan di cabang ini');
-    if (p.crm_cs_id != null) throw bad('CS ini mengikuti CRM — nonaktifkan atau aktifkan di CRM');
-    if (p.nip) throw bad('Akun ini mengikuti data karyawan REI (Head Store / Vice Head) — ubah jabatannya di data karyawan');
+    if (p.nip) throw bad('Akun ini mengikuti data karyawan REI — ubah datanya di data karyawan');
+    if (p.crm_cs_id != null && !csDariKaryawan()) throw bad('CS ini mengikuti CRM — nonaktifkan atau aktifkan di CRM');
     // An admin choice: the employee sync no longer switches this shared account back on or off by itself.
     await q('UPDATE staff SET active = $2, nonaktif_sinkron = false WHERE id = $1', [id, active]);
     await audit(null, s.nama, active ? 'staff.aktif' : 'staff.nonaktif', { id, username: p.username });
@@ -971,6 +974,88 @@ export async function routes(app: FastifyInstance) {
     return s;
   };
 
+  // ---------- Admin pusat: Daftar akun — every account, live from the database (replaces the akun-monitor.html file) ----------
+  // PINs are stored only as hashes, so the list shows whether an account has one; "Reset PIN" makes a new one and
+  // returns it once. CS and Head Store follow the REI employee data (karyawansource.ts): pairing a CRM CS account with
+  // a NIP, or creating the account of an employee who waits, is done here.
+  const pinAcak = () => {
+    let p: string;
+    do p = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+    while (/^(\d)\1{5}$/.test(p) || '01234567890'.includes(p) || '09876543210'.includes(p));
+    return p;
+  };
+  app.get('/api/admin/akun', async (req) => {
+    await pusatOf(req);
+    const [akun, karyawan] = await Promise.all([
+      q(
+        `SELECT s.id, s.nama, s.username, s.role, s.jabatan, s.nip, s.active, s.demo, s.crm_cs_id IS NOT NULL AS dari_crm,
+                (s.pin_hash <> '') AS ada_pin, s.nonaktif_sinkron, b.id AS branch_id, b.kode, b.nama AS cabang
+           FROM staff s JOIN branches b ON b.id = s.branch_id
+          ORDER BY s.role, b.kode, s.nama`,
+      ),
+      karyawanStatus(),
+    ]);
+    return {
+      csDariKaryawan: csDariKaryawan(),
+      sinkron: { ...karyawan.lastSync, menunggu: undefined },
+      menunggu: menungguAkun(),
+      akun,
+    };
+  });
+  const akunPusat = async (req: FastifyRequest) => {
+    const s = await pusatOf(req);
+    const { id } = req.params as { id: string };
+    const a = /^[0-9a-f-]{36}$/.test(id) ? await one('SELECT id, username, role, nip, crm_cs_id, active FROM staff WHERE id = $1', [id]) : null;
+    if (!a) throw new HttpError(404, 'Akun tidak ditemukan');
+    return { s, a };
+  };
+  app.post('/api/admin/akun/:id/pin', async (req) => {
+    const { s, a } = await akunPusat(req);
+    const pin = pinAcak();
+    await q('UPDATE staff SET pin_hash = $2 WHERE id = $1', [a.id, hashPin(pin)]);
+    await audit(null, s.nama, 'staff.pin', { id: a.id, username: a.username, reset: true });
+    return { username: a.username, pin };
+  });
+  // A CRM CS account is this employee: the account keeps its username, PIN and history and follows the employee data.
+  app.post('/api/admin/akun/:id/nip', async (req) => {
+    const { s, a } = await akunPusat(req);
+    const nip = String((req.body as any)?.nip ?? '').trim();
+    if (a.role !== 'cs' || a.nip) throw bad('Hanya akun CS yang belum tertaut ke data karyawan');
+    if (!menungguAkun().some((m) => m.nip === nip)) throw bad('NIP tidak ada di daftar karyawan yang menunggu akun');
+    if (await one('SELECT 1 FROM staff WHERE nip = $1', [nip])) throw bad('NIP ini sudah punya akun');
+    await q('UPDATE staff SET nip = $2 WHERE id = $1', [a.id, nip]);
+    await audit(null, s.nama, 'staff.nip', { id: a.id, username: a.username, nip });
+    return syncKaryawan(s.nama);
+  });
+  // An employee who waits (their branch still had unpaired CRM accounts) gets a new account: username = NIP, PIN shown once.
+  app.post('/api/admin/akun-karyawan/:nip', async (req) => {
+    const s = await pusatOf(req);
+    const { nip } = req.params as { nip: string };
+    const m = menungguAkun().find((x) => x.nip === nip);
+    if (!m) throw bad('NIP tidak ada di daftar karyawan yang menunggu akun');
+    if (await one('SELECT 1 FROM staff WHERE nip = $1', [nip])) throw bad('NIP ini sudah punya akun');
+    const base = usernameNip(nip) || 'cs';
+    let username = base;
+    for (let i = 2; await one('SELECT 1 FROM staff WHERE username = $1', [username]); i++) username = `${base.slice(0, 27)}-${i}`;
+    const pin = pinAcak();
+    await q(`INSERT INTO staff (branch_id, nama, username, pin_hash, role, nip, active) VALUES ($1,$2,$3,$4,'cs',$5,true)`, [m.branchId, m.nama, username, hashPin(pin), nip]);
+    await audit(null, s.nama, 'staff.create', { username, role: 'cs', nip });
+    await syncKaryawan(s.nama);
+    return { username, pin };
+  });
+  // CRM CS accounts that no employee was paired with: switch off (no login) or on again.
+  app.post('/api/admin/akun/:id/active', async (req) => {
+    const { s, a } = await akunPusat(req);
+    const active = (req.body as any)?.active;
+    if (typeof active !== 'boolean') throw bad('active harus true atau false');
+    if (a.id === s.sid) throw bad('Akun sendiri tidak bisa dinonaktifkan');
+    if (a.nip) throw bad('Akun ini mengikuti data karyawan REI — ubah datanya di data karyawan');
+    if (a.crm_cs_id != null && !csDariKaryawan()) throw bad('CS ini mengikuti CRM — nonaktifkan atau aktifkan di CRM');
+    await q('UPDATE staff SET active = $2, nonaktif_sinkron = false WHERE id = $1', [a.id, active]);
+    await audit(null, s.nama, active ? 'staff.aktif' : 'staff.nonaktif', { id: a.id, username: a.username });
+    return { ok: true };
+  });
+
   app.get('/api/admin/api-keys', async (req) => {
     await pusatOf(req);
     return q(
@@ -1027,7 +1112,8 @@ export async function routes(app: FastifyInstance) {
       const taken = await one('SELECT kode FROM branches WHERE rei_branch_id = $1 AND id <> $2', [reiId, branchId]);
       if (taken) throw bad(`Cabang REI ini sudah ditautkan ke ${taken.kode} — lepas dulu di sana`);
     }
-    await q('UPDATE branches SET rei_branch_id = $1, rei_manual = true WHERE id = $2', [reiId, branchId]);
+    // rei_title: the link follows this shop if REI gives it another id later (reisource.ts).
+    await q('UPDATE branches SET rei_branch_id = $1, rei_manual = true, rei_title = (SELECT title FROM rei_branches WHERE id = $1) WHERE id = $2', [reiId, branchId]);
     await audit(null, s.nama, 'branch.rei', { kode: b.kode, reiId });
     return syncRei(s.nama);
   });

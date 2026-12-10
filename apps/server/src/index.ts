@@ -37,12 +37,12 @@ await bootstrap((m) => console.log(m));
 // Official gold prices (api-harga): last good copy from the database, then sync every 5 minutes.
 await startHargaSync();
 await startHargaJualSync();
-// CS data from the RajaEmas CRM (CRM_API_URL / CRM_API_KEY): every 30 minutes.
-await startCrmStaffSync();
-// Name, address, phone, hours of each branch from the REI API (REI_API_KEY): every 6 hours.
-startReiSync();
-// Head Store & Vice Head accounts from the REI employee data (KARYAWAN_API_KEY): every 6 hours.
-startKaryawanSync();
+// Branches from the RajaEmas CRM (CRM_API_URL / CRM_API_KEY), and its CS only with CS_SUMBER=crm: every 30 minutes.
+const crmPertama = startCrmStaffSync();
+// Name, address, phone, hours of each branch from the REI API (REI_API_KEY): after the CRM, then every 6 hours.
+const reiPertama = startReiSync(crmPertama);
+// Head Store, Vice Head and CS accounts from the REI employee data (KARYAWAN_API_KEY): after REI, then every 6 hours.
+startKaryawanSync(reiPertama);
 // E-meterai queue for signed ownership letters (EZMETERAI_API_KEY).
 startMeterai();
 // Service status for the queue machine (ANTRIAN_API_KEY).

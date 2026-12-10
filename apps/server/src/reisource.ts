@@ -8,15 +8,24 @@
 // not used for matching either. Take them once REI has fixed them.
 //
 // Linking: a branch gets rei_branch_id automatically when the name matcher (crmmatch.ts) and the phone number
-// agree, or when only one of them finds a pair and nothing contradicts it. Admin pusat corrects a pairing in
-// Pengaturan (rei_manual: the sync never touches that choice again, "not in REI" included).
+// agree, or when only one of them finds a pair and nothing contradicts it. The matcher compares REI with the branch's
+// CRM outlet (name, phone, address as the CRM has them), never with the branch's own name: once linked, that name is
+// REI's and would only confirm itself. Admin pusat corrects a pairing in Pengaturan (rei_manual: the sync keeps that
+// choice, "not in REI" included).
+//
+// REI ids are not stable: in December 2026 they moved by one for about half the shops, and every old link showed
+// another shop's name and address (kode GRESIK as "Sidoarjo"). So a link also keeps the REI title it was made with
+// (rei_title): when the title at that id changes, the link follows the title to its new id, or is dropped when the
+// title is gone. Links made before titles were kept are checked once against the CRM outlet. A dropped link puts the
+// CRM name, address and phone back.
 // An incomplete answer (fewer records than pagination.total) changes nothing.
 import type { PoolClient } from 'pg';
 import { audit, pool, q } from './db.ts';
-import { matchOutlets } from './crmmatch.ts';
+import { matchOutlets, namaCabangCrm, words } from './crmmatch.ts';
 
-const reiUrl = () => (process.env.REI_API_URL ?? '').trim() || 'https://rei-api.rajaemas.dev/api/branches.php';
-const reiKey = () => (process.env.REI_API_KEY ?? '').trim();
+// REI_BRANCH_API_URL / REI_BRANCH_API_KEY are the names the deployment uses; REI_API_URL / REI_API_KEY still work.
+const reiUrl = () => (process.env.REI_BRANCH_API_URL || process.env.REI_API_URL || '').trim() || 'https://rei-api.rajaemas.dev/api/branches.php';
+const reiKey = () => (process.env.REI_BRANCH_API_KEY || process.env.REI_API_KEY || '').trim();
 export const reiEnabled = () => !!reiKey();
 
 const SYNC_EVERY_MS = 6 * 3600_000;
@@ -35,6 +44,8 @@ export interface ReiBranch {
 
 interface ReiChanges {
   linked: string[];
+  /** Links dropped: the REI record no longer is this shop (ids moved at REI) or was taken by another branch. */
+  unlinked: string[];
   updated: string[];
 }
 export type ReiResult = { ok: true; branches: number; changes: ReiChanges } | { ok: false; error: string };
@@ -119,16 +130,38 @@ export function pasangkan(rei: ReiBranch[], branches: { id: string; nama: string
 }
 
 /** Pairs the matcher cannot make (name or phone differs between CRM and REI), checked by hand on 2026-12-05:
- *  branch code → REI id. Applied once as an admin choice, only while the branch and the REI record are free.
- *  Mall Ambassador: outlet 33 (KUNINGAN-MALL-AMBASSADOR) has the CS; outlet 28 was a duplicate, deleted. */
-export const PASANGAN_AWAL: Record<string, number> = {
-  'KUNINGAN-MALL-AMBASSADOR': 173, // Jakarta Selatan - Mall Ambassador Kuningan
-  'BOGOR-CILEUNGSI': 205, // Bogor - Cileungsi
-  BINJAI: 275, // Medan - Binjai
-  RANGKAS: 285, // Rangkas
-  'YOGYA-MALIOBORO': 248, // Yogyakarta - Plaza Malioboro
-  'YOGYA-SLEMAN': 249, // Yogyakarta - Sleman
+ *  branch code → REI title. By title, not by REI id: the ids moved in December 2026. Always applied. */
+export const PASANGAN_AWAL: Record<string, string> = {
+  'KUNINGAN-MALL-AMBASSADOR': 'Jakarta Selatan - Mall Ambassador Kuningan',
+  'BOGOR-CILEUNGSI': 'Bogor - Cileungsi',
+  BINJAI: 'Medan - Binjai',
+  RANGKAS: 'Rangkas',
+  'YOGYA-MALIOBORO': 'Yogyakarta - Plaza Malioboro',
+  'YOGYA-SLEMAN': 'Yogyakarta - Sleman',
 };
+
+/** Title as compared: case and spacing ignored. */
+const judul = (s: unknown) => String(s ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+interface Cabang {
+  id: string;
+  kode: string;
+  nama: string;
+  alamat: string | null;
+  telepon: string | null;
+  rei_branch_id: number | null;
+  rei_manual: boolean;
+  rei_title: string | null;
+  crm_nama: string | null;
+  crm_tel: string | null;
+  crm_alamat: string | null;
+}
+/** What the branch is, independent of REI: its CRM outlet (name, phone, address) when it has one. The branch's own
+ *  name, address and phone are REI's once linked, so they cannot tell whether the link is right. */
+const jangkar = (b: Cabang) =>
+  b.crm_nama
+    ? { id: b.id, nama: namaCabangCrm(b.crm_nama), alamat: b.crm_alamat, telepon: b.crm_tel }
+    : { id: b.id, nama: b.nama, alamat: b.alamat, telepon: b.telepon };
 
 async function simpan(c: PoolClient, rei: ReiBranch[], ch: ReiChanges) {
   for (const r of rei)
@@ -138,34 +171,92 @@ async function simpan(c: PoolClient, rei: ReiBranch[], ch: ReiChanges) {
          phone = EXCLUDED.phone, synced_at = now()`,
       [r.id, angka(r.branch_number), teks(r.title) ?? `#${r.id}`, teks(r.address), teks(r.phone)],
     );
-  // Gone from REI: off the list. A branch keeps its link and its last details until the admin changes it.
+  // Gone from REI: off the list. A branch linked to it is unlinked below and shows its CRM details again.
   await c.query('DELETE FROM rei_branches WHERE NOT (id = ANY($1::int[]))', [rei.map((r) => r.id)]);
 
-  const ada = new Set(rei.map((r) => r.id));
-  for (const [kode, reiId] of Object.entries(PASANGAN_AWAL)) {
-    if (!ada.has(reiId)) continue;
-    const r = await c.query(
-      `UPDATE branches SET rei_branch_id = $2, rei_manual = true
-        WHERE kode = $1 AND rei_branch_id IS NULL AND NOT rei_manual AND NOT gudang AND NOT EXISTS (SELECT 1 FROM branches WHERE rei_branch_id = $2)`,
-      [kode, reiId],
-    );
-    if (r.rowCount) ch.linked.push(`${kode} ← ${rei.find((x) => x.id === reiId)!.title}`);
-  }
-
-  const rows = (await c.query('SELECT id, kode, nama, alamat, telepon, rei_branch_id, rei_manual FROM branches WHERE NOT gudang')).rows;
-  const linked = new Set(rows.filter((b) => b.rei_branch_id != null).map((b) => b.rei_branch_id));
-  const free = rows.filter((b) => b.rei_branch_id == null && !b.rei_manual);
-  const pairs = pasangkan(rei.filter((r) => !linked.has(r.id)), free);
-  for (const [reiId, branchId] of pairs) {
-    const b = rows.find((x) => x.id === branchId)!;
-    b.rei_branch_id = reiId;
-    await c.query('UPDATE branches SET rei_branch_id = $1 WHERE id = $2', [reiId, branchId]);
-    ch.linked.push(`${b.kode} ← ${rei.find((r) => r.id === reiId)!.title}`);
-  }
-
+  const rows: Cabang[] = (
+    await c.query(
+      `SELECT b.id, b.kode, b.nama, b.alamat, b.telepon, b.rei_branch_id, b.rei_manual, b.rei_title,
+              o.name AS crm_nama, o.phone AS crm_tel, o.address AS crm_alamat
+         FROM branches b LEFT JOIN crm_outlets o ON o.id = b.crm_outlet_id WHERE NOT b.gudang`,
+    )
+  ).rows;
   const byId = new Map(rei.map((r) => [r.id, r]));
+  const titleCount = new Map<string, number>();
+  for (const r of rei) titleCount.set(judul(r.title), (titleCount.get(judul(r.title)) ?? 0) + 1);
+  const byTitle = new Map(rei.filter((r) => titleCount.get(judul(r.title)) === 1).map((r) => [judul(r.title), r]));
+  // What the matcher pairs from scratch, every REI record against every branch's CRM identity.
+  const segar = new Map([...pasangkan(rei, rows.map(jangkar))].map(([reiId, branchId]) => [branchId, reiId]));
+
+  // Decide each branch's link: want = REI id (or null), manual = admin choice kept by the sync.
+  const want = new Map<string, { id: number | null; manual: boolean }>();
   for (const b of rows) {
-    const r = b.rei_branch_id != null ? byId.get(b.rei_branch_id) : undefined;
+    const awal = PASANGAN_AWAL[b.kode] ? byTitle.get(judul(PASANGAN_AWAL[b.kode])) : undefined;
+    if (awal) {
+      want.set(b.id, { id: awal.id, manual: true });
+      continue;
+    }
+    if (b.rei_branch_id == null) {
+      want.set(b.id, { id: null, manual: b.rei_manual }); // manual + none = "not in REI"; else paired below
+      continue;
+    }
+    const cur = byId.get(b.rei_branch_id);
+    if (b.rei_title) {
+      // Linked before with a known title: follow the title if REI moved it to another id.
+      if (cur && judul(cur.title) === judul(b.rei_title)) want.set(b.id, { id: cur.id, manual: b.rei_manual });
+      else {
+        const moved = byTitle.get(judul(b.rei_title));
+        want.set(b.id, moved ? { id: moved.id, manual: b.rei_manual } : { id: null, manual: false });
+      }
+      continue;
+    }
+    // Linked before titles were kept: keep only what the branch's CRM identity confirms.
+    if (!b.crm_nama || !cur) want.set(b.id, { id: cur ? cur.id : null, manual: cur ? b.rei_manual : false });
+    else if (segar.get(b.id) === cur.id) want.set(b.id, { id: cur.id, manual: b.rei_manual });
+    else if (b.rei_manual && words(namaCabangCrm(b.crm_nama)).list.some((t) => words(cur.title).list.includes(t)))
+      want.set(b.id, { id: cur.id, manual: true }); // an admin pick that still names the same place
+    else want.set(b.id, { id: null, manual: false });
+  }
+  // A REI record goes to one branch only: the first claim wins (titles/admin before the matcher).
+  const taken = new Set<number>();
+  for (const [bid, w] of [...want].sort((a, b) => Number(b[1].manual) - Number(a[1].manual))) {
+    if (w.id == null) continue;
+    if (taken.has(w.id)) want.set(bid, { id: null, manual: false });
+    else taken.add(w.id);
+  }
+  // Free branches (not an admin choice): what the matcher pairs from scratch, if that REI record is still free.
+  for (const b of rows) {
+    const w = want.get(b.id)!;
+    if (w.id != null || w.manual) continue;
+    const id = segar.get(b.id);
+    if (id != null && !taken.has(id)) (want.set(b.id, { id, manual: false }), taken.add(id));
+  }
+
+  // Apply: clear every link that changes first (rei_branch_id is unique), then set the new ones.
+  const ubah = rows.filter((b) => {
+    const w = want.get(b.id)!;
+    const title = w.id != null ? teks(byId.get(w.id)!.title) : null;
+    return w.id !== b.rei_branch_id || w.manual !== b.rei_manual || title !== b.rei_title;
+  });
+  const pindah = ubah.filter((b) => want.get(b.id)!.id !== b.rei_branch_id);
+  if (pindah.length) await c.query('UPDATE branches SET rei_branch_id = NULL WHERE id = ANY($1::uuid[])', [pindah.map((b) => b.id)]);
+  for (const b of ubah) {
+    const w = want.get(b.id)!;
+    const r = w.id != null ? byId.get(w.id)! : null;
+    await c.query('UPDATE branches SET rei_branch_id = $2, rei_manual = $3, rei_title = $4 WHERE id = $1', [b.id, w.id, w.manual, r ? teks(r.title) : null]);
+    if (w.id === b.rei_branch_id) continue;
+    if (r) ch.linked.push(`${b.kode} ← ${r.title}`);
+    else if (b.rei_branch_id != null) {
+      ch.unlinked.push(`${b.kode} (bukan ${byId.get(b.rei_branch_id)?.title ?? '#' + b.rei_branch_id})`);
+      // Back to the CRM details at once (the CRM sync would do it within 30 minutes).
+      if (b.crm_nama)
+        await c.query('UPDATE branches SET nama = $2, alamat = coalesce($3, alamat), telepon = $4 WHERE id = $1', [b.id, namaCabangCrm(b.crm_nama), b.crm_alamat, b.crm_tel]);
+    }
+  }
+
+  for (const b of rows) {
+    const id = want.get(b.id)!.id;
+    const r = id != null ? byId.get(id) : undefined;
     if (!r) continue;
     const res = await c.query(
       `UPDATE branches SET nama = $2, alamat = coalesce($3, alamat), telepon = coalesce($4, telepon),
@@ -181,7 +272,7 @@ async function simpan(c: PoolClient, rei: ReiBranch[], ch: ReiChanges) {
 async function doSync(actor: string): Promise<ReiResult> {
   try {
     const rei = await fetchRei();
-    const changes: ReiChanges = { linked: [], updated: [] };
+    const changes: ReiChanges = { linked: [], unlinked: [], updated: [] };
     const c = await pool.connect();
     try {
       await c.query('BEGIN');
@@ -194,9 +285,9 @@ async function doSync(actor: string): Promise<ReiResult> {
       c.release();
     }
     status = { at: new Date().toISOString(), ok: true, error: null, branches: rei.length, changes };
-    if (changes.linked.length || changes.updated.length) {
+    if (changes.linked.length || changes.unlinked.length || changes.updated.length) {
       await audit(null, actor, 'rei.sync', changes);
-      console.log(`[rei] ${rei.length} cabang REI · tertaut baru ${changes.linked.length}, data cabang berubah ${changes.updated.length}`);
+      console.log(`[rei] ${rei.length} cabang REI · tertaut baru ${changes.linked.length}, dilepas ${changes.unlinked.length}, data cabang berubah ${changes.updated.length}`);
     }
     return { ok: true, branches: rei.length, changes };
   } catch (e) {
@@ -214,14 +305,19 @@ export function syncRei(actor = 'sistem'): Promise<ReiResult> {
   return running;
 }
 
-export function startReiSync() {
+/** First run after `setelah` (the CRM sync: links are checked against the CRM outlets); the promise is that run. */
+export function startReiSync(setelah: Promise<unknown> = Promise.resolve()): Promise<unknown> {
   if (!reiEnabled()) {
     console.log('[rei] REI_API_KEY kosong — nama, alamat, telepon cabang mengikuti CRM');
-    return;
+    return setelah;
   }
-  // Not awaited: a slow REI server must not hold up the server start.
-  void syncRei().then((r) => console.log(`[rei] sumber ${reiUrl()} — ${r.ok ? `${r.branches} cabang` : 'GAGAL: ' + r.error}`));
+  // Not awaited by the server: a slow REI server must not hold up the start.
+  const pertama = setelah
+    .catch(() => {})
+    .then(() => syncRei())
+    .then((r) => console.log(`[rei] sumber ${reiUrl()} — ${r.ok ? `${r.branches} cabang` : 'GAGAL: ' + r.error}`));
   setInterval(() => void syncRei(), SYNC_EVERY_MS).unref();
+  return pertama;
 }
 
 /** For the admin pusat page: every branch with its link, and the REI list to pick from. */

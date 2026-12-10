@@ -101,7 +101,7 @@ test('mesin antrian: webhook, urutan, coba lagi, dan API tarik', { skip: TEST_DA
   assert.equal(f.body.test, false);
   assert.deepEqual(masuk.map((m) => m.body.call_next), [false, true]);
   assert.deepEqual(f.body.branch, { id: branch.id, crm_outlet_id: outlet, code: kode, name: 'Cabang Antrian' });
-  assert.deepEqual(f.body.counter, { id: counter.id, name: 'Counter 1', status: 'available', staff: { id: staff.id, crm_cs_id: null, name: 'CS UJI' } });
+  assert.deepEqual(f.body.counter, { id: counter.id, name: 'Counter 1', status: 'available', staff: { id: staff.id, crm_cs_id: null, nip: null, name: 'CS UJI' } });
   assert.equal(f.body.service.result, 'completed');
   assert.ok(f.body.service.finished_at);
   assert.doesNotMatch(JSON.stringify(masuk), /RAHASIA|3201010101010009|081234567890/, 'tanpa data pelanggan');
@@ -121,9 +121,9 @@ test('mesin antrian: webhook, urutan, coba lagi, dan API tarik', { skip: TEST_DA
     return p.json().displayToken as string;
   };
   await jaga(`cs-${suffix}`);
-  assert.deepEqual(await petugas(), { id: staff.id, crm_cs_id: null, name: 'CS UJI' });
+  assert.deepEqual(await petugas(), { id: staff.id, crm_cs_id: null, nip: null, name: 'CS UJI' });
   await jaga(`cs2-${suffix}`);
-  assert.deepEqual(await petugas(), { id: cs2.id, crm_cs_id: crmId, name: 'CS DUA' });
+  assert.deepEqual(await petugas(), { id: cs2.id, crm_cs_id: crmId, nip: null, name: 'CS DUA' });
   await q('UPDATE staff SET active = false WHERE id = $1', [cs2.id]);
   assert.equal(await petugas(), null, 'akun nonaktif');
   await q('UPDATE staff SET active = true WHERE id = $1', [cs2.id]);

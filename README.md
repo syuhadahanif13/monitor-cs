@@ -1060,9 +1060,10 @@ File `apps/server/.env` (tidak ikut git). Contoh di `apps/server/.env.example`.
 | `EZMETERAI_API_KEY`, `EZMETERAI_CLIENT_ID` | – | E-meterai surat kepemilikan ([5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai)). Kosong = surat tanpa e-meterai |
 | `EZMETERAI_WEBHOOK_TOKEN` | – | Webhook token dari ezMeterai; tanpa ini webhook ditolak dan status diperiksa berkala |
 | `EZMETERAI_BASE_URL` | `https://api.ezmeterai.id` | Ganti untuk sandbox |
-| `REI_API_KEY` | – | Token Bearer API-REI (daftar cabang website). Nama, alamat, telepon, jam buka, dan tautan peta cabang diambil dari sini tiap 6 jam. Kosong = mengikuti CRM |
-| `KARYAWAN_API_KEY` | – | Kunci (`X-API-Key`) Dashboard API Karyawan REI. Head Store & Vice Head mendapat akun pribadi (username = NIP), tiap 6 jam. Kosong = akun umum `headstore.<kode>`. `KARYAWAN_API_URL` bawaan `https://api-rei-a.vercel.app/api/v1/employees` |
-| `REI_API_URL` | `https://rei-api.rajaemas.dev/api/branches.php` | Endpoint daftar cabang REI |
+| `REI_BRANCH_API_KEY` (atau `REI_API_KEY`) | – | Token Bearer API-REI (daftar cabang website). Nama, alamat, telepon, jam buka, dan tautan peta cabang diambil dari sini tiap 6 jam. Kosong = mengikuti CRM |
+| `KARYAWAN_API_KEY` | – | Kunci (`X-API-Key`) Dashboard API Karyawan REI. Head Store & Vice Head mendapat akun pribadi (username = NIP), dan Frontliner akun CS, tiap 6 jam. Kosong = akun umum `headstore.<kode>` dan CS dari CRM. `KARYAWAN_API_URL` bawaan `https://api-rei-a.vercel.app/api/v1/employees` |
+| `CS_SUMBER` | – | `crm` = akun CS tetap dari CRM walau `KARYAWAN_API_KEY` terisi |
+| `REI_BRANCH_API_URL` (atau `REI_API_URL`) | `https://rei-api.rajaemas.dev/api/branches.php` | Endpoint daftar cabang REI |
 | `ANTRIAN_API_KEY` | – | Kunci acak untuk mesin antrian, dipakai di dua arah ([docs/ANTRIAN-API.md](docs/ANTRIAN-API.md)). Kosong = tidak ada yang dicatat atau dikirim |
 | `ANTRIAN_WEBHOOK_URL` | – | Alamat penerima di sistem antrian. Kosong = mesin antrian mengambil sendiri lewat API |
 | `HARGA_API_URL` | – | Harga beli emas (default `https://api-harga.rajaemasindonesia.co.id`; kosong = harga manual) |
@@ -1150,6 +1151,11 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | GET | `/api/headstore/tx/:id` | Head Store: detail transaksi |
 | POST | `/api/headstore/tx/:id/validasi` | `{catatan?}` → naik ke Finance (transfer) / CS (tunai) |
 | POST | `/api/headstore/tx/:id/tolak` | `{alasan}` → transaksi batal |
+| GET | `/api/admin/akun` | Admin pusat: semua akun (tanpa PIN), status sinkron data karyawan, karyawan yang menunggu akun |
+| POST | `/api/admin/akun/:id/pin` | Admin pusat: PIN acak baru, dikembalikan sekali |
+| POST | `/api/admin/akun/:id/nip` | Admin pusat: akun CS CRM = karyawan yang menunggu (`{ nip }`) |
+| POST | `/api/admin/akun-karyawan/:nip` | Admin pusat: akun CS baru untuk karyawan yang menunggu; PIN dikembalikan sekali |
+| POST | `/api/admin/akun/:id/active` | Admin pusat: nonaktif/aktifkan akun (bukan akun yang mengikuti data karyawan) |
 | POST | `/api/admin/headstore-accounts` | Admin pusat: PIN acak untuk akun Head Store dari data karyawan yang belum punya PIN, dan akun `headstore.<kode>` untuk cabang yang belum punya Head Store; PIN dikembalikan sekali |
 | GET | `/api/admin/karyawan-headstore` | Admin pusat: status sinkron data karyawan REI, pasangan nama cabang, akun Head Store pribadi |
 | PUT | `/api/admin/karyawan-headstore/cabang` | `{nama, branchId}` (`null` = bukan cabang toko) → pilihan admin, lalu sinkron |
@@ -1192,10 +1198,11 @@ spesifikasi OpenAPI: `apps/server/crm-api/openapi.yaml` (juga di `/api/crm/v1/op
 | GET | `/api/crm/v1/visits/:id` | UUID atau nomor nota (`RE-2026-00012`) |
 | GET/POST | `/api/admin/api-keys`, `/api/admin/api-keys/:id/revoke` | Kelola kunci (khusus superadmin) |
 
-**Sumber cabang dan CS: CRM IONBIT, nanti CRM NEW**
+**Sumber cabang: CRM IONBIT, nanti CRM NEW. Sumber CS: data karyawan REI**
 
-Kebalikan dari API di atas: server ini menarik cabang dan CS dari `CRM_API_URL` saat menyala dan tiap 30 menit
-(`apps/server/src/crmsource.ts`). Saat ini sumbernya CRM IONBIT. Setelah semua data lama tersalin ke CRM NEW:
+Kebalikan dari API di atas: server ini menarik cabang dari `CRM_API_URL` saat menyala dan tiap 30 menit
+(`apps/server/src/crmsource.ts`). Saat ini sumbernya CRM IONBIT. Sejak 10 Desember 2026 akun CS mengikuti data karyawan REI
+(lihat *CS dan Head Store dari data karyawan REI*); dengan `CS_SUMBER=crm` CS kembali diambil dari CRM. Setelah semua data lama tersalin ke CRM NEW:
 
 1. Pastikan syarat dan format di [docs/CRM-API.md](docs/CRM-API.md) bagian 5.5 terpenuhi, terutama **ID lama cabang dan CS tetap sama**.
 2. Di luar jam buka toko, ganti `CRM_API_URL` dan `CRM_API_KEY` di panel deploy, lalu deploy ulang.
@@ -1219,24 +1226,47 @@ Setelah cabang tertaut ke REI (`branches.rei_branch_id`), sinkron CRM tidak lagi
 - Kota, provinsi, kecamatan, dan koordinat dari REI **belum dipakai**: per 5 Desember 2026 data itu bergeser ke toko lain untuk
   sekitar 80 dari 135 cabang (misalnya Makassar tercatat di Kota Ambon). Pakai setelah tim REI memperbaikinya.
 
-- Tautan dibuat otomatis bila nama dan nomor telepon cocok, atau salah satunya cocok tanpa ada yang bertentangan.
-- Enam pasangan yang nama atau teleponnya berbeda antara CRM dan REI sudah ditetapkan di kode (`PASANGAN_AWAL`), misalnya BINJAI ← "Medan - Binjai". Mall Ambassador tercatat dua kali di CRM IONBIT: outlet 33 (KUNINGAN-MALL-AMBASSADOR, tempat CS-nya) dipakai, outlet 28 dilewati sinkron (`GANDA` di `crmmatch.ts`).
-- Admin pusat memperbaiki atau mengisi tautan di Pengaturan → *Data cabang dari API-REI*. Pilihan admin tidak diubah lagi oleh sinkron.
+- Tautan dibuat otomatis bila nama dan nomor telepon cocok, atau salah satunya cocok tanpa ada yang bertentangan. Pembandingnya
+  nama, telepon, dan alamat **outlet CRM** cabang itu (`crm_outlets`), bukan nama cabang sendiri (yang sudah berasal dari REI).
+- **Nomor ID di REI bisa bergeser.** Pada Desember 2026 ID sekitar separuh toko bergeser satu, sehingga 67 cabang menampilkan nama
+  dan alamat toko lain (kode GRESIK bernama "Sidoarjo", MAKASSAR bernama "Lombok"); Head Store ikut dipasangkan ke cabang yang salah.
+  Kini tiap tautan menyimpan judul REI-nya (`branches.rei_title`): bila judul pada ID itu berubah, tautan pindah ke ID yang memakai
+  judul itu, atau dilepas bila judulnya hilang. Tautan lama tanpa judul diperiksa sekali terhadap outlet CRM-nya. Cabang yang tautannya
+  dilepas kembali memakai nama, alamat, dan telepon CRM, dan bisa ditautkan admin pusat.
+- Enam pasangan yang nama atau teleponnya berbeda antara CRM dan REI sudah ditetapkan di kode (`PASANGAN_AWAL`, berdasarkan judul REI), misalnya BINJAI ← "Medan - Binjai". Mall Ambassador tercatat dua kali di CRM IONBIT: outlet 33 (KUNINGAN-MALL-AMBASSADOR, tempat CS-nya) dipakai, outlet 28 dilewati sinkron (`GANDA` di `crmmatch.ts`).
+- Admin pusat memperbaiki atau mengisi tautan di Pengaturan → *Data cabang dari API-REI*. Pilihan admin tidak diubah lagi oleh sinkron
+  (kecuali judulnya pindah ID atau hilang di REI).
 - Bila REI mengirim data kurang dari `pagination.total`, sinkron dibatalkan dan data cabang tidak diubah.
 
-**Head Store dari data karyawan REI**
+**CS dan Head Store dari data karyawan REI**
 
 Karyawan berjabatan (`kategori_jabatan`) **Head Store** atau **Vice Head** di Dashboard API Karyawan REI
 (`KARYAWAN_API_KEY`, `apps/server/src/karyawansource.ts`, `GET /api/v1/employees`, header `X-API-Key`) mendapat akun
-`headstore` pribadi di cabangnya, saat server menyala dan tiap 6 jam. Username = NIP huruf kecil (`ema.0223004`); PIN dibuat
-admin pusat lewat *Buat akun / PIN Head Store* (CSV diunduh sekali).
+`headstore` pribadi di cabangnya, saat server menyala (setelah sinkron CRM dan REI) dan tiap 6 jam. Username = NIP huruf kecil
+(`ema.0223004`); PIN dibuat admin pusat lewat *Buat akun / PIN Head Store* (CSV diunduh sekali) atau di menu **Akun**.
+
+Semua karyawan **sub_divisi Frontliner** selain Head Store / Vice Head mendapat akun **CS** (`apps/server/src/karyawancs.ts`):
+
+- Akun CS lama dari CRM tetap dipakai (username, PIN, riwayat): tiap akun dipasangkan ke NIP lewat nama, bertahap: cabang sama
+  dan nama sama → nama sama di cabang lain → cabang sama dan semua kata nama yang lebih pendek ada di nama yang lain (minimal dua
+  kata). Hanya pasangan yang unik di kedua sisi yang diambil.
+- Karyawan tanpa akun mendapat akun baru (username = NIP, tanpa PIN), kecuali di cabang yang masih punya akun CRM belum
+  tertaut: di sana ia **menunggu** admin pusat, supaya orang yang sama tidak punya dua akun.
+- Akun CRM yang belum tertaut tidak dimatikan sinkron. Admin pusat memasangkannya atau menonaktifkannya di menu **Akun** →
+  *Perlu dicek*, dan membuat akun untuk karyawan yang menunggu (PIN tampil sekali).
+- Akun CS yang tertaut mengikuti data karyawan: cabang, nama; naik jabatan menjadi Head Store / Vice Head → akun yang sama
+  menjadi `headstore`; keluar dari Frontliner atau dari data → nonaktif.
+
+**Menu Akun (admin pusat)**: semua akun langsung dari database, per peran, dengan cari dan status. PIN tidak bisa dilihat
+(tersimpan teracak); *Reset PIN* / *Buat PIN* membuat PIN baru yang tampil sekali. Menggantikan file `akun-monitor.html`.
 
 - Nama cabang di data karyawan pendek ("Bekasi (MBH)", "Tangcity Mall2"). Dipasangkan otomatis bila semua katanya ada di tepat
   satu nama cabang; yang tidak bisa ditetapkan di kode (`CABANG_AWAL`). Sisanya dipilih admin pusat di Pengaturan → *Head Store dari
   data karyawan REI*; pilihan admin tidak diubah sinkron. Karyawan yang cabangnya belum dikenali belum mendapat akun.
-- Orang yang tidak lagi Head Store / Vice Head, atau hilang dari data karyawan: akunnya dinonaktifkan (riwayat tetap).
+- Orang yang tidak lagi Head Store / Vice Head (dan bukan Frontliner), atau hilang dari data karyawan: akunnya dinonaktifkan
+  (riwayat tetap). Selama nama cabangnya belum dikenali, akunnya dibiarkan.
 - Selama cabang punya akun pribadi yang aktif, akun umum `headstore.<kode>` cabang itu nonaktif; aktif lagi bila tidak ada.
-- Pengaman: data kurang dari `total`, tanpa Head Store sama sekali, atau akan menonaktifkan lebih dari 10 / 10% akun pribadi
+- Pengaman: data kurang dari `total`, tanpa Head Store atau tanpa CS sama sekali, atau akan menonaktifkan lebih dari 10 / 10% akun pribadi
   sekaligus → tidak ada yang diubah (yang terakhir bisa dipaksa admin pusat).
 
 **API mesin antrian (untuk tim lain, kunci `ANTRIAN_API_KEY`)**

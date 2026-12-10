@@ -2948,3 +2948,6 @@ html body .display .btn:not(.ghost):not(.gold):not(.danger):not(:disabled):hover
 .sb-logo-lengkap { height: 52px; width: auto; flex: none; padding: 4px 12px; border-radius: 12px; background: var(--fg-title, #371F76); object-fit: contain; box-sizing: border-box; }
 @media (max-width: 480px) { .brand.brand-logo img.brand-lengkap { height: 30px; } }
 @media print { .brand.brand-logo { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+
+/* Daftar akun: new PIN, shown once */
+.akun-modal { position: fixed; inset: 0; z-index: 50; background: rgba(45, 38, 53, 0.45); padding: 16px; }

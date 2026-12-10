@@ -22,6 +22,7 @@ const Login = lazy(() => import('./pages/admin/Login'));
 const Console = lazy(() => import('./pages/admin/Console'));
 const Riwayat = lazy(() => import('./pages/admin/Riwayat'));
 const Pengaturan = lazy(() => import('./pages/admin/Pengaturan'));
+const Akun = lazy(() => import('./pages/admin/Akun'));
 const Kamera = lazy(() => import('./pages/admin/Kamera'));
 const LatihAir = lazy(() => import('./pages/admin/LatihAir'));
 const Edge = lazy(() => import('./pages/admin/Edge'));
@@ -52,6 +53,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/admin" element={<Console />} />
           <Route path="/admin/riwayat" element={<Riwayat />} />
           <Route path="/admin/pengaturan" element={<Pengaturan />} />
+          <Route path="/admin/akun" element={<Akun />} />
           <Route path="/admin/kamera" element={<Kamera />} />
           <Route path="/admin/latih-air" element={<LatihAir />} />
           <Route path="/edge" element={<Edge />} />

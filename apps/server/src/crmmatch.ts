@@ -103,3 +103,9 @@ export function matchOutlets(outlets: OutletIn[], branches: BranchIn[]): Map<num
   });
   return out;
 }
+
+/** Branch name from a CRM outlet name: "Outlet -  Kendal" → "RAJA EMAS - KENDAL". */
+export function namaCabangCrm(name: string) {
+  const n = namaOutlet(name).toUpperCase();
+  return /^RAJA EMAS\b/.test(n) ? n : `RAJA EMAS - ${n}`;
+}

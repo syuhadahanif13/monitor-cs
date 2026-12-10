@@ -12,6 +12,7 @@ test('superadmin: semua menu, semua cabang, kelola akun', { skip: TEST_DATABASE_
   process.env.APP_SECRET = 'test-secret';
   process.env.STORAGE_DIR = `${tmpdir()}/rajaemas-test-${randomUUID()}`;
   for (const k of ['WA_DIAL_URL', 'WA_WEBHOOK_URL', 'AI_API_KEY', 'API_CO_ID_KEY', 'EZMETERAI_API_KEY', 'CRM_API_URL', 'CRM_API_KEY']) process.env[k] = '';
+  process.env.CS_SUMBER = 'crm'; // CS from the CRM first; the employee-data mode is checked at the end
   const { applySchema, one, pool } = await import('./db.ts');
   const { hashPin } = await import('./auth.ts');
   const { routes } = await import('./routes.ts');
@@ -83,4 +84,24 @@ test('superadmin: semua menu, semua cabang, kelola akun', { skip: TEST_DATABASE_
 
   for (const url of ['/api/admin/branches', '/api/admin/latih-air', '/api/finance/tx', '/api/admin/api-keys']) assert.equal(await panggil(admin, 'GET', url), 403, `admin cabang: ${url}`);
   for (const url of ['/api/admin/overview', '/api/headstore/tx', '/api/checker/items', '/api/edge']) assert.equal(await panggil(cs, 'GET', url), 403, `CS: ${url}`);
+
+  // Daftar akun (admin pusat): every account, no PIN in it; Reset PIN gives a new PIN once.
+  const daftar = await app.inject({ method: 'GET', url: '/api/admin/akun', headers: { authorization: `Bearer ${tok}` } });
+  assert.equal(daftar.statusCode, 200);
+  const baris = daftar.json().akun.find((r: any) => r.username === `admin-${x}`);
+  assert.deepEqual([baris.role, baris.ada_pin, baris.kode], ['admin', true, `SB-${x}`]);
+  assert.ok(!/pin_hash/.test(daftar.body), 'tanpa hash PIN');
+  assert.equal(await panggil(admin, 'GET', '/api/admin/akun'), 403);
+  const reset = await app.inject({ method: 'POST', url: `/api/admin/akun/${adminB}/pin`, headers: { authorization: `Bearer ${tok}` } });
+  assert.equal(reset.statusCode, 200);
+  assert.match(reset.json().pin, /^\d{6}$/);
+  assert.equal((await login(`admin-${x}`)).statusCode, 401, 'PIN lama tidak berlaku');
+  assert.equal((await login(`admin-${x}`, reset.json().pin)).statusCode, 200);
+  assert.equal(await panggil(admin, 'POST', `/api/admin/akun/${adminB}/pin`), 403);
+
+  // CS from the employee data: a CRM CS account that no employee was paired with can be switched off here.
+  process.env.KARYAWAN_API_KEY = 'kunci-uji';
+  process.env.CS_SUMBER = '';
+  assert.equal(await panggil(tok, 'POST', `/api/admin/akun/${csCrm}/active`, { active: false }), 200);
+  assert.equal((await login(`cs-${x}`)).statusCode, 200, 'CS lain tetap');
 });

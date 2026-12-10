@@ -9,12 +9,20 @@
 // all its words appear in exactly one branch name (or one branch name has exactly those words), or by CABANG_AWAL
 // (checked by hand). Admin pusat corrects a pairing in Pengaturan; the sync never changes that choice again.
 //
+// CS (karyawancs.ts; unless CS_SUMBER=crm): every Frontliner who is not Head Store / Vice Head gets a CS account at
+// their branch, kept in step like the Head Store ones (branch, name; off when they leave Frontliner or the data). The
+// CS accounts made from the CRM before keep their username, PIN and history: each is paired with an employee NIP by
+// name (pasangkanCs). An employee whose branch still has unpaired CRM accounts waits for admin pusat (pair or create,
+// in Daftar akun) instead of getting a second account; elsewhere they get a new account, username = NIP, no PIN yet.
+// Unpaired CRM accounts stay as they are until admin pusat pairs or switches them off.
+//
 // Guards: an incomplete answer (fewer records than total), zero Head Stores, or a sync that would switch off more than
 // max(10, 10%) active personal accounts changes nothing (admin pusat can force the last one).
 import type { PoolClient } from 'pg';
 import { audit, pool, q } from './db.ts';
 import { words } from './crmmatch.ts';
 import { batasNonaktif } from './crmsource.ts';
+import { csDariKaryawan, isCsKaryawan, pasangkanCs } from './karyawancs.ts';
 
 const apiUrl = () => (process.env.KARYAWAN_API_URL ?? '').trim() || 'https://api-rei-a.vercel.app/api/v1/employees';
 const apiKey = () => (process.env.KARYAWAN_API_KEY ?? '').trim();
@@ -51,6 +59,28 @@ export const CABANG_AWAL: Record<string, string> = {
   'Surabaya 5': 'SBY-5-SAN-ANTONIO',
   'Surabaya Royal': 'SBY-3-ROYAL-PLAZA',
   'Tangcity Mall2': 'TGR-TANGCITY-2',
+  // Added 2026-12-10 for the CS names: by the CRM outlet names, and for the last six by where the CRM had the same
+  // people (at least 5, all or nearly all at that shop).
+  'Bandar Lampung': 'LAMPUNG',
+  'Bandung Buah Batu': 'OUTLET-BUAH-BATU-BADUNG',
+  'Bekasi Tambun': 'GRAND-WISATA',
+  'Bogor (Ps. Kebon Kembang)': 'BOGOR',
+  Kuningan: 'OUTLET-KUNINGAN', // Kuningan, Jawa Barat (Mall Ambassador Kuningan is "Ambassador")
+  Madura: 'MADURA-BANGKALAN',
+  Salatiga: 'SALATIGA',
+  Sumedang: 'OUTLET-SUMEDANG',
+  'Bandung Bojong Soang': 'BDG-BOJONGSOANG',
+  'Bogor (Surken)': 'BOGOR-SURYA-KENCANA',
+  'Cibubur Plaza': 'BEKASI-CIBUBUR', // CRM "Plasa Cibubur"
+  Citereup: 'BOGOR-CITEUREUP',
+  Lubuklinggau: 'LUBUK-LINGGAU',
+  Makasar: 'MAKASSAR',
+  'Malang 2 (Batu)': 'MALANG-BATU',
+  'Medan Center Point': 'MEDAN-CENTRE-POINT',
+  Rangkasbitung: 'RANGKAS',
+  'Surabaya (Bubutan)': 'SBY-2-BUBUTAN',
+  'Surabaya 7 Kedungdoro': 'SBY-7-KEDUNG-DORO',
+  'Tangerang Kota': 'TGR-PASAR-LAMA', // CRM "Tanggerang Kota"
 };
 
 export class SyncHeld extends Error {
@@ -59,7 +89,7 @@ export class SyncHeld extends Error {
     readonly active: number,
   ) {
     super(
-      `sinkron dibatalkan: ${deactivate} dari ${active} akun Head Store pribadi akan dinonaktifkan (batas ${batasNonaktif(active)}). ` +
+      `sinkron dibatalkan: ${deactivate} dari ${active} akun pribadi (Head Store / CS) akan dinonaktifkan (batas ${batasNonaktif(active)}). ` +
         `Periksa KARYAWAN_API_URL / KARYAWAN_API_KEY; bila memang benar, admin pusat dapat memaksa sinkron`,
     );
   }
@@ -72,18 +102,42 @@ interface Changes {
   umumOff: string[];
   umumOn: string[];
   paired: string[];
+  /** CRM CS accounts paired with an employee NIP this sync. */
+  csTerpasang: string[];
 }
-export type KaryawanResult = { ok: true; karyawan: number; heads: number; changes: Changes } | { ok: false; error: string; held?: { deactivate: number; active: number } };
+/** A CS employee without an account, at a branch that still has unpaired CRM CS accounts: admin pusat pairs or creates. */
+export interface Menunggu {
+  nip: string;
+  nama: string;
+  branchId: string;
+  kode: string;
+}
+export type KaryawanResult =
+  | { ok: true; karyawan: number; heads: number; cs: number; changes: Changes }
+  | { ok: false; error: string; held?: { deactivate: number; active: number } };
 
-let status: { at: string | null; ok: boolean; error: string | null; karyawan: number; heads: number; changes: Changes | null; held: { deactivate: number; active: number } | null } = {
+let status: {
+  at: string | null;
+  ok: boolean;
+  error: string | null;
+  karyawan: number;
+  heads: number;
+  cs: number;
+  changes: Changes | null;
+  held: { deactivate: number; active: number } | null;
+  menunggu: Menunggu[];
+} = {
   at: null,
   ok: false,
   error: null,
   karyawan: 0,
   heads: 0,
+  cs: 0,
   changes: null,
   held: null,
+  menunggu: [],
 };
+export const menungguAkun = () => status.menunggu;
 let running: Promise<KaryawanResult> | null = null;
 
 async function page(offset: number): Promise<{ data: Karyawan[]; total: number }> {
@@ -144,15 +198,15 @@ export function cocokCabang(nama: string, branches: { id: string; nama: string }
   return exact.length === 1 ? exact[0].b.id : null;
 }
 
-async function simpan(c: PoolClient, heads: Karyawan[], force: boolean, ch: Changes) {
+async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force: boolean, ch: Changes): Promise<Menunggu[]> {
   const branches = (await c.query('SELECT id, kode, nama FROM branches WHERE NOT gudang')).rows as { id: string; kode: string; nama: string }[];
   const byKode = new Map(branches.map((b) => [b.kode, b]));
   const byId = new Map(branches.map((b) => [b.id, b]));
 
-  // 1. Pair every branch name the Head Stores use (admin choices stay).
+  // 1. Pair every branch name these people use (admin choices stay).
   const pairs = new Map((await c.query('SELECT nama, branch_id, manual FROM karyawan_cabang')).rows.map((r) => [r.nama, r]));
   const cabangOf = new Map<string, string | null>();
-  for (const nama of new Set(heads.map((k) => teks(k.cabang)).filter((x): x is string => !!x))) {
+  for (const nama of new Set(people.map((k) => teks(k.cabang)).filter((x): x is string => !!x))) {
     const p = pairs.get(nama);
     let id: string | null;
     if (p?.manual) id = p.branch_id;
@@ -170,39 +224,68 @@ async function simpan(c: PoolClient, heads: Karyawan[], force: boolean, ch: Chan
     await c.query('UPDATE karyawan_cabang SET seen_at = now() WHERE nama = $1', [nama]);
     cabangOf.set(nama, id && byId.has(id) ? id : null);
   }
+  const branchOf = (k: Karyawan) => cabangOf.get(teks(k.cabang) ?? '') ?? null;
 
-  // 2. Personal accounts.
-  const staff = (await c.query('SELECT id, nama, username, branch_id, active, nip, jabatan FROM staff')).rows;
+  // 2. CRM CS accounts without a NIP: pair them with CS employees who have no account yet.
+  const staff = (await c.query('SELECT id, nama, username, branch_id, active, nip, jabatan, role, crm_cs_id FROM staff')).rows;
   const byNip = new Map(staff.filter((s) => s.nip).map((s) => [s.nip, s]));
+  const lamaCs = () => staff.filter((s) => s.role === 'cs' && !s.nip && s.active && s.crm_cs_id != null);
+  if (withCs) {
+    const orang = people.filter((k) => isCsKaryawan(k) && !byNip.has(k.nip)).map((k) => ({ nip: k.nip, nama: String(k.nama ?? ''), branchId: branchOf(k) }));
+    for (const [id, nip] of pasangkanCs(
+      lamaCs().map((s) => ({ id: s.id, nama: s.nama, branchId: s.branch_id })),
+      orang,
+    )) {
+      const s = staff.find((x) => x.id === id)!;
+      await c.query('UPDATE staff SET nip = $2 WHERE id = $1', [id, nip]);
+      s.nip = nip;
+      byNip.set(nip, s);
+      ch.csTerpasang.push(`${s.username} ← ${nip}`);
+    }
+  }
+  const lamaPerCabang = new Set(lamaCs().map((s) => s.branch_id));
+
+  // 3. Personal accounts: Head Store / Vice Head, and CS.
   const taken = new Set(staff.map((s) => s.username));
   const keep = new Set<string>();
-  const todo: { k: Karyawan; branchId: string }[] = [];
-  for (const k of heads) {
-    const branchId = cabangOf.get(teks(k.cabang) ?? '') ?? null;
-    if (branchId) (keep.add(k.nip), todo.push({ k, branchId }));
+  const todo: { k: Karyawan; branchId: string; role: 'headstore' | 'cs' }[] = [];
+  for (const k of people) {
+    // Still in the data: never switched off, even while their branch name waits for admin pusat.
+    keep.add(k.nip);
+    const branchId = branchOf(k);
+    if (branchId) todo.push({ k, branchId, role: isHeadStore(k) ? 'headstore' : 'cs' });
   }
-  const active = staff.filter((s) => s.nip && s.active).length;
-  const drop = staff.filter((s) => s.nip && s.active && !keep.has(s.nip));
+  // Without the CS part, CS accounts linked to a NIP are not this sync's business.
+  const mine = (s: { nip: string | null; role: string }) => !!s.nip && (withCs || s.role !== 'cs');
+  const active = staff.filter((s) => mine(s) && s.active).length;
+  const drop = staff.filter((s) => mine(s) && s.active && !keep.has(s.nip));
   if (!force && drop.length > batasNonaktif(active)) throw new SyncHeld(drop.length, active);
 
-  for (const { k, branchId } of todo) {
+  const menunggu: Menunggu[] = [];
+  for (const { k, branchId, role } of todo) {
     const nama = String(teks(k.nama) ?? k.nip).toUpperCase().slice(0, 80);
     const jabatan = teks(k.kategori_jabatan);
     const s = byNip.get(k.nip);
     if (s) {
-      if (s.nama !== nama || s.branch_id !== branchId || !s.active || s.jabatan !== jabatan) {
-        await c.query("UPDATE staff SET nama = $2, branch_id = $3, active = true, jabatan = $4, role = 'headstore' WHERE id = $1", [s.id, nama, branchId, jabatan]);
+      // Only the roles this sync gives: an admin/finance/checker account that carries a NIP keeps its role.
+      const nextRole = ['cs', 'headstore'].includes(s.role) ? role : s.role;
+      if (s.nama !== nama || s.branch_id !== branchId || !s.active || s.jabatan !== jabatan || s.role !== nextRole) {
+        await c.query('UPDATE staff SET nama = $2, branch_id = $3, active = true, jabatan = $4, role = $5 WHERE id = $1', [s.id, nama, branchId, jabatan, nextRole]);
         ch.updated.push(`${s.username} (${byId.get(branchId)!.kode})`);
       }
       continue;
     }
-    const base = usernameNip(k.nip) || 'headstore';
+    if (role === 'cs' && lamaPerCabang.has(branchId)) {
+      menunggu.push({ nip: k.nip, nama, branchId, kode: byId.get(branchId)!.kode });
+      continue;
+    }
+    const base = usernameNip(k.nip) || role;
     let username = base;
     for (let i = 2; taken.has(username); i++) username = `${base.slice(0, 27)}-${i}`;
     taken.add(username);
     await c.query(
-      `INSERT INTO staff (branch_id, nama, username, pin_hash, role, nip, jabatan, active) VALUES ($1,$2,$3,'','headstore',$4,$5,true)`,
-      [branchId, nama, username, k.nip, jabatan],
+      `INSERT INTO staff (branch_id, nama, username, pin_hash, role, nip, jabatan, active) VALUES ($1,$2,$3,'',$4,$5,$6,true)`,
+      [branchId, nama, username, role, k.nip, jabatan],
     );
     ch.added.push(`${username} ${nama} (${byId.get(branchId)!.kode})`);
   }
@@ -211,7 +294,7 @@ async function simpan(c: PoolClient, heads: Karyawan[], force: boolean, ch: Chan
     ch.deactivated.push(`${s.username} ${s.nama}`);
   }
 
-  // 3. Shared accounts headstore.<kode>: off while the branch has an active personal account, back on when not.
+  // 4. Shared accounts headstore.<kode>: off while the branch has an active personal account, back on when not.
   const off = await c.query(
     `UPDATE staff s SET active = false, nonaktif_sinkron = true
       WHERE s.role = 'headstore' AND s.nip IS NULL AND s.active
@@ -226,18 +309,23 @@ async function simpan(c: PoolClient, heads: Karyawan[], force: boolean, ch: Chan
       RETURNING username`,
   );
   ch.umumOn.push(...on.rows.map((r) => r.username));
+  return menunggu;
 }
 
 async function doSync(actor: string, force: boolean): Promise<KaryawanResult> {
   try {
     const all = await fetchKaryawan();
+    const withCs = csDariKaryawan();
     const heads = all.filter(isHeadStore);
+    const cs = withCs ? all.filter(isCsKaryawan) : [];
     if (!heads.length) throw new Error('data karyawan tidak berisi Head Store / Vice Head — sinkron dibatalkan, akun tidak diubah');
-    const changes: Changes = { added: [], updated: [], deactivated: [], umumOff: [], umumOn: [], paired: [] };
+    if (withCs && !cs.length) throw new Error('data karyawan tidak berisi CS (Frontliner) — sinkron dibatalkan, akun tidak diubah');
+    const changes: Changes = { added: [], updated: [], deactivated: [], umumOff: [], umumOn: [], paired: [], csTerpasang: [] };
+    let menunggu: Menunggu[] = [];
     const c = await pool.connect();
     try {
       await c.query('BEGIN');
-      await simpan(c, heads, force, changes);
+      menunggu = await simpan(c, [...heads, ...cs], withCs, force, changes);
       await c.query('COMMIT');
     } catch (e) {
       await c.query('ROLLBACK').catch(() => {});
@@ -245,15 +333,16 @@ async function doSync(actor: string, force: boolean): Promise<KaryawanResult> {
     } finally {
       c.release();
     }
-    status = { at: new Date().toISOString(), ok: true, error: null, karyawan: all.length, heads: heads.length, changes, held: null };
+    status = { at: new Date().toISOString(), ok: true, error: null, karyawan: all.length, heads: heads.length, cs: cs.length, changes, held: null, menunggu };
     if (Object.values(changes).some((x) => x.length)) {
       await audit(null, actor, force ? 'karyawan.sync_paksa' : 'karyawan.sync', changes);
       console.log(
-        `[karyawan] ${heads.length} Head Store/Vice Head · akun baru ${changes.added.length}, berubah ${changes.updated.length}, ` +
-          `nonaktif ${changes.deactivated.length}, akun umum nonaktif ${changes.umumOff.length} / aktif lagi ${changes.umumOn.length}`,
+        `[karyawan] ${heads.length} Head Store/Vice Head, ${cs.length} CS · akun baru ${changes.added.length}, berubah ${changes.updated.length}, ` +
+          `nonaktif ${changes.deactivated.length}, CS CRM terpasang ${changes.csTerpasang.length}, menunggu admin ${menunggu.length}, ` +
+          `akun umum nonaktif ${changes.umumOff.length} / aktif lagi ${changes.umumOn.length}`,
       );
     }
-    return { ok: true, karyawan: all.length, heads: heads.length, changes };
+    return { ok: true, karyawan: all.length, heads: heads.length, cs: cs.length, changes };
   } catch (e) {
     const error = (e as Error).message;
     const held = e instanceof SyncHeld ? { deactivate: e.deactivate, active: e.active } : null;
@@ -271,12 +360,15 @@ export function syncKaryawan(actor = 'sistem', force = false): Promise<KaryawanR
   return running;
 }
 
-export function startKaryawanSync() {
+/** First run after `setelah` (the branch syncs: employees are paired with branches by name). */
+export function startKaryawanSync(setelah: Promise<unknown> = Promise.resolve()) {
   if (!karyawanEnabled()) {
     console.log('[karyawan] KARYAWAN_API_KEY kosong — akun Head Store tidak disinkron dari data karyawan REI');
     return;
   }
-  void syncKaryawan().then((r) => console.log(`[karyawan] sumber ${apiUrl()} — ${r.ok ? `${r.heads} Head Store/Vice Head dari ${r.karyawan} karyawan` : 'GAGAL: ' + r.error}`));
+  void setelah.catch(() => {}).then(() => syncKaryawan()).then((r) =>
+    console.log(`[karyawan] sumber ${apiUrl()} — ${r.ok ? `${r.heads} Head Store/Vice Head, ${r.cs} CS dari ${r.karyawan} karyawan` : 'GAGAL: ' + r.error}`),
+  );
   setInterval(() => void syncKaryawan(), SYNC_EVERY_MS).unref();
 }
 
@@ -293,5 +385,5 @@ export async function karyawanStatus() {
     ),
     q('SELECT id, kode, nama FROM branches WHERE NOT gudang ORDER BY kode'),
   ]);
-  return { enabled: karyawanEnabled(), url: apiUrl(), everyHours: SYNC_EVERY_MS / 3600_000, jabatan: JABATAN_HEADSTORE, lastSync: status, pairs, akun, branches };
+  return { enabled: karyawanEnabled(), csDariKaryawan: csDariKaryawan(), url: apiUrl(), everyHours: SYNC_EVERY_MS / 3600_000, jabatan: JABATAN_HEADSTORE, lastSync: status, pairs, akun, branches };
 }

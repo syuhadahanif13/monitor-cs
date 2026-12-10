@@ -69,7 +69,7 @@ test('API CRM: ID CRM, nilai jual/beli terpisah, tanpa demo', { skip: TEST_DATAB
 
   const p = (await get(`/customers/${nyata}?include=visits`)).body.data;
   assert.deepEqual(p.last_branch, cabang);
-  assert.deepEqual(p.last_staff, { id: s.id, crm_cs_id: csId, name: 'CS CRM' });
+  assert.deepEqual(p.last_staff, { id: s.id, crm_cs_id: csId, nip: null, name: 'CS CRM' });
   const st = p.stats;
   assert.deepEqual([st.visit_count, st.sold_count, st.sold_value, st.paid_value], [5, 3, 13_500_000, 10_500_000]);
   assert.deepEqual([st.bought_count, st.bought_bar_count, st.bought_value, st.bought_paid_value], [2, 1, 5_000_000, 4_000_000]);

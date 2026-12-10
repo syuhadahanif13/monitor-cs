@@ -23,8 +23,8 @@ test('jam buka dan nama cabang REI dirapikan', async () => {
 
 test('pasangan awal menunjuk ke cabang REI yang berbeda', async () => {
   const { PASANGAN_AWAL } = await import('./reisource.ts');
-  const ids = Object.values(PASANGAN_AWAL);
-  assert.equal(new Set(ids).size, ids.length);
+  const titles = Object.values(PASANGAN_AWAL).map((t) => t.toLowerCase());
+  assert.equal(new Set(titles).size, titles.length);
 });
 
 test('sinkron REI: tautan otomatis, data cabang, pilihan admin, data tidak lengkap', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE_URL belum diatur' }, async (t) => {
@@ -67,8 +67,8 @@ test('sinkron REI: tautan otomatis, data cabang, pilihan admin, data tidak lengk
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
   process.env.DATABASE_URL = TEST_DATABASE_URL;
   process.env.APP_SECRET = 'test-secret';
-  process.env.REI_API_URL = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/branches.php`;
-  process.env.REI_API_KEY = 'kunci-rei';
+  process.env.REI_BRANCH_API_URL = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/branches.php`;
+  process.env.REI_BRANCH_API_KEY = 'kunci-rei';
   const { applySchema, one, q } = await import('./db.ts');
   const { syncRei } = await import('./reisource.ts');
   t.after(() => srv.close());
@@ -117,7 +117,7 @@ test('sinkron REI: tautan otomatis, data cabang, pilihan admin, data tidak lengk
   assert.equal((await row(zulu.id)).alamat, `Jl. Zulu${x} - Mall Satu No. 1`);
   total = null;
 
-  process.env.REI_API_KEY = 'salah';
+  process.env.REI_BRANCH_API_KEY = 'salah';
   const r5 = await syncRei('uji');
   assert.equal(r5.ok, false);
   assert.match(r5.ok ? '' : r5.error, /401/);
@@ -140,6 +140,7 @@ test('sinkron CRM tidak menimpa cabang yang tertaut ke REI', { skip: TEST_DATABA
   process.env.APP_SECRET = 'test-secret';
   process.env.CRM_API_URL = `http://127.0.0.1:${(crm.address() as AddressInfo).port}`;
   process.env.CRM_API_KEY = 'kunci-uji';
+  process.env.CS_SUMBER = 'crm'; // these tests are about CS from the CRM (.env may hold KARYAWAN_API_KEY)
   const { applySchema, one } = await import('./db.ts');
   const { syncCrmStaff } = await import('./crmsource.ts');
   t.after(() => crm.close());
@@ -158,4 +159,63 @@ test('sinkron CRM tidak menimpa cabang yang tertaut ke REI', { skip: TEST_DATABA
   const rb = await one('SELECT * FROM branches WHERE id = $1', [b.id]);
   assert.deepEqual([rb.nama, rb.alamat, rb.kota], ['RAJA EMAS - LAIN CRM', 'Alamat CRM 2', 'KOTA CRM'], 'cabang tanpa REI tetap mengikuti CRM');
   assert.equal((await one('SELECT branch_id FROM staff WHERE crm_cs_id = $1', [n])).branch_id, a.id, 'CS tetap dari CRM');
+});
+
+test('sinkron REI: ID REI bergeser — tautan mengikuti nama outlet CRM lalu judul', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE_URL belum diatur' }, async (t) => {
+  const n = randomInt(1_000_000, 900_000_000);
+  const x = Array.from({ length: 6 }, () => String.fromCharCode(65 + randomInt(26))).join('');
+  const rec = (id: number, title: string) => ({ id, branch_number: id - n, title, address: `Jl. ${title}`, phone: null, hours: null, notes: null, map_link: null });
+  let rei = [rec(n + 1, `Golf${x}`), rec(n + 2, `Hotel${x}`), rec(n + 3, `India${x}`)];
+  const srv = http.createServer((req, res) => {
+    const u = new URL(req.url!, 'http://x');
+    const off = Number(u.searchParams.get('offset'));
+    const lim = Number(u.searchParams.get('limit'));
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ success: true, data: rei.slice(off, off + lim), pagination: { total: rei.length, count: 0, offset: off } }));
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  t.after(() => srv.close());
+  process.env.DATABASE_URL = TEST_DATABASE_URL;
+  process.env.APP_SECRET = 'test-secret';
+  process.env.REI_BRANCH_API_URL = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/branches.php`;
+  process.env.REI_BRANCH_API_KEY = 'kunci-rei';
+  const { applySchema, one, q } = await import('./db.ts');
+  const { syncRei } = await import('./reisource.ts');
+  await applySchema();
+  // Production on 2026-12-10: links made earlier now point one id off, and the branches show the neighbour's name.
+  const cabang = async (i: number, crm: string, reiId: number | null, nama: string, manual = false) => {
+    await q('INSERT INTO crm_outlets (id, name, phone, address) VALUES ($1,$2,NULL,$3)', [n + i, `Outlet - ${crm}`, `Jl. ${crm}`]);
+    return one(`INSERT INTO branches (kode, nama, alamat, crm_outlet_id, rei_branch_id, rei_manual) VALUES ($1,$2,'',$3,$4,$5) RETURNING id`, [
+      `${crm.toUpperCase()}-${n}`,
+      nama,
+      n + i,
+      reiId,
+      manual,
+    ]);
+  };
+  const golf = await cabang(1, `Golf${x}`, n + 2, `RAJA EMAS - HOTEL${x}`);
+  const hotel = await cabang(2, `Hotel${x}`, n + 3, `RAJA EMAS - INDIA${x}`);
+  const india = await cabang(3, `India${x}`, n + 1, `RAJA EMAS - GOLF${x}`, true); // an admin pick, shifted too
+  const row = (b: { id: string }) => one('SELECT nama, rei_branch_id, rei_title, rei_manual FROM branches WHERE id = $1', [b.id]);
+
+  const r1 = await syncRei('uji');
+  assert.ok(r1.ok, JSON.stringify(r1));
+  assert.deepEqual(await row(golf), { nama: `RAJA EMAS - GOLF${x}`, rei_branch_id: n + 1, rei_title: `Golf${x}`, rei_manual: false });
+  assert.deepEqual(await row(hotel), { nama: `RAJA EMAS - HOTEL${x}`, rei_branch_id: n + 2, rei_title: `Hotel${x}`, rei_manual: false });
+  assert.deepEqual(await row(india), { nama: `RAJA EMAS - INDIA${x}`, rei_branch_id: n + 3, rei_title: `India${x}`, rei_manual: false }, 'pilihan admin yang bergeser ikut dibetulkan');
+
+  // REI moves the ids again: every link follows its title.
+  rei = [rec(n + 2, `Golf${x}`), rec(n + 3, `Hotel${x}`), rec(n + 4, `India${x}`)];
+  const r2 = await syncRei('uji');
+  assert.ok(r2.ok, JSON.stringify(r2));
+  assert.deepEqual(
+    [(await row(golf)).rei_branch_id, (await row(hotel)).rei_branch_id, (await row(india)).rei_branch_id],
+    [n + 2, n + 3, n + 4],
+  );
+  assert.equal((await row(golf)).nama, `RAJA EMAS - GOLF${x}`);
+
+  // A title gone from REI: the link is dropped and the branch shows its CRM name again.
+  rei = [rec(n + 2, `Golf${x}`), rec(n + 3, `Hotel${x}`)];
+  assert.ok((await syncRei('uji')).ok);
+  assert.deepEqual([(await row(india)).rei_branch_id, (await row(india)).nama], [null, `RAJA EMAS - INDIA${x}`]);
 });

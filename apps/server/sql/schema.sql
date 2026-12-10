@@ -777,3 +777,11 @@ CREATE TABLE IF NOT EXISTS karyawan_cabang (
   manual boolean NOT NULL DEFAULT false,
   seen_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- v48: tautan cabang ↔ REI mengikuti judul, bukan hanya nomor ID. Pada Desember 2026 nomor ID di REI bergeser, sehingga
+-- tautan lama menunjuk ke toko lain (kode GRESIK bernama "Sidoarjo"). rei_title = judul REI saat ditautkan; bila judul
+-- pada ID itu berubah, sinkron memindahkan tautan ke ID yang kini memakai judul itu. Tautan lama tanpa rei_title diperiksa
+-- sekali terhadap nama outlet CRM-nya. crm_outlets.phone/address = data asli CRM, pembanding saat menautkan.
+ALTER TABLE branches ADD COLUMN IF NOT EXISTS rei_title text;
+ALTER TABLE crm_outlets ADD COLUMN IF NOT EXISTS phone text;
+ALTER TABLE crm_outlets ADD COLUMN IF NOT EXISTS address text;

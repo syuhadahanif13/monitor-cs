@@ -189,7 +189,7 @@ CRM NEW berisi data dari CRM IONBIT (transaksi terdahulu, cabang, CS, performa C
 |---|---|---|
 | Transaksi sebelum cabang memakai Monitoring CS | CRM IONBIT | Jangan diubah oleh data dari API ini |
 | Transaksi di counter sejak cabang memakai Monitoring CS | Monitoring CS | Upsert dari `/visits` |
-| Cabang dan CS | Saat ini CRM IONBIT; Monitoring CS menyalinnya tiap 30 menit | Cocokkan lewat `crm_outlet_id` dan `crm_cs_id`. Jangan membuat cabang atau CS baru dari nama. |
+| Cabang dan CS | Cabang: CRM IONBIT, disalin tiap 30 menit. CS: sejak 10 Desember 2026 dari data karyawan REI (Frontliner); akun CS lama tetap membawa `crm_cs_id` | Cocokkan cabang lewat `crm_outlet_id`, CS lewat `crm_cs_id` atau, untuk CS baru, `staff.nip`. Jangan membuat cabang atau CS baru dari nama. |
 | CS bertugas di counter mana | Monitoring CS | Lihat `staff` dan `counter` di setiap kunjungan |
 | Identitas pelanggan | Monitoring CS bila `identity.verified` = `true`, selain itu yang sudah ada | Lihat aturan pelanggan di bawah |
 
@@ -482,7 +482,7 @@ Contoh satu kunjungan (dipotong pada item kedua):
   },
   "branch": { "id": "50ce…", "crm_outlet_id": 12, "code": "PST", "name": "RAJA EMAS - PUSAT" },
   "counter": { "id": "8b1e…", "name": "Counter 1" },
-  "staff": { "id": "0a9d…", "crm_cs_id": 345, "name": "CS SATU" },
+  "staff": { "id": "0a9d…", "crm_cs_id": 345, "nip": "ema.0223004", "name": "CS SATU" },
   "transaction_type": "jual",
   "transaction_type_label": "Jual (buyback)",
   "status": "lunas",

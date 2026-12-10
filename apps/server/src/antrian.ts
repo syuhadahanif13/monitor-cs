@@ -43,9 +43,14 @@ const layanan = (t: any, selesai: Date | null) => ({
 
 const cabangOut = (c: any) => ({ id: c.branch_id, crm_outlet_id: c.crm_outlet_id, code: c.branch_kode, name: c.branch_nama });
 
-/** CS at the counter: who serves (or just served) the customer, else whose customer tablet stands there. crm_cs_id = id in the CRM. */
+/** CS at the counter: who serves (or just served) the customer, else whose customer tablet stands there. crm_cs_id = id in the CRM,
+ *  nip = employee number in the REI employee data (CS accounts follow it; new CS have no crm_cs_id). */
 const petugasOut = (c: any, t?: any) =>
-  t?.cs_id ? { id: t.cs_id, crm_cs_id: t.cs_crm, name: t.cs_nama } : c.jaga_id ? { id: c.jaga_id, crm_cs_id: c.jaga_crm, name: c.jaga_nama } : null;
+  t?.cs_id
+    ? { id: t.cs_id, crm_cs_id: t.cs_crm, nip: t.cs_nip ?? null, name: t.cs_nama }
+    : c.jaga_id
+      ? { id: c.jaga_id, crm_cs_id: c.jaga_crm, nip: c.jaga_nip ?? null, name: c.jaga_nama }
+      : null;
 
 /** diganti = finished because the next customer is already being served at this counter: nobody may be called. */
 const isi = (event: EventLayanan, c: any, staff: ReturnType<typeof petugasOut>, service: ReturnType<typeof layanan>, at: Date, { test = false, diganti = false } = {}) => ({
@@ -59,7 +64,7 @@ const isi = (event: EventLayanan, c: any, staff: ReturnType<typeof petugasOut>, 
 });
 
 const COUNTER = `SELECT c.id, c.nama, c.branch_id, c.active_tx_id, b.kode AS branch_kode, b.nama AS branch_nama, b.crm_outlet_id,
-                        j.id AS jaga_id, j.nama AS jaga_nama, j.crm_cs_id AS jaga_crm
+                        j.id AS jaga_id, j.nama AS jaga_nama, j.crm_cs_id AS jaga_crm, j.nip AS jaga_nip
                    FROM counters c JOIN branches b ON b.id = c.branch_id
                    LEFT JOIN tablets tb ON tb.counter_id = c.id
                    LEFT JOIN staff j ON j.id = tb.staff_id AND j.active AND NOT j.demo`;
@@ -68,7 +73,7 @@ const COUNTER = `SELECT c.id, c.nama, c.branch_id, c.active_tx_id, b.kode AS bra
 export async function catatLayanan(event: EventLayanan, txId: string, { diganti = false } = {}) {
   if (!antrianEnabled()) return;
   try {
-    const t = await one(`SELECT t.id, t.no, t.jenis, t.status, t.demo, t.created_at, t.counter_id, s.id AS cs_id, s.nama AS cs_nama, s.crm_cs_id AS cs_crm,
+    const t = await one(`SELECT t.id, t.no, t.jenis, t.status, t.demo, t.created_at, t.counter_id, s.id AS cs_id, s.nama AS cs_nama, s.crm_cs_id AS cs_crm, s.nip AS cs_nip,
               (SELECT p.ticket FROM antrian_panggilan p WHERE p.tx_id = t.id ORDER BY p.called_at DESC LIMIT 1) AS ticket
          FROM transactions t JOIN staff s ON s.id = t.staff_id WHERE t.id = $1`, [txId]);
     if (!t || t.demo) return;
@@ -321,7 +326,7 @@ export async function antrianRoutes(app: FastifyInstance) {
 
   app.get('/counters', async (req) => {
     const rows = await q(
-      `SELECT c.*, t.id AS tx_id, t.no, t.jenis, t.status, t.created_at, s.id AS cs_id, s.nama AS cs_nama, s.crm_cs_id AS cs_crm,
+      `SELECT c.*, t.id AS tx_id, t.no, t.jenis, t.status, t.created_at, s.id AS cs_id, s.nama AS cs_nama, s.crm_cs_id AS cs_crm, s.nip AS cs_nip,
               (SELECT p.ticket FROM antrian_panggilan p WHERE p.tx_id = t.id ORDER BY p.called_at DESC LIMIT 1) AS ticket FROM (${COUNTER}) c
          LEFT JOIN transactions t ON t.id = c.active_tx_id AND NOT t.demo
          LEFT JOIN staff s ON s.id = t.staff_id
@@ -448,7 +453,7 @@ export async function antrianRoutes(app: FastifyInstance) {
           : undefined;
     if (br === null) throw new ApiError(404, 'branch_not_found', `Cabang "${b.branch ?? b.crm_outlet_id}" tidak ada`);
     const s = await one(
-      `SELECT s.id, s.username, s.nama, s.role, s.active, s.demo, s.pin_hash, s.crm_cs_id, s.branch_id, b.kode AS branch_kode, b.nama AS branch_nama, b.crm_outlet_id
+      `SELECT s.id, s.username, s.nama, s.role, s.active, s.demo, s.pin_hash, s.crm_cs_id, s.nip, s.branch_id, b.kode AS branch_kode, b.nama AS branch_nama, b.crm_outlet_id
          FROM staff s JOIN branches b ON b.id = s.branch_id
         WHERE s.username = $1 OR (s.email IS NOT NULL AND lower(s.email) = $1) ORDER BY s.username = $1 DESC LIMIT 1`,
       [login],
@@ -465,7 +470,7 @@ export async function antrianRoutes(app: FastifyInstance) {
     await audit(null, s.nama, 'antrian.staff_verify', { username: s.username, branch: br?.kode ?? null });
     return {
       valid: true,
-      staff: { id: s.id, crm_cs_id: s.crm_cs_id ?? null, username: s.username, name: s.nama, role: s.role, demo: !!s.demo },
+      staff: { id: s.id, crm_cs_id: s.crm_cs_id ?? null, nip: s.nip ?? null, username: s.username, name: s.nama, role: s.role, demo: !!s.demo },
       branch: cabangOut(s),
     };
   });
