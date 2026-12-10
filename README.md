@@ -1258,7 +1258,20 @@ Semua karyawan **sub_divisi Frontliner** selain Head Store / Vice Head mendapat 
   menjadi `headstore`; keluar dari Frontliner atau dari data → nonaktif.
 
 **Menu Akun (admin pusat)**: semua akun langsung dari database, per peran, dengan cari dan status. PIN tidak bisa dilihat
-(tersimpan teracak); *Reset PIN* / *Buat PIN* membuat PIN baru yang tampil sekali. Menggantikan file `akun-monitor.html`.
+(tersimpan teracak); *Reset PIN* / *Buat PIN* membuat PIN baru yang tampil sekali.
+
+**Daftar akun CS & Head Store untuk dibagikan (`akun-monitor-cs.html`)**: halaman terkunci kata sandi yang dibuat langsung dari
+database (`scripts/akun-monitor-cs.mjs`, `DATABASE_URL` dari environment atau `apps/server/.env`), tanpa CSV:
+
+```bash
+read -s "AKUN_PASSWORD?Kata sandi: " && export AKUN_PASSWORD && node scripts/akun-monitor-cs.mjs; unset AKUN_PASSWORD
+```
+
+- Isi: semua akun CS dan Head Store aktif (bukan demo) dengan cabang, nama, NIP, dan username saat ini.
+- PIN tersimpan teracak di database, jadi PIN hanya tampil bila diketahui (dari halaman sebelumnya atau `akun-*.csv`) dan masih
+  membuka akunnya. Selain itu tertulis *belum ada PIN* (jalankan dengan `--buat-pin`: PIN acak ditulis ke database, hanya untuk
+  akun yang masih tanpa PIN) atau *diatur admin* (reset di menu Akun).
+- Kata sandi harus membuka halaman yang ada; `--ganti-sandi` untuk kata sandi baru. File ini diabaikan git.
 
 - Nama cabang di data karyawan pendek ("Bekasi (MBH)", "Tangcity Mall2"). Dipasangkan otomatis bila semua katanya ada di tepat
   satu nama cabang; yang tidak bisa ditetapkan di kode (`CABANG_AWAL`). Sisanya dipilih admin pusat di Pengaturan → *Head Store dari
