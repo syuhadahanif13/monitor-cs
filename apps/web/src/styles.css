@@ -1038,7 +1038,7 @@ select.pill-select:focus-visible { outline: 2px solid var(--c-primary); outline-
 }
 .thermal-label { width: 54mm; padding: 2mm; font-family: 'Nunito', Arial, sans-serif; color: #000; font-size: 9pt; line-height: 1.25; break-after: page; page-break-after: always; }
 .thermal-label:last-child { break-after: auto; page-break-after: auto; }
-.tl-brand { font-weight: 800; font-size: 11pt; text-align: center; letter-spacing: .04em; }
+.tl-brand { display: block; width: 92%; height: auto; margin: 0 auto; filter: brightness(0); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .tl-sub { text-align: center; font-size: 8pt; }
 .tl-rule { border-top: 1px dashed #000; margin: 1.5mm 0; }
 .tl-row { display: flex; justify-content: space-between; gap: 2mm; font-size: 8.5pt; }

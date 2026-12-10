@@ -12,7 +12,7 @@ export const XRF_INSTRUMENT = {
     'XRF mengukur kadar di permukaan pada titik yang ditembak; karena itu beberapa titik diuji dan kadar laporan adalah rata-rata seluruh titik.',
 };
 
-// Logo from rajaemas.id (light artwork, use on the dark purple background).
-// TODO: copy the file into apps/web/public/ and point this at '/logo.png'.
-export const LOGO_URL = '/logo-rei.png';
+// Full logo (REI mark + "RAJA EMAS INDONESIA" on one line, light gold for dark backgrounds). Kept in the S3 bucket
+// (brand/logo-rei.svg), served by the server; the server ships a copy for when the bucket does not have it.
+export const LOGO_URL = '/files/brand/logo-rei.svg';
 export const LOGO_MARK_URL = '/logo-rei-mark.png';

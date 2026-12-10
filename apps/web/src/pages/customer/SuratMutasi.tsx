@@ -5,7 +5,6 @@ import { useParams } from 'react-router-dom';
 import { MUTASI_STATUS_LABEL, gram, persen, teksSni } from '@rajaemas/shared';
 import { api } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
-import { COMPANY } from '../../config';
 
 export interface MutasiDoc {
   id: string;
@@ -67,7 +66,6 @@ export function SuratMutasiIsi({ m }: { m: MutasiDoc }) {
           <Brand />
         </div>
         <div style={{ textAlign: 'right', fontSize: 12 }}>
-          <b style={{ fontSize: 14 }}>{COMPANY.nama}</b>
           <div className="muted">{m.dari}</div>
         </div>
       </div>

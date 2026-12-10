@@ -2,6 +2,7 @@
 // (kode barang + Code 128 barcode, jenis, nama, berat bersih, karat, petugas). Printed from the browser to the
 // thermal printer installed on this PC; the page is sized 58 mm wide.
 import { useEffect, useState } from 'react';
+import { LOGO_URL } from '../../config';
 import { useNavigate } from 'react-router-dom';
 import { STATUS_LABEL, teksSni, beratBersih, finalPhase, gram, hargaItem, kadar, kadarAcuan, karat, subNo, persen, type Item, type PriceTable, type TxStatus, POSISI_LABEL, type PosisiEmas } from '@rajaemas/shared';
 import { api, fmtDate, getToken } from '../../api';
@@ -246,7 +247,8 @@ function ThermalLabel({ tx, it }: Label) {
   const k = kadarAcuan(p);
   return (
     <div className="thermal-label">
-      <div className="tl-brand">RAJA EMAS INDONESIA</div>
+      {/* the logo, printed black (thermal printers have no colour) */}
+      <img className="tl-brand" src={LOGO_URL} alt="Raja Emas Indonesia" />
       {it.kodeBarang && (
         <div className="tl-kode">
           <Barcode value={it.kodeBarang} height={42} module={1.4} />

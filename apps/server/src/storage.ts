@@ -14,10 +14,16 @@ import { env } from './env.ts';
  */
 const s3 = env.s3 ? new AwsClient({ accessKeyId: env.s3.keyId, secretAccessKey: env.s3.secret, region: env.s3.region, service: 's3', retries: 2, initRetryMs: 200 }) : null;
 
-const TYPE: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', pdf: 'application/pdf' };
+const TYPE: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', pdf: 'application/pdf', svg: 'image/svg+xml' };
 const typeOf = (rel: string) => TYPE[path.extname(rel).slice(1).toLowerCase()] ?? 'application/octet-stream';
 /** Exactly what saveFile makes: <folder>/<date>/<name>.<ext>. Anything else (.., %, other case) is not ours. */
 const REL = /^[a-z][a-z-]*\/\d{4}-\d{2}-\d{2}\/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp|pdf)$/;
+/**
+ * Brand assets (the logo) in the bucket under brand/: put there once by hand, never by users. A copy ships in
+ * assets/brand/ and is served when the bucket does not have it (S3 not set up, local development).
+ */
+const BRAND = /^brand\/([a-z0-9-]+\.(svg|png))$/;
+const brandLokal = (nama: string) => new URL(`../assets/brand/${nama}`, import.meta.url);
 const abs = (rel: string) => path.join(env.storageDir, rel);
 
 async function s3Fetch(method: 'GET' | 'PUT' | 'HEAD', rel: string, body?: Buffer): Promise<Response> {
@@ -114,6 +120,20 @@ export const fileUrl = (rel: string | null | undefined) => (rel ? `/files/${rel}
 export async function fileRoutes(app: FastifyInstance) {
   app.get('/files/*', async (req, reply) => {
     const rel = (req.params as { '*': string })['*'];
+    const brand = BRAND.exec(rel);
+    if (brand) {
+      let buf: Buffer;
+      try {
+        buf = await readStored(rel);
+      } catch {
+        buf = await fs.readFile(brandLokal(brand[1])).catch(() => Buffer.alloc(0));
+        if (!buf.length) return reply.code(404).send({ error: 'Not found' });
+      }
+      // An SVG opened on its own must not run anything (no script, no outside requests).
+      if (brand[2] === 'svg') reply.header('content-security-policy', "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox");
+      // The logo may be replaced under the same name: cached one hour, then checked again.
+      return reply.type(typeOf(rel)).header('cache-control', 'public, max-age=3600').send(buf);
+    }
     if (!REL.test(rel) || /^(ktp|meterai|mentah|tablet)\//.test(rel)) return reply.code(404).send({ error: 'Not found' });
     try {
       const buf = await readStored(rel);

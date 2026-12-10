@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import { subNo, finalPhase, gram, kadar, karat, karatRange, persen, beratBersih, type Item } from '@rajaemas/shared';
 import { api, fmtDate, fmtTime } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
-import { COMPANY, XRF_INSTRUMENT } from '../../config';
+import { XRF_INSTRUMENT } from '../../config';
 import { ELEMENT_NAMES } from '../../components/customer';
 
 interface Data {
@@ -44,7 +44,6 @@ export default function Laporan() {
             <Brand />
           </div>
           <div style={{ textAlign: 'right', fontSize: 12 }}>
-            <b style={{ fontSize: 14 }}>{COMPANY.nama}</b>
             <div>{d.tx.branch.nama}</div>
             <div className="muted" style={{ maxWidth: 320 }}>
               {d.tx.branch.alamat}

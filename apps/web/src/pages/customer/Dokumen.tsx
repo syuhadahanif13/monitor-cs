@@ -3,7 +3,6 @@ import { useParams } from 'react-router-dom';
 import { LM_RAJA_EMAS, gram, gramasi, persen, rupiah, type DocRef } from '@rajaemas/shared';
 import { api } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
-import { COMPANY } from '../../config';
 import PdfHalaman from '../../components/PdfHalaman';
 
 /** Frozen copy of a signed document (server: documents.ts). Rendered as stored — never recomputed. */
@@ -134,7 +133,6 @@ export default function Dokumen() {
             <Brand />
           </div>
           <div style={{ textAlign: 'right', fontSize: 12 }}>
-            <b style={{ fontSize: 14 }}>{COMPANY.nama}</b>
             <div className="muted" style={{ maxWidth: 320 }}>
               {c.gerai.nama} · {c.gerai.alamat}
             </div>

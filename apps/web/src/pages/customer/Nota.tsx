@@ -273,7 +273,6 @@ function NotaBeli({ tx }: { tx: Transaction }) {
             <Brand />
           </div>
           <div style={{ textAlign: 'right', fontSize: 12 }}>
-            <b style={{ fontSize: 14 }}>{COMPANY.nama}</b>
             <div className="muted" style={{ maxWidth: 320 }}>
               {COMPANY.alamat}
             </div>

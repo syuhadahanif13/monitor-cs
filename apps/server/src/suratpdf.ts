@@ -62,8 +62,8 @@ export async function suratKepemilikanPdf(
   // ---- Header
   doc.roundedRect(M, M, 168, 46, 8).fill(UNGU);
   doc.image(LOGO, M + 12, M + 7, { fit: [144, 32], align: 'center', valign: 'center' });
-  doc.font('b').fontSize(11).fillColor(TINTA).text('RAJA EMAS INDONESIA', M + 190, M + 2, { width: W - 190, align: 'right' });
-  doc.font('r').fontSize(8.5).fillColor(REDUP).text([c.gerai.nama, c.gerai.alamat].filter(Boolean).join(' · '), { width: W - 190, align: 'right' });
+  // No name as text: the logo carries it.
+  doc.font('r').fontSize(8.5).fillColor(REDUP).text([c.gerai.nama, c.gerai.alamat].filter(Boolean).join(' · '), M + 190, M + 2, { width: W - 190, align: 'right' });
   doc.y = Math.max(doc.y, M + 46) + 18;
   doc.font('b').fontSize(14).fillColor(TINTA).text(c.title.toUpperCase(), M, doc.y, { width: W, align: 'center', characterSpacing: 0.6 });
   doc.font('r').fontSize(9.5).fillColor(REDUP).text(`No. ${c.no} · Transaksi ${c.tx_no}`, M, doc.y + 2, { width: W, align: 'center' });

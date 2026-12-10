@@ -3,7 +3,6 @@ import { useParams } from 'react-router-dom';
 import { beratBersih, finalPhase, gram, kadarAcuan, karat, labelAcuan, persen, type Item } from '@rajaemas/shared';
 import { api, fmtDate } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
-import { COMPANY } from '../../config';
 
 interface Data {
   no: string;
@@ -33,7 +32,6 @@ export default function HasilCek() {
             <Brand />
           </div>
           <div style={{ textAlign: 'right', fontSize: 12 }}>
-            <b style={{ fontSize: 14 }}>{COMPANY.nama}</b>
             <div>{d.branch.nama}</div>
             <div className="muted" style={{ maxWidth: 320 }}>
               {d.branch.alamat}
