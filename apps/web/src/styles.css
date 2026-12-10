@@ -2135,6 +2135,11 @@ tr.chk-klik:hover td, tr.chk-klik.sel td { background: var(--c-gold-soft, #f6efd
 .chk-dua td, .chk-dua th { white-space: nowrap; }
 .link-btn { background: none; border: 0; padding: 0; color: var(--purple, #6b3fa0); text-decoration: underline; cursor: pointer; font: inherit; text-align: left; }
 .lacak-latar { position: fixed; inset: 0; background: rgba(20, 10, 30, .45); display: grid; place-items: center; z-index: 50; padding: 16px; }
+.foto-besar { position: relative; max-width: 100%; }
+.foto-besar img { display: block; max-width: 100%; max-height: 90vh; border-radius: 12px; }
+.foto-besar-tutup { position: absolute; top: 8px; right: 8px; width: 40px; height: 40px; border-radius: 999px; border: 0; cursor: pointer;
+  display: grid; place-items: center; font-size: 18px; font-weight: 700; color: #fff; background: rgba(20, 10, 30, .65); }
+.foto-besar-tutup:hover { background: rgba(20, 10, 30, .85); }
 .lacak { width: min(560px, 100%); max-height: 85vh; overflow: auto; }
 .lacak header { display: flex; gap: 8px; align-items: center; }
 .lacak-garis { list-style: none; padding: 0 0 0 18px; margin: 14px 0; border-left: 2px solid var(--line); display: grid; gap: 12px; }

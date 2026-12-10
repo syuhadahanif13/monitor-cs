@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AdminLinks from './AdminLinks';
@@ -120,6 +121,13 @@ function FotoTablet({ txId, n, jenis }: { txId: string; n: number; jenis: TxJeni
   const [besar, setBesar] = useState<string | null>(null);
   const [err, setErr] = useState('');
   useEffect(() => () => list?.forEach((f) => f.blob && URL.revokeObjectURL(f.blob)), [list]);
+  // Esc closes the large photo too.
+  useEffect(() => {
+    if (!besar) return;
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setBesar(null);
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [besar]);
   const muat = async () => {
     try {
       const rows = await api<FotoTabletRow[]>(`/api/tx/${txId}/foto-tablet`);
@@ -153,11 +161,19 @@ function FotoTablet({ txId, n, jenis }: { txId: string; n: number; jenis: TxJeni
           <small className="muted">{new Date(f.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</small>
         </button>
       ))}
-      {besar && (
-        <div className="lacak-latar" onClick={() => setBesar(null)}>
-          <img src={besar} alt="Foto tablet" style={{ maxWidth: '100%', maxHeight: '90vh', borderRadius: 12 }} />
-        </div>
-      )}
+      {/* Portal: an ancestor of the table makes position: fixed relative to the card, not the screen. */}
+      {besar &&
+        createPortal(
+          <div className="lacak-latar" onClick={() => setBesar(null)}>
+            <div className="foto-besar" onClick={(e) => e.stopPropagation()}>
+              <img src={besar} alt="Foto tablet" />
+              <button className="foto-besar-tutup" aria-label="Tutup" onClick={() => setBesar(null)}>
+                ✕
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
