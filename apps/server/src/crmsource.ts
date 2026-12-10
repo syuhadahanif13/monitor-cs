@@ -291,7 +291,7 @@ async function syncBranches(c: PoolClient, outlets: CrmOutlet[], ch: SyncChanges
     const next = { nama: branchName(o), alamat: o.address?.trim() || b.alamat, telepon: o.phone?.trim() || null, kota: o.city?.name ?? null };
     if (next.nama !== b.nama || next.alamat !== b.alamat || next.telepon !== b.telepon || next.kota !== b.kota) {
       if (!ch.created.some((x) => x.startsWith(b.kode + ' '))) ch.updated.push(`${b.kode}: ${b.nama} → ${next.nama}`);
-      await c.query('UPDATE branches SET nama = $2, alamat = $3, telepon = $4, kota = $5, crm_synced_at = now() WHERE id = $1 AND rei_branch_id IS NULL', [
+      await c.query('UPDATE branches SET nama = coalesce(nama_karyawan, $2), alamat = $3, telepon = $4, kota = $5, crm_synced_at = now() WHERE id = $1 AND rei_branch_id IS NULL', [
         b.id,
         next.nama,
         next.alamat,

@@ -8,6 +8,9 @@
 // Branch names in the employee data are short ("Bekasi (MBH)", "Tangcity Mall2"). A name is paired with a branch when
 // all its words appear in exactly one branch name (or one branch name has exactly those words), or by CABANG_AWAL
 // (checked by hand). Admin pusat corrects a pairing in Pengaturan; the sync never changes that choice again.
+// Branches follow the employee data, names included: one branch per branch name (different names = different shops).
+// A name without a branch gets a new one (kode from the name, Counter 1); the CRM pairs it later by name. Branch names
+// are the employee-data names (branches.nama_karyawan); the CRM and REI syncs keep their hands off the name.
 //
 // CS (karyawancs.ts; unless CS_SUMBER=crm): every Frontliner who is not Head Store / Vice Head gets a CS account at
 // their branch, kept in step like the Head Store ones (branch, name; off when they leave Frontliner or the data). The
@@ -21,6 +24,7 @@
 import type { PoolClient } from 'pg';
 import { audit, pool, q } from './db.ts';
 import { words } from './crmmatch.ts';
+import { randomToken } from './auth.ts';
 import { batasNonaktif } from './crmsource.ts';
 import { csDariKaryawan, isCsKaryawan, pasangkanCs } from './karyawancs.ts';
 
@@ -75,6 +79,7 @@ export const CABANG_AWAL: Record<string, string> = {
   Citereup: 'BOGOR-CITEUREUP',
   Lubuklinggau: 'LUBUK-LINGGAU',
   Makasar: 'MAKASSAR',
+  Palangkaraya: 'PALANGKA-RAYA',
   'Malang 2 (Batu)': 'MALANG-BATU',
   'Medan Center Point': 'MEDAN-CENTRE-POINT',
   Rangkasbitung: 'RANGKAS',
@@ -102,6 +107,10 @@ interface Changes {
   umumOff: string[];
   umumOn: string[];
   paired: string[];
+  /** Branches created because the employee data has people at a shop the app did not have. */
+  cabangBaru: string[];
+  /** Branches renamed to their employee-data name. */
+  cabangNama: string[];
   /** CRM CS accounts paired with an employee NIP this sync. */
   csTerpasang: string[];
 }
@@ -198,31 +207,107 @@ export function cocokCabang(nama: string, branches: { id: string; nama: string }
   return exact.length === 1 ? exact[0].b.id : null;
 }
 
+async function buatCabang(c: PoolClient, nama: string, branches: { kode: string }[]) {
+  const dasar = nama.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
+  let kode = dasar;
+  for (let i = 2; branches.some((b) => b.kode === kode); i++) kode = `${dasar.slice(0, 27)}-${i}`;
+  const b = (
+    await c.query('INSERT INTO branches (kode, nama, nama_karyawan) VALUES ($1, $2, $2) RETURNING id, kode, nama', [kode, nama])
+  ).rows[0] as { id: string; kode: string; nama: string };
+  await c.query(`INSERT INTO counters (branch_id, nama, display_token, agent_token) VALUES ($1, 'Counter 1', $2, $3)`, [b.id, randomToken(), randomToken()]);
+  return b;
+}
+
 async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force: boolean, ch: Changes): Promise<Menunggu[]> {
   const branches = (await c.query('SELECT id, kode, nama FROM branches WHERE NOT gudang')).rows as { id: string; kode: string; nama: string }[];
   const byKode = new Map(branches.map((b) => [b.kode, b]));
   const byId = new Map(branches.map((b) => [b.id, b]));
 
-  // 1. Pair every branch name these people use (admin choices stay).
+  // 1. Branches follow the employee data, names included: one branch per branch name ("Padang" and "Padangsidimpuan",
+  //    "Makassar" and "Makasar" are different branches). A name keeps the branch it is paired with (kode, counters,
+  //    history stay); a name with none gets a new branch. A branch claimed by more than one name goes to one of them:
+  //    admin pusat's pick, else the name whose words are in the branch name, else the one sharing most words with the
+  //    branch name and code, else the fewest extra words, else the most people. The others get branches of their own. Every paired branch then carries the employee-data name.
   const pairs = new Map((await c.query('SELECT nama, branch_id, manual FROM karyawan_cabang')).rows.map((r) => [r.nama, r]));
-  const cabangOf = new Map<string, string | null>();
-  for (const nama of new Set(people.map((k) => teks(k.cabang)).filter((x): x is string => !!x))) {
+  const jumlah = new Map<string, number>();
+  for (const k of people) { const n = teks(k.cabang); if (n) jumlah.set(n, (jumlah.get(n) ?? 0) + 1); }
+  const names = [...jumlah.keys()].sort();
+  const want = new Map<string, string | null>();
+  for (const nama of names) {
     const p = pairs.get(nama);
-    let id: string | null;
-    if (p?.manual) id = p.branch_id;
-    else {
-      id = byKode.get(CABANG_AWAL[nama] ?? '')?.id ?? cocokCabang(nama, branches);
-      if (!p || p.branch_id !== id) {
-        await c.query(
-          `INSERT INTO karyawan_cabang (nama, branch_id) VALUES ($1, $2)
-           ON CONFLICT (nama) DO UPDATE SET branch_id = EXCLUDED.branch_id`,
-          [nama, id],
-        );
-        if (id) ch.paired.push(`${nama} → ${byId.get(id)!.kode}`);
-      }
+    want.set(nama, p?.manual ? p.branch_id : (p?.branch_id && byId.has(p.branch_id) ? p.branch_id : null) ?? byKode.get(CABANG_AWAL[nama] ?? '')?.id ?? cocokCabang(nama, branches));
+  }
+  // Words a name shares with the branch name and code (DELTA MAS = DELTAMAS): "AEON Delta Mas" beats "Cikarang" for AEON-DELTAMAS.
+  const sama = (nama: string, id: string) => {
+    const b = byId.get(id)!;
+    const has = new Set([...words(b.nama).list, ...words(b.kode).list]);
+    const w = words(nama).list;
+    let n = 0;
+    for (let i = 0; i < w.length; i++) {
+      if (has.has(w[i])) n++;
+      else if (i + 1 < w.length && has.has(w[i] + w[i + 1])) (n += 2), i++;
+    }
+    return n;
+  };
+  const klaim = new Map<string, string[]>();
+  for (const [nama, id] of want) if (id) klaim.set(id, [...(klaim.get(id) ?? []), nama]);
+  for (const [id, ns] of klaim) {
+    if (ns.length < 2) continue;
+    const manual = ns.filter((n) => pairs.get(n)?.manual);
+    const menang = manual.length
+      ? manual
+      : [
+          [...ns].sort(
+            (a, b) =>
+              Number(cocokCabang(b, branches) === id) - Number(cocokCabang(a, branches) === id) ||
+              sama(b, id) - sama(a, id) ||
+              words(a).list.length - words(b).list.length ||
+              (jumlah.get(b) ?? 0) - (jumlah.get(a) ?? 0) ||
+              a.localeCompare(b),
+          )[0],
+        ];
+    for (const n of ns) if (!menang.includes(n)) want.set(n, null);
+  }
+  const cabangOf = new Map<string, string | null>();
+  for (const nama of names) {
+    const p = pairs.get(nama);
+    let id = want.get(nama) ?? null;
+    // No branch for this name yet: create it. A manual pair without a branch = admin pusat said it is no shop.
+    if (!id && !p?.manual) {
+      const b = await buatCabang(c, nama, branches);
+      branches.push(b);
+      byKode.set(b.kode, b);
+      byId.set(b.id, b);
+      id = b.id;
+      ch.cabangBaru.push(`${b.kode} (${nama})`);
+    }
+    if (!p || p.branch_id !== id) {
+      await c.query(
+        `INSERT INTO karyawan_cabang (nama, branch_id) VALUES ($1, $2)
+         ON CONFLICT (nama) DO UPDATE SET branch_id = EXCLUDED.branch_id`,
+        [nama, id],
+      );
+      if (id) ch.paired.push(`${nama} → ${byId.get(id)!.kode}`);
     }
     await c.query('UPDATE karyawan_cabang SET seen_at = now() WHERE nama = $1', [nama]);
     cabangOf.set(nama, id && byId.has(id) ? id : null);
+  }
+  // The branch name is the employee-data name. nama_karyawan keeps it there: the CRM and REI syncs no longer rename it.
+  const namaOf = new Map<string, string>();
+  for (const [nama, id] of cabangOf) {
+    if (!id) continue;
+    const cur = namaOf.get(id);
+    if (!cur || (jumlah.get(nama) ?? 0) > (jumlah.get(cur) ?? 0)) namaOf.set(id, nama);
+  }
+  for (const [id, nama] of namaOf) {
+    const r = await c.query(
+      `UPDATE branches SET nama = $2, nama_karyawan = $2 WHERE id = $1 AND (nama IS DISTINCT FROM $2 OR nama_karyawan IS DISTINCT FROM $2) RETURNING kode`,
+      [id, nama],
+    );
+    if (r.rowCount) {
+      ch.cabangNama.push(`${r.rows[0].kode}: ${byId.get(id)!.nama} → ${nama}`);
+      byId.get(id)!.nama = nama;
+    }
   }
   const branchOf = (k: Karyawan) => cabangOf.get(teks(k.cabang) ?? '') ?? null;
 
@@ -320,7 +405,7 @@ async function doSync(actor: string, force: boolean): Promise<KaryawanResult> {
     const cs = withCs ? all.filter(isCsKaryawan) : [];
     if (!heads.length) throw new Error('data karyawan tidak berisi Head Store / Vice Head — sinkron dibatalkan, akun tidak diubah');
     if (withCs && !cs.length) throw new Error('data karyawan tidak berisi CS (Frontliner) — sinkron dibatalkan, akun tidak diubah');
-    const changes: Changes = { added: [], updated: [], deactivated: [], umumOff: [], umumOn: [], paired: [], csTerpasang: [] };
+    const changes: Changes = { added: [], updated: [], deactivated: [], umumOff: [], umumOn: [], paired: [], cabangBaru: [], cabangNama: [], csTerpasang: [] };
     let menunggu: Menunggu[] = [];
     const c = await pool.connect();
     try {

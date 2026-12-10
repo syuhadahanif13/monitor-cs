@@ -785,3 +785,7 @@ CREATE TABLE IF NOT EXISTS karyawan_cabang (
 ALTER TABLE branches ADD COLUMN IF NOT EXISTS rei_title text;
 ALTER TABLE crm_outlets ADD COLUMN IF NOT EXISTS phone text;
 ALTER TABLE crm_outlets ADD COLUMN IF NOT EXISTS address text;
+
+-- v49: cabang mengikuti data karyawan REI, termasuk namanya: satu cabang per nama cabang di data karyawan (nama beda =
+-- cabang beda). nama_karyawan = nama itu; selama terisi, sinkron CRM dan REI tidak mengubah branches.nama.
+ALTER TABLE branches ADD COLUMN IF NOT EXISTS nama_karyawan text;

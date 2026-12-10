@@ -1264,7 +1264,7 @@ Semua karyawan **sub_divisi Frontliner** selain Head Store / Vice Head mendapat 
 database (`scripts/akun-monitor-cs.mjs`, `DATABASE_URL` dari environment atau `apps/server/.env`), tanpa CSV:
 
 ```bash
-read -s "AKUN_PASSWORD?Kata sandi: " && export AKUN_PASSWORD && node scripts/akun-monitor-cs.mjs; unset AKUN_PASSWORD
+node scripts/akun-monitor-cs.mjs     # macOS menanyakan kata sandi di jendela; atau isi AKUN_PASSWORD
 ```
 
 - Isi: semua akun CS dan Head Store aktif (bukan demo) dengan cabang, nama, NIP, dan username saat ini.
@@ -1273,9 +1273,16 @@ read -s "AKUN_PASSWORD?Kata sandi: " && export AKUN_PASSWORD && node scripts/aku
   akun yang masih tanpa PIN) atau *diatur admin* (reset di menu Akun).
 - Kata sandi harus membuka halaman yang ada; `--ganti-sandi` untuk kata sandi baru. File ini diabaikan git.
 
-- Nama cabang di data karyawan pendek ("Bekasi (MBH)", "Tangcity Mall2"). Dipasangkan otomatis bila semua katanya ada di tepat
-  satu nama cabang; yang tidak bisa ditetapkan di kode (`CABANG_AWAL`). Sisanya dipilih admin pusat di Pengaturan → *Head Store dari
-  data karyawan REI*; pilihan admin tidak diubah sinkron. Karyawan yang cabangnya belum dikenali belum mendapat akun.
+- **Cabang mengikuti data karyawan, termasuk namanya.** Satu cabang untuk tiap nama cabang di data karyawan; nama berbeda berarti
+  cabang berbeda ("Padang" dan "Padangsidimpuan", "Makassar" dan "Makasar"). Nama yang sudah tertaut tetap memakai cabangnya (kode,
+  counter, riwayat); tautan pertama dibuat otomatis bila semua katanya ada di tepat satu nama cabang, atau lewat `CABANG_AWAL`.
+- Nama tanpa cabang → **cabang baru** (kode dari nama, *Counter 1*); CRM menautkannya nanti bila outletnya muncul.
+- Satu cabang hanya untuk satu nama. Bila beberapa nama menunjuk cabang yang sama, yang dipertahankan: pilihan admin, lalu nama yang
+  semua katanya ada di nama cabang, lalu yang paling banyak kata samanya dengan nama dan kode cabang. Nama lain mendapat cabang sendiri.
+- Nama cabang di aplikasi = nama di data karyawan (`branches.nama_karyawan`); sinkron CRM dan REI tidak mengubahnya lagi. Alamat,
+  telepon, dan jam buka tetap dari REI.
+- Admin pusat bisa menautkan nama ke cabang lain di Pengaturan → *Head Store dari data karyawan REI*; pilihan admin tidak diubah
+  sinkron (dikosongkan = bukan toko).
 - Orang yang tidak lagi Head Store / Vice Head (dan bukan Frontliner), atau hilang dari data karyawan: akunnya dinonaktifkan
   (riwayat tetap). Selama nama cabangnya belum dikenali, akunnya dibiarkan.
 - Selama cabang punya akun pribadi yang aktif, akun umum `headstore.<kode>` cabang itu nonaktif; aktif lagi bila tidak ada.

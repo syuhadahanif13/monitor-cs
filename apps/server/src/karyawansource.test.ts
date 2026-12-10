@@ -88,7 +88,7 @@ test('sinkron karyawan: akun pribadi, akun umum, pilihan admin, pengaman', { ski
     emp(1, `Alfa${x}`, 'Head Store'),
     emp(2, `Alfa${x}`, 'Vice Head'),
     emp(3, `Alfa${x}`, 'Staff'),
-    emp(4, `Bravo${x} Park`, 'Head Store'), // no branch has "PARK": left for the admin
+    emp(4, `Bravo${x} Park`, 'Head Store'), // another name than Bravo: a branch of its own
     emp(5, `Alfa${x}`, 'Koordinator'), // CS too
   ];
   let total: number | null = null;
@@ -136,15 +136,28 @@ test('sinkron karyawan: akun pribadi, akun umum, pilihan admin, pengaman', { ski
   assert.equal((await akun(2)).jabatan, 'Vice Head');
   const a3 = await akun(3);
   assert.deepEqual([a3.role, a3.branch_id, a3.username, a3.pin_hash], ['cs', alfa.id, `t${n}.3`, ''], 'Frontliner: akun CS, PIN dibuat admin');
-  assert.equal(await akun(4), null, 'cabang belum dikenali: belum ada akun');
+  // Branches follow the employee data, names included; a name with no branch gets one (different name = different shop).
+  assert.equal((await one('SELECT nama FROM branches WHERE id = $1', [alfa.id])).nama, `Alfa${x}`, 'nama cabang dari data karyawan');
+  const park = await one('SELECT id, kode, nama, nama_karyawan FROM branches WHERE nama_karyawan = $1', [`Bravo${x} Park`]);
+  assert.ok(park, 'cabang baru dibuat');
+  assert.notEqual(park.id, bravo.id);
+  assert.equal(park.nama, `Bravo${x} Park`);
+  assert.ok(await one(`SELECT 1 FROM counters WHERE branch_id = $1`, [park.id]), 'cabang baru punya Counter 1');
+  assert.equal((await akun(4)).branch_id, park.id);
   assert.equal(await aktif(umumA), false, 'akun umum cabang yang punya akun pribadi dinonaktifkan');
   assert.equal(await aktif(umumB), true);
+  // The CRM sync keeps the employee-data name.
+  await q(`UPDATE branches SET nama = coalesce(nama_karyawan, 'NAMA CRM') WHERE id = $1`, [alfa.id]);
+  assert.equal((await one('SELECT nama FROM branches WHERE id = $1', [alfa.id])).nama, `Alfa${x}`);
+  const ulang = await syncKaryawan('uji');
+  assert.ok(ulang.ok && !ulang.changes.cabangBaru.length && !ulang.changes.cabangNama.length, 'sinkron kedua tidak mengubah cabang');
 
   // Admin pusat: "Bravo… Park" is Bravo. The choice is kept.
   await q('UPDATE karyawan_cabang SET branch_id = $2, manual = true WHERE nama = $1', [`Bravo${x} Park`, bravo.id]);
   assert.ok((await syncKaryawan('uji')).ok);
   assert.equal((await akun(4)).branch_id, bravo.id);
   assert.equal(await aktif(umumB), false);
+  assert.equal((await one('SELECT nama FROM branches WHERE id = $1', [bravo.id])).nama, `Bravo${x} Park`);
 
   // Person 4 is no longer Head Store (and no longer Frontliner): account off, Bravo's shared account back on.
   data = data.map((k) => (k.nip === `T${n}.4` ? { ...k, kategori_jabatan: 'Staff', sub_divisi: 'Security' } : k));

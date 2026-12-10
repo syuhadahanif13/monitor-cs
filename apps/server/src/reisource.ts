@@ -250,7 +250,7 @@ async function simpan(c: PoolClient, rei: ReiBranch[], ch: ReiChanges) {
       ch.unlinked.push(`${b.kode} (bukan ${byId.get(b.rei_branch_id)?.title ?? '#' + b.rei_branch_id})`);
       // Back to the CRM details at once (the CRM sync would do it within 30 minutes).
       if (b.crm_nama)
-        await c.query('UPDATE branches SET nama = $2, alamat = coalesce($3, alamat), telepon = $4 WHERE id = $1', [b.id, namaCabangCrm(b.crm_nama), b.crm_alamat, b.crm_tel]);
+        await c.query('UPDATE branches SET nama = coalesce(nama_karyawan, $2), alamat = coalesce($3, alamat), telepon = $4 WHERE id = $1', [b.id, namaCabangCrm(b.crm_nama), b.crm_alamat, b.crm_tel]);
     }
   }
 
@@ -259,7 +259,7 @@ async function simpan(c: PoolClient, rei: ReiBranch[], ch: ReiChanges) {
     const r = id != null ? byId.get(id) : undefined;
     if (!r) continue;
     const res = await c.query(
-      `UPDATE branches SET nama = $2, alamat = coalesce($3, alamat), telepon = coalesce($4, telepon),
+      `UPDATE branches SET nama = coalesce(nama_karyawan, $2), alamat = coalesce($3, alamat), telepon = coalesce($4, telepon),
               jam_buka = $5, catatan_buka = $6, maps_url = $7, rei_synced_at = now()
         WHERE id = $1
         RETURNING (nama, alamat, telepon) IS DISTINCT FROM ($8::text, $9::text, $10::text) AS beda`,
