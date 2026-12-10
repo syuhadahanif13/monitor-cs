@@ -8,9 +8,13 @@ pg.types.setTypeParser(20, (v) => Number(v));
 
 export const pool = new pg.Pool({
   connectionString: env.databaseUrl,
-  // Remote database (Layerbase): drop idle connections before the network does.
-  idleTimeoutMillis: 30_000,
+  // Remote database (Layerbase, another continent): opening a connection costs several round trips (TCP, TLS,
+  // login), so keep a few open between CS actions instead of closing them after 30 s idle. TCP keep-alive probes
+  // every 10 s stop routers from silently dropping them; a dropped one is reported to pool.on('error') and replaced.
+  min: 4,
+  idleTimeoutMillis: 10 * 60_000,
   keepAlive: true,
+  keepAliveInitialDelayMillis: 10_000,
 });
 
 // An idle connection that breaks (network change, database restart) is reported here.

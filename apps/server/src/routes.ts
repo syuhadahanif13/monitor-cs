@@ -1545,10 +1545,12 @@ export async function routes(app: FastifyInstance) {
   app.post('/api/tx/:id/step', async (req) => {
     const s = staffOf(req);
     const { id } = req.params as { id: string };
-    const t = await txForStaff(s, id);
-    if (t.status !== 'aktif') throw bad('Transaksi tidak aktif');
+    // One read instead of two (remote database): the branch check uses the loaded transaction.
+    const tx = await loadTx(id);
+    if (!tx || tx.branch.id !== s.branchId) throw new HttpError(404, 'Transaksi tidak ditemukan');
+    if (tx.status !== 'aktif') throw bad('Transaksi tidak aktif');
+    const t = { counter_id: tx.counter.id };
     const { step } = req.body as { step: StepKey };
-    const tx = (await loadTx(id))!;
     const keys = stepsFor(tx.jenis).map((x) => x.key) as string[];
     if (!keys.includes(step)) throw bad('Langkah tidak dikenal');
     if (keys.indexOf(step) > keys.indexOf(tx.step)) stepGuard(tx, step);
@@ -1562,8 +1564,12 @@ export async function routes(app: FastifyInstance) {
       void autoWhatsApp(id);
       return { ok: true };
     }
-    await q('UPDATE transactions SET step = $1 WHERE id = $2', [step, id]);
-    await audit(id, s.nama, 'tx.step', { from: tx.step, to: step });
+    // Step and audit entry in one statement (one round trip to the remote database).
+    await q(
+      `WITH u AS (UPDATE transactions SET step = $1 WHERE id = $2)
+       INSERT INTO audit_log (tx_id, actor, action, data) VALUES ($2, $3, 'tx.step', $4)`,
+      [step, id, s.nama, JSON.stringify({ from: tx.step, to: step })],
+    );
     await publishTx(t.counter_id);
     return { ok: true };
   });

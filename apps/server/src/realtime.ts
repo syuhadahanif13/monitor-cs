@@ -1,7 +1,7 @@
 import type { WebSocket } from 'ws';
 import type { ScaleReading, ScaleSource } from '@rajaemas/shared';
 import { one, q } from './db.ts';
-import { forDisplay, loadTx } from './txview.ts';
+import { forDisplay, loadActiveTx } from './txview.ts';
 import { fileUrl } from './storage.ts';
 import { onPanggilan, panggilanCounter } from './antrian.ts';
 
@@ -145,8 +145,8 @@ export function broadcast(counterId: string, msg: unknown, only?: Kind) {
 onPanggilan((counterId, call) => broadcast(counterId, { type: 'antrian_call', call }, 'staff'));
 
 export async function publishTx(counterId: string) {
-  const c = await one('SELECT active_tx_id FROM counters WHERE id = $1', [counterId]);
-  const tx = c?.active_tx_id ? await loadTx(c.active_tx_id) : null;
+  // One database round trip (remote database): the counter's active transaction is looked up inside the queries.
+  const tx = await loadActiveTx(counterId);
   broadcast(counterId, { type: 'tx', tx }, 'staff');
   broadcast(counterId, { type: 'tx', tx: tx && forDisplay(tx) }, 'display');
   // Cameras only stream while a customer is being served or CS asked for a short

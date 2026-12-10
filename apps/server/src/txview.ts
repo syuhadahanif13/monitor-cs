@@ -33,6 +33,20 @@ export async function loadTx(id: string): Promise<Transaction | null> {
 /** Same as loadTx for many transactions in 4 queries (API CRM pages). Order follows `ids`. */
 export async function loadTxMany(ids: string[]): Promise<Transaction[]> {
   if (!ids.length) return [];
+  return loadWhere('ANY($1::uuid[])', ids, ids);
+}
+
+/**
+ * The transaction a counter is serving (null if none), in one database round trip: the counter lookup
+ * runs inside each query instead of before them. Used on every realtime update (publishTx).
+ */
+export async function loadActiveTx(counterId: string): Promise<Transaction | null> {
+  const r = await loadWhere('(SELECT active_tx_id FROM counters WHERE id = $1)', counterId, null);
+  return r[0] ?? null;
+}
+
+/** `ids` = result order; null = whatever the condition matched. */
+async function loadWhere(cond: string, param: unknown, ids: string[] | null): Promise<Transaction[]> {
   // Remote database (Layerbase): run the independent queries in parallel.
   const [txRows, itemRows, xrfRows, logs, docRows, beliRows] = await Promise.all([
     q(
@@ -42,27 +56,27 @@ export async function loadTxMany(ids: string[]): Promise<Transaction[]> {
          JOIN branches b ON b.id = t.branch_id
          JOIN counters c ON c.id = t.counter_id
          JOIN staff s ON s.id = t.staff_id
-        WHERE t.id = ANY($1::uuid[])`,
-      [ids],
+        WHERE t.id = ${cond}`,
+      [param],
     ),
-    q('SELECT * FROM items WHERE tx_id = ANY($1::uuid[]) ORDER BY no', [ids]),
+    q(`SELECT * FROM items WHERE tx_id = ${cond} ORDER BY no`, [param]),
     q(
       `SELECT x.*, i.tx_id,
               (SELECT r.photo_path FROM xrf_device_readings r WHERE r.measurement_id = x.id AND r.photo_path IS NOT NULL LIMIT 1) AS photo_path
          FROM xrf_measurements x JOIN items i ON i.id = x.item_id
-        WHERE i.tx_id = ANY($1::uuid[]) AND NOT x.excluded ORDER BY x.measured_at, x.created_at`,
-      [ids],
+        WHERE i.tx_id = ${cond} AND NOT x.excluded ORDER BY x.measured_at, x.created_at`,
+      [param],
     ),
-    q('SELECT tx_id, action, data, at FROM audit_log WHERE tx_id = ANY($1::uuid[]) ORDER BY at, id', [ids]),
+    q(`SELECT tx_id, action, data, at FROM audit_log WHERE tx_id = ${cond} ORDER BY at, id`, [param]),
     q(
       `SELECT d.id, d.tx_id, d.kind, d.no, d.signed_at, m.status AS m_status, m.selesai_at AS m_selesai, m.error AS m_error
-         FROM documents d LEFT JOIN meterai m ON m.doc_id = d.id WHERE d.tx_id = ANY($1::uuid[]) ORDER BY d.signed_at`,
-      [ids],
+         FROM documents d LEFT JOIN meterai m ON m.doc_id = d.id WHERE d.tx_id = ${cond} ORDER BY d.signed_at`,
+      [param],
     ),
-    q('SELECT * FROM beli_items WHERE tx_id = ANY($1::uuid[]) ORDER BY no', [ids]),
+    q(`SELECT * FROM beli_items WHERE tx_id = ${cond} ORDER BY no`, [param]),
   ]);
   const byId = new Map(txRows.map((t) => [t.id, t]));
-  return ids.filter((id) => byId.has(id)).map((id) =>
+  return (ids ?? txRows.map((t) => t.id)).filter((id) => byId.has(id)).map((id) =>
     buildTx(
       byId.get(id),
       itemRows.filter((r) => r.tx_id === id),
