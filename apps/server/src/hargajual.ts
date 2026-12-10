@@ -98,16 +98,21 @@ export async function refreshHargaJual(): Promise<boolean> {
   }
 }
 
-export async function startHargaJualSync() {
+async function loadSavedHargaJual() {
+  const saved = await one<{ data: HargaJual }>('SELECT data FROM harga_jual_api WHERE id = 1');
+  if (saved?.data?.produk?.length) latest = saved.data;
+}
+
+/** Only the leader fetches the sheet; followers re-read the database copy (see harga.ts). */
+export async function startHargaJualSync(isLeader: () => boolean = () => true) {
   if (!HARGA_JUAL_CSV_URL) {
     console.log('[harga-jual] HARGA_JUAL_CSV_URL kosong — fitur beli LM tidak punya harga');
     return;
   }
-  const saved = await one<{ data: HargaJual }>('SELECT data FROM harga_jual_api WHERE id = 1');
-  if (saved?.data?.produk?.length) latest = saved.data;
-  const ok = await refreshHargaJual();
+  await loadSavedHargaJual();
+  const ok = isLeader() ? await refreshHargaJual() : false;
   console.log(`[harga-jual] ${ok ? `${latest!.produk.length} produk terambil` : latest ? 'memakai salinan ' + latest.diambil : 'BELUM ADA DATA'}`);
-  setInterval(() => void refreshHargaJual(), 5 * 60_000).unref();
+  setInterval(() => void (isLeader() ? refreshHargaJual() : loadSavedHargaJual().catch(() => {})), 5 * 60_000).unref();
 }
 
 export const hargaJual = (): HargaJual | null => latest;

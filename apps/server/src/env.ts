@@ -31,6 +31,10 @@ const aiBaseUrl = (process.env.AI_BASE_URL || '').trim().replace(/\/+$/, '').rep
 
 export const env = {
   port: Number(process.env.PORT ?? 8787),
+  // Multi-process resilience (Fase 2): Redis pub/sub backplane between processes, and how many
+  // cluster workers this pod forks. Both default to the old single-process behaviour.
+  redisUrl: (process.env.REDIS_URL || '').trim(),
+  clusterWorkers: Math.max(1, Math.min(16, Number(process.env.CLUSTER_WORKERS || 1) || 1)),
   databaseUrl: process.env.DATABASE_URL ?? 'postgres://rajaemas:rajaemas@localhost:5433/rajaemas',
   secret: process.env.APP_SECRET ?? 'dev-secret-change-me',
   publicWebUrl: (process.env.PUBLIC_WEB_URL ?? 'http://localhost:5173').replace(/\/$/, ''),

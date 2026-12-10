@@ -1,9 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import type { ScaleReading, ScaleSource } from '@rajaemas/shared';
 import { one, q } from './db.ts';
 import { forDisplay, loadActiveTx } from './txview.ts';
 import { fileUrl } from './storage.ts';
 import { onPanggilan, panggilanCounter } from './antrian.ts';
+import { onBackplane, originId, publish, publishFrame } from './backplane.ts';
+import { isLeader } from './leader.ts';
 
 /** Device XRF readings not yet attached to an item, for this counter (or un-stamped). */
 /**
@@ -81,11 +84,12 @@ interface Client {
 
 /** Newest picture of a camera; decoded only when the server itself needs it (AI reading, photo proof). */
 class Frame {
-  readonly at = Date.now();
+  readonly at: number;
   readonly data: string;
   private decoded?: Buffer;
-  constructor(data: string) {
+  constructor(data: string, at = Date.now()) {
     this.data = data;
+    this.at = at;
   }
   get buf(): Buffer {
     return (this.decoded ??= Buffer.from(this.data, 'base64'));
@@ -95,8 +99,14 @@ class Frame {
 interface Room {
   clients: Set<Client>;
   agent: WebSocket | null;
+  /** Identity of the local agent connection, so a replacement elsewhere can retire exactly it. */
+  agentConnId: string | null;
+  /** The counter's edge is connected to another process (presence heartbeat, expires by itself). */
+  remoteAgentUntil: number;
+  remoteAgentConnId: string | null;
   /** Browser cameras (laptop/tablet webcam via /admin/kamera); they add frames next to the edge. */
   deviceCams: Set<WebSocket>;
+  remoteDeviceCamsUntil: number;
   frames: Map<CamRole, Frame>;
   scale: ScaleReading | null;
   weighing: boolean;
@@ -116,9 +126,12 @@ interface Room {
   /** XRF test started by CS ("Mulai uji XRF"): the customer tablet animates until it stops. */
   xrfRun: { itemId: string; phase: string; startedAt: number } | null;
   xrfRunTimer?: NodeJS.Timeout;
+  /** Process that started the XRF run: it owns the idle-stop broadcast. */
+  xrfRunOrigin: string | null;
   /** Water-scale test started by CS ("Mulai uji timbangan air"): the customer tablet animates until it stops. */
   airRun: { itemId: string; phase: string; startedAt: number } | null;
   airRunTimer?: NodeJS.Timeout;
+  airRunOrigin: string | null;
 }
 
 const rooms = new Map<string, Room>();
@@ -126,7 +139,7 @@ const rooms = new Map<string, Room>();
 export function room(counterId: string): Room {
   let r = rooms.get(counterId);
   if (!r) {
-    r = { clients: new Set(), agent: null, deviceCams: new Set(), frames: new Map(), scale: null, weighing: false, previewUntil: 0, edgeStatus: null, edgeAt: 0, deviceScale: null, deviceAir: null, deviceAirFoto: null, airCam: null, xrfRun: null, airRun: null };
+    r = { clients: new Set(), agent: null, agentConnId: null, remoteAgentUntil: 0, remoteAgentConnId: null, deviceCams: new Set(), remoteDeviceCamsUntil: 0, frames: new Map(), scale: null, weighing: false, previewUntil: 0, edgeStatus: null, edgeAt: 0, deviceScale: null, deviceAir: null, deviceAirFoto: null, airCam: null, xrfRun: null, xrfRunOrigin: null, airRun: null, airRunOrigin: null };
     rooms.set(counterId, r);
   }
   return r;
@@ -136,9 +149,125 @@ function send(ws: WebSocket, msg: unknown) {
   if (ws.readyState === ws.OPEN) ws.send(typeof msg === 'string' ? msg : JSON.stringify(msg));
 }
 
+/** Deliver to the screens this process holds. */
+function localBroadcast(counterId: string, data: string, only?: Kind) {
+  for (const c of room(counterId).clients) if (!only || c.kind === only) send(c.ws, data);
+}
+
+/** Deliver to every screen of the counter, whichever process holds it (Redis backplane). */
 export function broadcast(counterId: string, msg: unknown, only?: Kind) {
   const data = JSON.stringify(msg);
-  for (const c of room(counterId).clients) if (!only || c.kind === only) send(c.ws, data);
+  localBroadcast(counterId, data, only);
+  publish({ t: 'bcast', counterId, data, only: only ?? null });
+}
+
+/** A command for the counter's edge / browser cameras, wherever they are connected. */
+function agentCommand(counterId: string, msg: unknown, agentOnly = false) {
+  const r = room(counterId);
+  if (r.agent) send(r.agent, msg);
+  if (!agentOnly) for (const d of r.deviceCams) send(d, msg);
+  publish({ t: 'agent_cmd', counterId, msg, agentOnly });
+}
+
+const agentPresent = (r: Room) => !!r.agent || r.remoteAgentUntil > Date.now();
+
+// Presence heartbeat: the process holding an edge or browser camera says so every 10 s;
+// the others treat it as present for 25 s, so a dead process stops claiming it by itself.
+setInterval(() => {
+  for (const [counterId, r] of rooms) {
+    if (r.agent) publish({ t: 'agent_presence', counterId, connId: r.agentConnId });
+    if (r.deviceCams.size) publish({ t: 'devicecam_presence', counterId });
+  }
+}, 10_000).unref?.();
+
+// Apply the other processes' room events to this process's replica.
+onBackplane((ev) => {
+  const counterId = String(ev.counterId ?? '');
+  if (!counterId) return;
+  const r = room(counterId);
+  switch (ev.t) {
+    case 'bcast':
+      localBroadcast(counterId, String(ev.data), ev.only ?? undefined);
+      break;
+    case 'frame': {
+      const f = new Frame(String(ev.data), Number(ev.at) || Date.now());
+      r.frames.set(ev.cam, f);
+      const text = frameText(ev.cam, f);
+      for (const c of r.clients) sendFrame(r, c, ev.cam, text);
+      break;
+    }
+    case 'agent_cmd':
+      if (r.agent) send(r.agent, ev.msg);
+      if (!ev.agentOnly) for (const d of r.deviceCams) send(d, ev.msg);
+      break;
+    case 'agent_join':
+      // The edge reconnected elsewhere: retire the socket held here, exactly like a local replacement.
+      if (r.agent) r.agent.close(4000, 'replaced');
+      r.agent = null;
+      r.agentConnId = null;
+      r.remoteAgentConnId = ev.connId;
+      r.remoteAgentUntil = Date.now() + 25_000;
+      break;
+    case 'agent_presence':
+      r.remoteAgentConnId = ev.connId;
+      r.remoteAgentUntil = Date.now() + 25_000;
+      break;
+    case 'agent_leave':
+      if (r.remoteAgentConnId === ev.connId) {
+        r.remoteAgentUntil = 0;
+        r.remoteAgentConnId = null;
+        r.edgeStatus = null;
+        lastSource.delete(counterId);
+      }
+      break;
+    case 'devicecam_presence':
+      r.remoteDeviceCamsUntil = Date.now() + 25_000;
+      break;
+    case 'state':
+      applyRemoteState(counterId, r, ev.key, ev.value);
+      break;
+    case 'xrf_run':
+      applyXrfRun(counterId, ev.run, ev.o);
+      break;
+    case 'xrf_touch':
+      if (r.xrfRun && r.xrfRunOrigin === originId) armXrfTimer(counterId);
+      break;
+    case 'air_run':
+      applyAirRun(counterId, ev.run, ev.o);
+      break;
+  }
+});
+
+function applyRemoteState(counterId: string, r: Room, key: string, value: any) {
+  switch (key) {
+    case 'scale':
+      r.scale = value.reading;
+      r.weighing = !!value.weighing;
+      break;
+    case 'weighing':
+      r.weighing = !!value;
+      break;
+    case 'deviceScale':
+      r.deviceScale = value;
+      // The weighing loop follows RS232 weights on the leader only, wherever the edge landed.
+      if (isLeader()) deviceScaleHook?.(counterId);
+      break;
+    case 'deviceAir':
+      r.deviceAir = value;
+      r.deviceAirFoto = latestFrame(counterId, 'air', 15_000);
+      break;
+    case 'airCam':
+      r.airCam = value;
+      break;
+    case 'edge':
+      r.edgeStatus = value.status;
+      r.edgeAt = value.at;
+      lastSource.set(counterId, JSON.stringify(scaleSource(counterId)));
+      break;
+    case 'previewUntil':
+      r.previewUntil = Number(value) || 0;
+      break;
+  }
 }
 
 // A ticket called to this counter by the queue machine (or scanned by CS): shown on the CS console.
@@ -153,14 +282,14 @@ export async function publishTx(counterId: string) {
   // preview (KTP photo before the transaction exists). Saves branch bandwidth.
   const r = room(counterId);
   const on = (!!tx && tx.status === 'aktif') || r.previewUntil > Date.now();
-  if (r.agent) send(r.agent, { type: 'active', on });
-  for (const d of r.deviceCams) send(d, { type: 'active', on });
+  agentCommand(counterId, { type: 'active', on });
 }
 
 export function setPreview(counterId: string, seconds: number) {
   const r = room(counterId);
   clearTimeout(r.previewTimer);
   r.previewUntil = seconds > 0 ? Date.now() + seconds * 1000 : 0;
+  publish({ t: 'state', counterId, key: 'previewUntil', value: r.previewUntil });
   if (seconds > 0) r.previewTimer = setTimeout(() => void publishTx(counterId), seconds * 1000 + 50);
   void publishTx(counterId);
 }
@@ -196,12 +325,33 @@ function xrfRunMsg(r: Room) {
 }
 
 /** CS starts / stops the XRF test of an item; every screen of the counter follows. */
-export function setXrfRun(counterId: string, run: { itemId: string; phase: string } | null) {
+function armXrfTimer(counterId: string) {
   const r = room(counterId);
   clearTimeout(r.xrfRunTimer);
-  r.xrfRun = run ? { ...run, startedAt: Date.now() } : null;
-  if (run) r.xrfRunTimer = setTimeout(() => setXrfRun(counterId, null), XRF_RUN_IDLE_MS);
-  broadcast(counterId, xrfRunMsg(r));
+  r.xrfRunTimer = setTimeout(() => {
+    // Only the process that started the run broadcasts the idle stop; the others just forget it.
+    if (r.xrfRunOrigin === originId) setXrfRun(counterId, null);
+    else {
+      r.xrfRun = null;
+      r.xrfRunOrigin = null;
+    }
+  }, XRF_RUN_IDLE_MS);
+}
+
+/** Apply an XRF run state (own or replicated) without broadcasting: the origin already did. */
+function applyXrfRun(counterId: string, run: { itemId: string; phase: string; startedAt: number } | null, from: string) {
+  const r = room(counterId);
+  clearTimeout(r.xrfRunTimer);
+  r.xrfRun = run;
+  r.xrfRunOrigin = run ? from : null;
+  if (run) armXrfTimer(counterId);
+}
+
+export function setXrfRun(counterId: string, run: { itemId: string; phase: string } | null) {
+  const full = run ? { ...run, startedAt: Date.now() } : null;
+  applyXrfRun(counterId, full, originId);
+  publish({ t: 'xrf_run', counterId, run: full });
+  broadcast(counterId, xrfRunMsg(room(counterId)));
 }
 
 /** Back to the CS-started state (after a PDF was read): running test → keep animating, else off. */
@@ -213,8 +363,8 @@ export function publishXrfRun(counterId: string) {
 export function touchXrfRun(counterId: string) {
   const r = room(counterId);
   if (!r.xrfRun) return;
-  clearTimeout(r.xrfRunTimer);
-  r.xrfRunTimer = setTimeout(() => setXrfRun(counterId, null), XRF_RUN_IDLE_MS);
+  if (r.xrfRunOrigin === originId) armXrfTimer(counterId);
+  publish({ t: 'xrf_touch', counterId });
 }
 
 const AIR_RUN_IDLE_MS = 5 * 60_000; // stops by itself when CS forgets to save or cancel
@@ -226,12 +376,31 @@ function airRunMsg(r: Room) {
 }
 
 /** CS starts / stops the water-scale test of an item; every screen of the counter follows. */
-export function setAirRun(counterId: string, run: { itemId: string; phase: string } | null) {
+function armAirTimer(counterId: string) {
   const r = room(counterId);
   clearTimeout(r.airRunTimer);
-  r.airRun = run ? { ...run, startedAt: Date.now() } : null;
-  if (run) r.airRunTimer = setTimeout(() => setAirRun(counterId, null), AIR_RUN_IDLE_MS);
-  broadcast(counterId, airRunMsg(r));
+  r.airRunTimer = setTimeout(() => {
+    if (r.airRunOrigin === originId) setAirRun(counterId, null);
+    else {
+      r.airRun = null;
+      r.airRunOrigin = null;
+    }
+  }, AIR_RUN_IDLE_MS);
+}
+
+function applyAirRun(counterId: string, run: { itemId: string; phase: string; startedAt: number } | null, from: string) {
+  const r = room(counterId);
+  clearTimeout(r.airRunTimer);
+  r.airRun = run;
+  r.airRunOrigin = run ? from : null;
+  if (run) armAirTimer(counterId);
+}
+
+export function setAirRun(counterId: string, run: { itemId: string; phase: string } | null) {
+  const full = run ? { ...run, startedAt: Date.now() } : null;
+  applyAirRun(counterId, full, originId);
+  publish({ t: 'air_run', counterId, run: full });
+  broadcast(counterId, airRunMsg(room(counterId)));
 }
 
 /** A water-scale result was saved: the test of that item is over. */
@@ -241,35 +410,39 @@ export function endAirRun(counterId: string, itemId: string) {
 
 /** The scale LCD area (counter scale_roi) to the edge, which reads the display itself. */
 export async function sendScaleRoi(counterId: string) {
-  const r = room(counterId);
-  if (!r.agent) return;
+  if (!agentPresent(room(counterId))) return;
   const c = await one<{ scale_roi: unknown }>('SELECT scale_roi FROM counters WHERE id = $1', [counterId]);
-  if (r.agent) send(r.agent, { type: 'scale_roi', roi: c?.scale_roi ?? null });
+  agentCommand(counterId, { type: 'scale_roi', roi: c?.scale_roi ?? null }, true);
 }
 
 /** The water-scale display area (counter air_roi) to the edge, which reads that display itself. */
 export async function sendAirRoi(counterId: string) {
-  const r = room(counterId);
-  if (!r.agent) return;
+  if (!agentPresent(room(counterId))) return;
   const c = await one<{ air_roi: unknown }>('SELECT air_roi FROM counters WHERE id = $1', [counterId]);
-  if (r.agent) send(r.agent, { type: 'air_roi', roi: c?.air_roi ?? null });
+  agentCommand(counterId, { type: 'air_roi', roi: c?.air_roi ?? null }, true);
 }
 
 export function joinAgent(counterId: string, ws: WebSocket) {
   const r = room(counterId);
   r.agent?.close(4000, 'replaced');
   r.agent = ws;
+  r.agentConnId = randomUUID();
+  r.remoteAgentUntil = 0;
+  r.remoteAgentConnId = null;
+  publish({ t: 'agent_join', counterId, connId: r.agentConnId });
   broadcast(counterId, { type: 'agent', online: true });
   void publishTx(counterId);
   void sendScaleRoi(counterId).catch(() => {});
   void sendAirRoi(counterId).catch(() => {});
 
   r.edgeStatus = null;
+  publish({ t: 'state', counterId, key: 'edge', value: { status: null, at: 0 } });
   ws.on('message', (raw) => {
     const msg = parse(raw);
     if (msg?.type === 'edge_status' && msg.status && typeof msg.status === 'object' && String(raw).length < 50_000) {
       r.edgeStatus = msg.status;
       r.edgeAt = Date.now();
+      publish({ t: 'state', counterId, key: 'edge', value: { status: r.edgeStatus, at: r.edgeAt } });
       publishScaleSource(counterId);
       return;
     }
@@ -291,6 +464,7 @@ export function joinAgent(counterId: string, ws: WebSocket) {
       };
       // proof: the water-scale camera at the moment the measurement finished (the display shows the result)
       r.deviceAirFoto = latestFrame(counterId, 'air', 15_000);
+      publish({ t: 'state', counterId, key: 'deviceAir', value: r.deviceAir });
       broadcast(counterId, { type: 'air_live', reading: r.deviceAir });
       return;
     }
@@ -302,6 +476,7 @@ export function joinAgent(counterId: string, ws: WebSocket) {
         note: typeof msg.reading.note === 'string' ? msg.reading.note.slice(0, 120) : null,
         at: new Date().toISOString(),
       };
+      publish({ t: 'state', counterId, key: 'airCam', value: r.airCam });
       broadcast(counterId, { type: 'air_cam_live', reading: r.airCam });
       return;
     }
@@ -314,7 +489,10 @@ export function joinAgent(counterId: string, ws: WebSocket) {
         at: Date.now(),
         source: msg.reading.source === 'kamera' ? 'kamera' : 'rs232',
       };
-      deviceScaleHook?.(counterId);
+      publish({ t: 'state', counterId, key: 'deviceScale', value: r.deviceScale });
+      // The weighing loop follows the weight on the leader; when the leader is elsewhere it
+      // fires from the replicated event instead (see applyRemoteState).
+      if (isLeader()) deviceScaleHook?.(counterId);
       // Live weight on the scale camera frame (console + customer tablet), weighing or not.
       broadcast(counterId, { type: 'scale_live', reading: deviceScaleReading(r) });
       return;
@@ -323,20 +501,25 @@ export function joinAgent(counterId: string, ws: WebSocket) {
   });
   ws.on('close', () => {
     if (r.agent === ws) {
+      const connId = r.agentConnId;
       r.agent = null;
+      r.agentConnId = null;
       r.edgeStatus = null;
+      publish({ t: 'agent_leave', counterId, connId });
       publishScaleSource(counterId);
       broadcast(counterId, { type: 'agent', online: camsOnline(r) });
     }
   });
 }
 
-const camsOnline = (r: Room) => !!r.agent || r.deviceCams.size > 0;
+const camsOnline = (r: Room) =>
+  !!r.agent || r.deviceCams.size > 0 || r.remoteAgentUntil > Date.now() || r.remoteDeviceCamsUntil > Date.now();
 
 /** A browser using its own camera(s) as frame source for this counter. */
 export function joinDeviceCam(counterId: string, ws: WebSocket) {
   const r = room(counterId);
   r.deviceCams.add(ws);
+  publish({ t: 'devicecam_presence', counterId });
   broadcast(counterId, { type: 'agent', online: true });
   void publishTx(counterId);
   ws.on('message', (raw) => onFrameMessage(counterId, raw));
@@ -361,7 +544,7 @@ function parse(raw: unknown): any {
 export function scaleSource(counterId: string): ScaleSource | null {
   const r = room(counterId);
   const st = r.edgeStatus as any;
-  if (!r.agent || !st || Date.now() - r.edgeAt > 30_000) return null;
+  if (!agentPresent(r) || !st || Date.now() - r.edgeAt > 30_000) return null;
   const mode = st.config?.scale?.mode ?? st.scale?.mode;
   if (mode === 'rs232') return { mode: 'rs232', ok: !!st.scale?.ok, state: typeof st.scale?.state === 'string' ? st.scale.state.slice(0, 120) : null };
   if (st.lcd) return { mode: 'kamera', ok: !!st.lcd.roi, state: null };
@@ -391,9 +574,8 @@ export function onDeviceScale(fn: (counterId: string) => void) {
 
 /** Send a command to the counter's edge (panel /edge). False when no edge is connected. */
 export function sendToAgent(counterId: string, msg: unknown): boolean {
-  const a = room(counterId).agent;
-  if (!a || a.readyState !== a.OPEN) return false;
-  a.send(JSON.stringify(msg));
+  if (!agentPresent(room(counterId))) return false;
+  agentCommand(counterId, msg, true);
   return true;
 }
 
@@ -404,6 +586,8 @@ function onFrameMessage(counterId: string, raw: unknown) {
     const r = room(counterId);
     const f = new Frame(msg.data);
     r.frames.set(msg.cam, f);
+    // Other processes need the picture too: their screens, and latestFrame() for AI/photo proof.
+    publishFrame({ t: 'frame', counterId, cam: msg.cam, data: msg.data, at: f.at });
     if (!r.clients.size) return;
     const text = frameText(msg.cam, f);
     for (const c of r.clients) sendFrame(r, c, msg.cam, text);
@@ -440,7 +624,14 @@ export function latestFrame(counterId: string, cam: CamRole, maxAgeMs = 10_000):
 export function setScale(counterId: string, reading: ScaleReading | null) {
   const r = room(counterId);
   r.scale = reading;
+  publish({ t: 'state', counterId, key: 'scale', value: { reading, weighing: r.weighing } });
   broadcast(counterId, { type: 'scale', reading, weighing: r.weighing });
+}
+
+/** Weighing on/off for a counter, replicated so the leader's device-scale hook sees it. */
+export function setWeighing(counterId: string, on: boolean) {
+  room(counterId).weighing = on;
+  publish({ t: 'state', counterId, key: 'weighing', value: on });
 }
 
 export interface DeviceAir {
