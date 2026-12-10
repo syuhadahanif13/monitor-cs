@@ -27,6 +27,32 @@ const norm = (s: unknown) => String(s ?? '').trim().toLowerCase();
 
 export const isCsKaryawan = (k: KaryawanLike) => norm(k.sub_divisi) === norm(SUB_DIVISI_CS) && !HEAD.includes(norm(k.kategori_jabatan));
 
+// Roles the employee data decides (admin pusat 2026-12-10). Admin pusat and admin cabang stay app accounts.
+//   headstore  kategori_jabatan Head Store / Vice Head
+//   cs         sub_divisi Frontliner
+//   finance    cabang Finance, sub_divisi Finance / Admin Finance (also spelled Finence) / Staf(f) Finance, and the Finance
+//              Manager / Manager Assistant (no sub_divisi). Accountants, auditors and archive admins get no account.
+//   checker    sub_divisi Admin Checker / Pengecekan Emas
+// Anyone else: no account; an account whose person moved elsewhere is switched off.
+export type PeranKaryawan = 'headstore' | 'cs' | 'finance' | 'checker';
+export const PERAN_KARYAWAN: PeranKaryawan[] = ['headstore', 'cs', 'finance', 'checker'];
+const FINANCE = ['finance', 'admin finance', 'admin finence', 'staf finance', 'staff finance'];
+const FINANCE_PIMPINAN = ['manager (mg)', 'manager assistant'];
+const CHECKER = ['admin checker', 'pengecekkan emas', 'pengecekan emas'];
+export interface KaryawanPeran extends KaryawanLike {
+  cabang: string | null;
+}
+export function peranKaryawan(k: KaryawanPeran): PeranKaryawan | null {
+  if (HEAD.includes(norm(k.kategori_jabatan))) return 'headstore';
+  if (norm(k.sub_divisi) === norm(SUB_DIVISI_CS)) return 'cs';
+  if (norm(k.cabang) === 'finance' && (FINANCE.includes(norm(k.sub_divisi)) || (!norm(k.sub_divisi) && FINANCE_PIMPINAN.includes(norm(k.kategori_jabatan)))))
+    return 'finance';
+  if (CHECKER.includes(norm(k.sub_divisi))) return 'checker';
+  return null;
+}
+/** Head Store and CS work at a shop: their cabang is a branch. Finance and checkers work from the head office. */
+export const diToko = (r: PeranKaryawan | null) => r === 'headstore' || r === 'cs';
+
 /** "Siti  Nur-Haliza" → ["SITI", "NUR", "HALIZA"]; titles and single letters dropped. */
 export function namaKata(s: string | null | undefined): string[] {
   return String(s ?? '')

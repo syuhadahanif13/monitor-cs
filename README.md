@@ -1245,29 +1245,35 @@ Karyawan berjabatan (`kategori_jabatan`) **Head Store** atau **Vice Head** di Da
 `headstore` pribadi di cabangnya, saat server menyala (setelah sinkron CRM dan REI) dan tiap 6 jam. Username = NIP huruf kecil
 (`ema.0223004`); PIN dibuat admin pusat lewat *Buat akun / PIN Head Store* (CSV diunduh sekali) atau di menu **Akun**.
 
-Semua karyawan **sub_divisi Frontliner** selain Head Store / Vice Head mendapat akun **CS** (`apps/server/src/karyawancs.ts`):
+**Peran akun mengikuti data karyawan** (`peranKaryawan` di `apps/server/src/karyawancs.ts`):
 
-- Akun CS lama dari CRM tetap dipakai (username, PIN, riwayat): tiap akun dipasangkan ke NIP lewat nama, bertahap: cabang sama
-  dan nama sama → nama sama di cabang lain → cabang sama dan semua kata nama yang lebih pendek ada di nama yang lain (minimal dua
-  kata). Hanya pasangan yang unik di kedua sisi yang diambil.
-- Karyawan tanpa akun mendapat akun baru (username = NIP, tanpa PIN), kecuali di cabang yang masih punya akun CRM belum
-  tertaut: di sana ia **menunggu** admin pusat, supaya orang yang sama tidak punya dua akun.
-- Akun CRM yang belum tertaut tidak dimatikan sinkron. Admin pusat memasangkannya atau menonaktifkannya di menu **Akun** →
-  *Perlu dicek*, dan membuat akun untuk karyawan yang menunggu (PIN tampil sekali).
-- Akun CS yang tertaut mengikuti data karyawan: cabang, nama; naik jabatan menjadi Head Store / Vice Head → akun yang sama
-  menjadi `headstore`; keluar dari Frontliner atau dari data → nonaktif.
+| Data karyawan | Akun |
+|---|---|
+| `kategori_jabatan` Head Store / Vice Head | `headstore` di cabangnya |
+| `sub_divisi` Frontliner (selain di atas) | `cs` di cabangnya |
+| Cabang *Finance*, `sub_divisi` Finance / Admin Finance (Finence) / Staf(f) Finance, serta Manager / Manager Assistant Finance | `finance` di PST (grup diatur admin pusat) |
+| `sub_divisi` Admin Checker / Pengecekan Emas | `checker` di PST |
+| Lainnya (akuntan, audit, security, …) | tanpa akun |
+
+- Orang yang pindah peran memakai akun yang sama dengan peran baru (CS → Finance, CS → Head Store); yang tidak lagi punya peran
+  (mis. bukan Frontliner lagi) → nonaktif. Admin pusat dan admin cabang tetap akun aplikasi; akun umum `finance1`…, `checker1`…
+  tidak diubah sinkron.
+- Akun CS lama dari CRM tetap dipakai (username, PIN, riwayat) bila cocok dengan karyawan: dipasangkan ke NIP lewat nama, bertahap:
+  cabang sama dan nama sama → nama sama di cabang lain → cabang sama dan semua kata nama yang lebih pendek ada di nama yang lain
+  (minimal dua kata). Akun CRM yang tidak cocok dengan siapa pun **dinonaktifkan** (bukan CS menurut data karyawan).
+- Karyawan tanpa akun mendapat akun baru (username = NIP, tanpa PIN; PIN dibuat di menu **Akun** atau `akun-monitor-cs --buat-pin`).
 
 **Menu Akun (admin pusat)**: semua akun langsung dari database, per peran, dengan cari dan status. PIN tidak bisa dilihat
 (tersimpan teracak); *Reset PIN* / *Buat PIN* membuat PIN baru yang tampil sekali.
 
-**Daftar akun CS & Head Store untuk dibagikan (`akun-monitor-cs.html`)**: halaman terkunci kata sandi yang dibuat langsung dari
+**Daftar akun petugas untuk dibagikan (`akun-monitor-cs.html`)**: halaman terkunci kata sandi yang dibuat langsung dari
 database (`scripts/akun-monitor-cs.mjs`, `DATABASE_URL` dari environment atau `apps/server/.env`), tanpa CSV:
 
 ```bash
 node scripts/akun-monitor-cs.mjs     # macOS menanyakan kata sandi di jendela; atau isi AKUN_PASSWORD
 ```
 
-- Isi: semua akun CS dan Head Store aktif (bukan demo) dengan cabang, nama, NIP, dan username saat ini.
+- Isi: semua akun CS, Head Store, finance, checker, dan admin pusat yang aktif (bukan demo) dengan cabang, nama, NIP, dan username saat ini.
 - PIN tersimpan teracak di database, jadi PIN hanya tampil bila diketahui (dari halaman sebelumnya atau `akun-*.csv`) dan masih
   membuka akunnya. Selain itu tertulis *belum ada PIN* (jalankan dengan `--buat-pin`: PIN acak ditulis ke database, hanya untuk
   akun yang masih tanpa PIN) atau *diatur admin* (reset di menu Akun).

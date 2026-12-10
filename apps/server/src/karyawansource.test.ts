@@ -40,6 +40,20 @@ test('CS dari data karyawan: siapa CS, pasangan akun CRM lama', async () => {
   assert.ok(!isCsKaryawan(k('Frontliner', 'Vice Head')));
   assert.ok(!isCsKaryawan(k('Security', 'Staff')));
 
+  // Role from the employee data.
+  const { peranKaryawan } = await import('./karyawancs.ts');
+  const p = (cabang: string, sub_divisi: string, kategori_jabatan = 'Staff') => peranKaryawan({ nip: 'x', nama: 'x', cabang, sub_divisi, kategori_jabatan });
+  assert.equal(p('Bekasi (MBH)', 'Frontliner', 'Vice Head'), 'headstore');
+  assert.equal(p('Bekasi (MBH)', 'Frontliner'), 'cs');
+  assert.equal(p('Finance', 'Admin Finence'), 'finance');
+  assert.equal(p('Finance', 'Staf Finance'), 'finance');
+  assert.equal(p('Finance', '', 'Manager (MG)'), 'finance');
+  assert.equal(p('Finance', 'Akuntan'), null, 'akuntan tidak mendapat akun');
+  assert.equal(p('Operational', 'Admin Checker'), 'checker');
+  assert.equal(p('Operational', 'Pengecekkan Emas'), 'checker');
+  assert.equal(p('Operational', 'Cek Jewelry'), null);
+  assert.equal(p('Petojo', 'Security'), null, 'bukan Frontliner lagi: tanpa akun');
+
   const akun = [
     { id: 'a1', nama: 'SITI NURHALIZA', branchId: 'B1' }, // same branch, same name
     { id: 'a2', nama: 'BUDI  santoso', branchId: 'B1' }, // moved to B2 since the CRM
@@ -192,7 +206,7 @@ test('sinkron karyawan: akun pribadi, akun umum, pilihan admin, pengaman', { ski
   assert.match(r5.ok ? '' : r5.error, /401/);
 });
 
-test('sinkron karyawan: akun CS dari CRM dipasangkan, karyawan baru menunggu admin', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE_URL belum diatur' }, async (t) => {
+test('sinkron karyawan: akun CS dari CRM dipasangkan, sisanya nonaktif, finance dan checker dari data karyawan', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE_URL belum diatur' }, async (t) => {
   const n = randomInt(1_000_000, 900_000_000);
   const x = Array.from({ length: 8 }, () => String.fromCharCode(65 + randomInt(26))).join('');
   const emp = (i: number, nama: string, cabang: string, kategori = 'Staff') => ({
@@ -203,11 +217,14 @@ test('sinkron karyawan: akun CS dari CRM dipasangkan, karyawan baru menunggu adm
     posisi_jabatan: kategori,
     kategori_jabatan: kategori,
   });
-  const data = [
+  let data: Record<string, string>[] = [
     emp(1, `Head ${x}`, `Charlie${x}`, 'Head Store'),
     emp(2, `Siti ${x}`, `Charlie${x}`), // = CRM account at Charlie
-    emp(3, `Baru ${x}`, `Charlie${x}`), // no account, Charlie still has an unpaired CRM account: waits
-    emp(4, `Lain ${x}`, `Delta${x}`), // no account, Delta has none unpaired: new account
+    emp(3, `Baru ${x}`, `Charlie${x}`), // no account: a new one, even with an unpaired CRM account at Charlie
+    emp(4, `Lain ${x}`, `Delta${x}`), // no account: new account
+    { ...emp(5, `Uang ${x}`, 'Finance'), sub_divisi: 'Admin Finance' }, // finance, at the head office
+    { ...emp(6, `Cek ${x}`, 'Operational'), sub_divisi: 'Admin Checker' }, // checker
+    { ...emp(7, `Hitung ${x}`, 'Finance'), sub_divisi: 'Akuntan' }, // no account
   ];
   const srv = http.createServer((req, res) => {
     const u = new URL(req.url!, 'http://x');
@@ -227,6 +244,7 @@ test('sinkron karyawan: akun CS dari CRM dipasangkan, karyawan baru menunggu adm
   await applySchema();
   await q('UPDATE staff SET nip = NULL, active = false WHERE nip LIKE $1 OR nip LIKE $2', ['T%', 'C%']);
   const cabang = (kode: string, nama: string) => one(`INSERT INTO branches (kode, nama, alamat) VALUES ($1,$2,'') RETURNING id`, [kode, nama]);
+  const pusat = (await one(`SELECT id FROM branches WHERE kode = 'PST'`)) ?? (await cabang('PST', 'RAJA EMAS - PUSAT'));
   const charlie = await cabang(`C-${x}`, `RAJA EMAS - CHARLIE${x}`);
   const delta = await cabang(`D-${x}`, `RAJA EMAS - DELTA${x}`);
   const crm = (nama: string, u: string, id: number) =>
@@ -238,18 +256,25 @@ test('sinkron karyawan: akun CS dari CRM dipasangkan, karyawan baru menunggu adm
   assert.ok(r.ok, JSON.stringify(r));
   const s = await one('SELECT * FROM staff WHERE id = $1', [siti.id]);
   assert.deepEqual([s.nip, s.username, s.pin_hash, s.active], [`C${n}.2`, `siti.${x.toLowerCase()}`, 'hash-lama', true], 'username, PIN tetap');
-  assert.equal(await one('SELECT 1 FROM staff WHERE nip = $1', [`C${n}.3`]), null, 'menunggu admin, tidak dibuat dobel');
-  assert.deepEqual(
-    menungguAkun().map((m) => [m.nip, m.kode]),
-    [[`C${n}.3`, `C-${x}`]],
-  );
+  const b = await one('SELECT * FROM staff WHERE nip = $1', [`C${n}.3`]);
+  assert.deepEqual([b.role, b.branch_id, b.pin_hash], ['cs', charlie.id, ''], 'akun NIP baru, PIN dibuat admin');
+  assert.deepEqual(menungguAkun(), []);
   const d = await one('SELECT * FROM staff WHERE nip = $1', [`C${n}.4`]);
   assert.deepEqual([d.role, d.branch_id, d.username], ['cs', delta.id, `c${n}.4`]);
-  assert.equal((await one('SELECT active FROM staff WHERE id = $1', [lama.id])).active, true, 'akun CRM yang belum tertaut tidak dimatikan sinkron');
+  assert.equal((await one('SELECT active FROM staff WHERE id = $1', [lama.id])).active, false, 'akun CRM yang tidak ada di data karyawan: bukan CS lagi');
+  assert.ok(r.ok && r.changes.csLamaNonaktif.some((u) => u.startsWith(`lama.${x.toLowerCase()}`)));
+  const f = await one('SELECT * FROM staff WHERE nip = $1', [`C${n}.5`]);
+  assert.deepEqual([f.role, f.branch_id], ['finance', pusat.id], 'finance di pusat');
+  assert.equal((await one('SELECT role FROM staff WHERE nip = $1', [`C${n}.6`])).role, 'checker');
+  assert.equal(await one('SELECT 1 FROM staff WHERE nip = $1', [`C${n}.7`]), null, 'akuntan tanpa akun');
+  assert.equal(await one(`SELECT 1 FROM branches WHERE nama_karyawan IN ('Finance', 'Operational')`), null, 'divisi bukan cabang');
 
-  // Admin pusat pairs the old account with the waiting employee: it follows the employee data from then on.
-  await q('UPDATE staff SET nip = $2 WHERE id = $1', [lama.id, `C${n}.3`]);
+  // Siti moves to Finance: the same account becomes a finance account at the head office. Lain leaves Frontliner: off.
+  data = data.map((k) =>
+    k.nip === `C${n}.2` ? { ...k, cabang: 'Finance', sub_divisi: 'Staff Finance' } : k.nip === `C${n}.4` ? { ...k, sub_divisi: 'Security' } : k,
+  );
   assert.ok((await syncKaryawan('uji')).ok);
-  assert.equal((await one('SELECT nama FROM staff WHERE id = $1', [lama.id])).nama, `BARU ${x}`);
-  assert.deepEqual(menungguAkun(), []);
+  const s2 = await one('SELECT * FROM staff WHERE id = $1', [siti.id]);
+  assert.deepEqual([s2.role, s2.branch_id, s2.username, s2.pin_hash, s2.active], ['finance', pusat.id, `siti.${x.toLowerCase()}`, 'hash-lama', true]);
+  assert.equal((await one('SELECT active FROM staff WHERE nip = $1', [`C${n}.4`])).active, false, 'bukan Frontliner lagi: nonaktif');
 });

@@ -15,9 +15,13 @@
 // CS (karyawancs.ts; unless CS_SUMBER=crm): every Frontliner who is not Head Store / Vice Head gets a CS account at
 // their branch, kept in step like the Head Store ones (branch, name; off when they leave Frontliner or the data). The
 // CS accounts made from the CRM before keep their username, PIN and history: each is paired with an employee NIP by
-// name (pasangkanCs). An employee whose branch still has unpaired CRM accounts waits for admin pusat (pair or create,
-// in Daftar akun) instead of getting a second account; elsewhere they get a new account, username = NIP, no PIN yet.
-// Unpaired CRM accounts stay as they are until admin pusat pairs or switches them off.
+// name (pasangkanCs). The CRM accounts left unpaired are switched off (nobody in the employee data is that CS), and every
+// employee without an account gets a new one, username = NIP, no PIN yet.
+//
+// Roles follow the employee data too (karyawancs.ts peranKaryawan): Head Store / Vice Head, Frontliner = CS, Finance
+// (sub-division Finance) and checkers (Admin Checker / Pengecekan Emas) get personal accounts, finance and checkers at the
+// head office (PST). Someone who moves to another role keeps the account with the new role; someone with no role any more
+// is switched off. Old CRM CS accounts no employee matches are switched off. Admin pusat and admin cabang stay app accounts.
 //
 // Guards: an incomplete answer (fewer records than total), zero Head Stores, or a sync that would switch off more than
 // max(10, 10%) active personal accounts changes nothing (admin pusat can force the last one).
@@ -26,7 +30,7 @@ import { audit, pool, q } from './db.ts';
 import { words } from './crmmatch.ts';
 import { randomToken } from './auth.ts';
 import { batasNonaktif } from './crmsource.ts';
-import { csDariKaryawan, isCsKaryawan, pasangkanCs } from './karyawancs.ts';
+import { csDariKaryawan, diToko, isCsKaryawan, pasangkanCs, PERAN_KARYAWAN, peranKaryawan, type PeranKaryawan } from './karyawancs.ts';
 
 const apiUrl = () => (process.env.KARYAWAN_API_URL ?? '').trim() || 'https://api-rei-a.vercel.app/api/v1/employees';
 const apiKey = () => (process.env.KARYAWAN_API_KEY ?? '').trim();
@@ -113,6 +117,8 @@ interface Changes {
   cabangNama: string[];
   /** CRM CS accounts paired with an employee NIP this sync. */
   csTerpasang: string[];
+  /** Old CRM CS accounts no employee matches: switched off (the employee data decides who is CS). */
+  csLamaNonaktif: string[];
 }
 /** A CS employee without an account, at a branch that still has unpaired CRM CS accounts: admin pusat pairs or creates. */
 export interface Menunggu {
@@ -219,23 +225,36 @@ async function buatCabang(c: PoolClient, nama: string, branches: { kode: string 
 }
 
 async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force: boolean, ch: Changes): Promise<Menunggu[]> {
-  const branches = (await c.query('SELECT id, kode, nama FROM branches WHERE NOT gudang')).rows as { id: string; kode: string; nama: string }[];
+  const branches = (await c.query('SELECT id, kode, nama, nama_karyawan FROM branches WHERE NOT gudang')).rows as {
+    id: string;
+    kode: string;
+    nama: string;
+    nama_karyawan?: string | null;
+  }[];
   const byKode = new Map(branches.map((b) => [b.kode, b]));
   const byId = new Map(branches.map((b) => [b.id, b]));
 
   // 1. Branches follow the employee data, names included: one branch per branch name ("Padang" and "Padangsidimpuan",
   //    "Makassar" and "Makasar" are different branches). A name keeps the branch it is paired with (kode, counters,
   //    history stay); a name with none gets a new branch. A branch claimed by more than one name goes to one of them:
-  //    admin pusat's pick, else the name whose words are in the branch name, else the one sharing most words with the
+  //    admin pusat's pick, else the name the branch already carries, else the name whose words are in the branch name, else the one sharing most words with the
   //    branch name and code, else the fewest extra words, else the most people. The others get branches of their own. Every paired branch then carries the employee-data name.
   const pairs = new Map((await c.query('SELECT nama, branch_id, manual FROM karyawan_cabang')).rows.map((r) => [r.nama, r]));
   const jumlah = new Map<string, number>();
-  for (const k of people) { const n = teks(k.cabang); if (n) jumlah.set(n, (jumlah.get(n) ?? 0) + 1); }
+  for (const k of people) { const n = teks(k.cabang); if (n && diToko(peranKaryawan(k))) jumlah.set(n, (jumlah.get(n) ?? 0) + 1); }
   const names = [...jumlah.keys()].sort();
   const want = new Map<string, string | null>();
   for (const nama of names) {
     const p = pairs.get(nama);
-    want.set(nama, p?.manual ? p.branch_id : (p?.branch_id && byId.has(p.branch_id) ? p.branch_id : null) ?? byKode.get(CABANG_AWAL[nama] ?? '')?.id ?? cocokCabang(nama, branches));
+    // The branch already carrying this name comes first: an older version of this sync (or a hand edit) may have pointed
+    // the name elsewhere since.
+    const sendiri = branches.find((b) => b.nama_karyawan === nama)?.id ?? null;
+    want.set(
+      nama,
+      p?.manual
+        ? p.branch_id
+        : (sendiri ?? (p?.branch_id && byId.has(p.branch_id) ? p.branch_id : null) ?? byKode.get(CABANG_AWAL[nama] ?? '')?.id ?? cocokCabang(nama, branches)),
+    );
   }
   // Words a name shares with the branch name and code (DELTA MAS = DELTAMAS): "AEON Delta Mas" beats "Cikarang" for AEON-DELTAMAS.
   const sama = (nama: string, id: string) => {
@@ -254,9 +273,12 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
   for (const [id, ns] of klaim) {
     if (ns.length < 2) continue;
     const manual = ns.filter((n) => pairs.get(n)?.manual);
+    const bernama = ns.filter((n) => byId.get(id)!.nama_karyawan === n);
     const menang = manual.length
       ? manual
-      : [
+      : bernama.length
+        ? bernama
+        : [
           [...ns].sort(
             (a, b) =>
               Number(cocokCabang(b, branches) === id) - Number(cocokCabang(a, branches) === id) ||
@@ -309,7 +331,9 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
       byId.get(id)!.nama = nama;
     }
   }
-  const branchOf = (k: Karyawan) => cabangOf.get(teks(k.cabang) ?? '') ?? null;
+  // Finance and checkers: the head office branch (PST), like the shared finance / checker accounts.
+  const pusat = byKode.get('PST')?.id ?? null;
+  const branchOf = (k: Karyawan) => (diToko(peranKaryawan(k)) ? (cabangOf.get(teks(k.cabang) ?? '') ?? null) : pusat);
 
   // 2. CRM CS accounts without a NIP: pair them with CS employees who have no account yet.
   const staff = (await c.query('SELECT id, nama, username, branch_id, active, nip, jabatan, role, crm_cs_id FROM staff')).rows;
@@ -328,20 +352,32 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
       ch.csTerpasang.push(`${s.username} ← ${nip}`);
     }
   }
+  // The employee data decides who is CS: an old CRM account no employee matches is no Frontliner any more. Not counted by
+  // the switch-off guard (that guards NIP accounts against a bad answer; these are paired by name, above).
+  if (withCs) {
+    for (const s of lamaCs()) {
+      await c.query('UPDATE staff SET active = false WHERE id = $1', [s.id]);
+      s.active = false;
+      ch.csLamaNonaktif.push(`${s.username} ${s.nama}`);
+    }
+  }
   const lamaPerCabang = new Set(lamaCs().map((s) => s.branch_id));
 
-  // 3. Personal accounts: Head Store / Vice Head, and CS.
+  // 3. Personal accounts, role from the employee data: Head Store / Vice Head, CS, finance, checker.
   const taken = new Set(staff.map((s) => s.username));
   const keep = new Set<string>();
-  const todo: { k: Karyawan; branchId: string; role: 'headstore' | 'cs' }[] = [];
+  const todo: { k: Karyawan; branchId: string; role: PeranKaryawan }[] = [];
   for (const k of people) {
-    // Still in the data: never switched off, even while their branch name waits for admin pusat.
+    const role = peranKaryawan(k);
+    if (!role) continue;
+    // Still in the data with a role: never switched off, even while their branch name waits for admin pusat.
     keep.add(k.nip);
     const branchId = branchOf(k);
-    if (branchId) todo.push({ k, branchId, role: isHeadStore(k) ? 'headstore' : 'cs' });
+    if (branchId) todo.push({ k, branchId, role });
   }
-  // Without the CS part, CS accounts linked to a NIP are not this sync's business.
-  const mine = (s: { nip: string | null; role: string }) => !!s.nip && (withCs || s.role !== 'cs');
+  // Without the CS part, CS accounts linked to a NIP are not this sync's business. Admin pusat / admin cabang accounts
+  // that carry a NIP are not either.
+  const mine = (s: { nip: string | null; role: string }) => !!s.nip && PERAN_KARYAWAN.includes(s.role as PeranKaryawan) && (withCs || s.role !== 'cs');
   const active = staff.filter((s) => mine(s) && s.active).length;
   const drop = staff.filter((s) => mine(s) && s.active && !keep.has(s.nip));
   if (!force && drop.length > batasNonaktif(active)) throw new SyncHeld(drop.length, active);
@@ -352,8 +388,8 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
     const jabatan = teks(k.kategori_jabatan);
     const s = byNip.get(k.nip);
     if (s) {
-      // Only the roles this sync gives: an admin/finance/checker account that carries a NIP keeps its role.
-      const nextRole = ['cs', 'headstore'].includes(s.role) ? role : s.role;
+      // The role follows the employee data (CS → Head Store, Frontliner → Finance, …); an admin account keeps its role.
+      const nextRole = PERAN_KARYAWAN.includes(s.role) ? role : s.role;
       if (s.nama !== nama || s.branch_id !== branchId || !s.active || s.jabatan !== jabatan || s.role !== nextRole) {
         await c.query('UPDATE staff SET nama = $2, branch_id = $3, active = true, jabatan = $4, role = $5 WHERE id = $1', [s.id, nama, branchId, jabatan, nextRole]);
         ch.updated.push(`${s.username} (${byId.get(branchId)!.kode})`);
@@ -405,12 +441,12 @@ async function doSync(actor: string, force: boolean): Promise<KaryawanResult> {
     const cs = withCs ? all.filter(isCsKaryawan) : [];
     if (!heads.length) throw new Error('data karyawan tidak berisi Head Store / Vice Head — sinkron dibatalkan, akun tidak diubah');
     if (withCs && !cs.length) throw new Error('data karyawan tidak berisi CS (Frontliner) — sinkron dibatalkan, akun tidak diubah');
-    const changes: Changes = { added: [], updated: [], deactivated: [], umumOff: [], umumOn: [], paired: [], cabangBaru: [], cabangNama: [], csTerpasang: [] };
+    const changes: Changes = { added: [], updated: [], deactivated: [], umumOff: [], umumOn: [], paired: [], cabangBaru: [], cabangNama: [], csTerpasang: [], csLamaNonaktif: [] };
     let menunggu: Menunggu[] = [];
     const c = await pool.connect();
     try {
       await c.query('BEGIN');
-      menunggu = await simpan(c, [...heads, ...cs], withCs, force, changes);
+      menunggu = await simpan(c, all.filter((k) => { const r = peranKaryawan(k); return !!r && (withCs || r !== 'cs'); }), withCs, force, changes);
       await c.query('COMMIT');
     } catch (e) {
       await c.query('ROLLBACK').catch(() => {});
@@ -423,7 +459,8 @@ async function doSync(actor: string, force: boolean): Promise<KaryawanResult> {
       await audit(null, actor, force ? 'karyawan.sync_paksa' : 'karyawan.sync', changes);
       console.log(
         `[karyawan] ${heads.length} Head Store/Vice Head, ${cs.length} CS · akun baru ${changes.added.length}, berubah ${changes.updated.length}, ` +
-          `nonaktif ${changes.deactivated.length}, CS CRM terpasang ${changes.csTerpasang.length}, menunggu admin ${menunggu.length}, ` +
+          `nonaktif ${changes.deactivated.length}, CS CRM terpasang ${changes.csTerpasang.length} / dinonaktifkan ${changes.csLamaNonaktif.length}, ` +
+          `cabang baru ${changes.cabangBaru.length}, menunggu admin ${menunggu.length}, ` +
           `akun umum nonaktif ${changes.umumOff.length} / aktif lagi ${changes.umumOn.length}`,
       );
     }

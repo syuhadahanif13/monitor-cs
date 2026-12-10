@@ -1,5 +1,5 @@
-// akun-monitor-cs.html straight from the database (Layerbase): every active CS and Head Store account, per branch,
-// with the branch, name, NIP and username as they are in the database right now. No CSV in between.
+// akun-monitor-cs.html straight from the database (Layerbase): every active CS, Head Store, finance, checker and admin pusat
+// account, with the branch, name, NIP and username as they are in the database right now. No CSV in between.
 //
 //   node scripts/akun-monitor-cs.mjs        (macOS asks the password in a dialog; or set AKUN_PASSWORD)
 //
@@ -99,7 +99,7 @@ let db = await buka();
 const { rows: akun } = await db.query(
   `SELECT s.id, s.role, s.nama, s.jabatan, s.nip, s.username, s.pin_hash, s.crm_cs_id, b.kode, b.nama AS cabang
      FROM staff s JOIN branches b ON b.id = s.branch_id
-    WHERE s.active AND NOT s.demo AND s.role IN ('cs', 'headstore')
+    WHERE s.active AND NOT s.demo AND s.role IN ('cs', 'headstore', 'finance', 'checker', 'superadmin')
     ORDER BY b.kode, s.role DESC, s.nama, s.username`,
 );
 // The employee sync is audited only when it changed something: the last change, not the last run.
@@ -146,7 +146,7 @@ if (baru.length) {
 
 const sumber = (a) => (a.nip ? 'data karyawan' : a.crm_cs_id ? 'CRM, belum tertaut NIP' : 'dibuat di aplikasi');
 const sheet = (role, title, cols) => ({
-  file: role === 'cs' ? 'CS dari database' : 'Head Store dari database',
+  file: `${title} dari database`,
   title,
   head: cols.map(([h]) => h),
   rows: akun.filter((a) => a.role === role).map((a) => cols.map(([, f]) => String(f(a) ?? '').replace(/\s+/g, ' ').trim())),
@@ -154,12 +154,18 @@ const sheet = (role, title, cols) => ({
 const sheets = [
   sheet('cs', 'CS', [['kode', (a) => a.kode], ['cabang', (a) => a.cabang], ['nama', (a) => a.nama], ['nip', (a) => a.nip], ['username', (a) => a.username], ['pin', (a) => a.pin], ['sumber', sumber]]),
   sheet('headstore', 'Head Store', [['kode', (a) => a.kode], ['cabang', (a) => a.cabang], ['nama', (a) => a.nama], ['jabatan', (a) => a.jabatan], ['nip', (a) => a.nip], ['username', (a) => a.username], ['pin', (a) => a.pin]]),
+  sheet('finance', 'Finance', [['nama', (a) => a.nama], ['jabatan', (a) => a.jabatan], ['nip', (a) => a.nip], ['grup', (a) => a.grup], ['username', (a) => a.username], ['pin', (a) => a.pin]]),
+  sheet('checker', 'Checker', [['nama', (a) => a.nama], ['jabatan', (a) => a.jabatan], ['nip', (a) => a.nip], ['username', (a) => a.username], ['pin', (a) => a.pin]]),
+  sheet('superadmin', 'Admin pusat', [['nama', (a) => a.nama], ['username', (a) => a.username], ['pin', (a) => a.pin]]),
 ];
-const size = await tulisHalaman(out, password, sheets, { judul: 'Akun CS & Head Store Raja Emas' });
+const size = await tulisHalaman(out, password, sheets, { judul: 'Akun petugas Raja Emas' });
 
 console.log({
   cs: sheets[0].rows.length,
   headStore: sheets[1].rows.length,
+  finance: sheets[2].rows.length,
+  checker: sheets[3].rows.length,
+  adminPusat: sheets[4].rows.length,
   cabang: new Set(akun.map((a) => a.kode)).size,
   csTanpaNip: akun.filter((a) => a.role === 'cs' && !a.nip).length,
   ...hitung,
