@@ -31,7 +31,7 @@ interface Menunggu {
 }
 interface Data {
   csDariKaryawan: boolean;
-  sinkron: { at: string | null; ok: boolean; error: string | null; karyawan: number; heads: number; cs: number };
+  sinkron: { at: string | null; ok: boolean; error: string | null; karyawan: number; heads: number; cs: number; finance?: number; checker?: number };
   menunggu: Menunggu[];
   akun: Akun[];
 }
@@ -124,11 +124,11 @@ export default function AkunPage() {
             {d && (
               <>
                 {' '}
-                CS dan Head Store mengikuti data karyawan REI
+                CS, Head Store, Finance, dan Checker mengikuti data karyawan REI
                 {d.csDariKaryawan ? '' : ' (saat ini CS masih dari CRM)'}
                 {d.sinkron.at
                   ? d.sinkron.ok
-                    ? ` — sinkron ${new Date(d.sinkron.at).toLocaleString('id-ID')}: ${d.sinkron.cs} CS, ${d.sinkron.heads} Head Store/Vice Head dari ${d.sinkron.karyawan} karyawan.`
+                    ? ` — sinkron ${new Date(d.sinkron.at).toLocaleString('id-ID')}: ${d.sinkron.cs} CS, ${d.sinkron.heads} Head Store/Vice Head, ${d.sinkron.finance ?? 0} Finance, ${d.sinkron.checker ?? 0} Checker dari ${d.sinkron.karyawan} karyawan.`
                     : ` — sinkron terakhir gagal: ${d.sinkron.error}`
                   : ' — belum sinkron sejak server menyala.'}
               </>

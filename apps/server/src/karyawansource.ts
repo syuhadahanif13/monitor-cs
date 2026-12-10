@@ -140,6 +140,8 @@ let status: {
   karyawan: number;
   heads: number;
   cs: number;
+  finance: number;
+  checker: number;
   changes: Changes | null;
   held: { deactivate: number; active: number } | null;
   menunggu: Menunggu[];
@@ -150,6 +152,8 @@ let status: {
   karyawan: 0,
   heads: 0,
   cs: 0,
+  finance: 0,
+  checker: 0,
   changes: null,
   held: null,
   menunggu: [],
@@ -486,7 +490,9 @@ async function doSync(actor: string, force: boolean): Promise<KaryawanResult> {
     } finally {
       c.release();
     }
-    status = { at: new Date().toISOString(), ok: true, error: null, karyawan: all.length, heads: heads.length, cs: cs.length, changes, held: null, menunggu };
+    const jumlah = (r: string) => all.filter((k) => peranKaryawan(k) === r).length;
+    status = { at: new Date().toISOString(), ok: true, error: null, karyawan: all.length, heads: heads.length, cs: cs.length,
+      finance: jumlah('finance'), checker: jumlah('checker'), changes, held: null, menunggu };
     if (Object.values(changes).some((x) => x.length)) {
       await audit(null, actor, force ? 'karyawan.sync_paksa' : 'karyawan.sync', changes);
       console.log(
