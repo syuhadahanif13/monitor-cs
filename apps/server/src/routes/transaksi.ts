@@ -1,0 +1,674 @@
+// Transaksi di konsol CS: mulai, data pelanggan, tahap, harga, persetujuan, pembayaran, batal.
+import type { FastifyInstance } from 'fastify';
+import {
+  stepsFor,
+  kadarAcuan,
+  labelAcuan,
+  type MetodeBayar,
+  GOOGLE_REVIEW_LABEL,
+  JENIS_TX_PILIHAN,
+  type GoogleReview,
+  waNumber,
+  type StepKey,
+  ID_JENIS_LABEL,
+  idKey,
+  type IdJenis,
+  teksPembatalan,
+} from '@rajaemas/shared';
+import { cleanAgama, cleanDob, readIdDoc, readKtp } from '../ktp.ts';
+import { IdvError, idvEnabled, verifyIdentity } from '../idv.ts';
+import { audit, one, q } from '../db.ts';
+import { reportSlug, type StaffSession } from '../auth.ts';
+import { loadTx, notaUrlOf, hasilUrlOf } from '../txview.ts';
+import { saveFile, readStored, kompres } from '../storage.ts';
+import { latestFrame, publishTx, sendScaleRoi, sendAirRoi, publishUnassigned, setPreview } from '../realtime.ts';
+import { prepareFrame, stopWeighing } from '../scale.ts';
+import { batalPanggil, catatLayanan, layaniPanggilan, panggil, rapikanTiket, tiketBelumDimulai } from '../antrian.ts';
+import { labelDariJawaban, simpanLatih } from '../airlatih.ts';
+import { keepAirRead, readAirFrame } from '../airvision.ts';
+import { docUrl } from '../documents.ts';
+import { hargaJual } from '../hargajual.ts';
+import {
+  HttpError,
+  TANPA_HARGA,
+  autoWhatsApp,
+  bad,
+  batalkan,
+  cakupanFinance,
+  cleanAlasan,
+  counterForStaff,
+  decodeUpload,
+  hargaCabang,
+  idvRef,
+  ktpRef,
+  nextTxNo,
+  parseIdvRef,
+  parseKtpRef,
+  payout,
+  simpanMentahKtp,
+  staffOf,
+  stepGuard,
+  txForStaff,
+} from './bersama.ts';
+
+export async function transaksiRoutes(app: FastifyInstance) {
+  // ---------- Transactions ----------
+  // KTP photo: from the tray camera (fromCamera) or an uploaded image. NIK & name are
+  // read by AI when available; the file stays private (never under the public /files URL).
+  app.post('/api/counters/:cid/ktp', { bodyLimit: 20 * 1024 * 1024 }, async (req) => {
+    const s = staffOf(req);
+    const { cid } = req.params as { cid: string };
+    await counterForStaff(s, cid);
+    await tungguMulai(cid);
+    const b = (req.body ?? {}) as { image?: string; fromCamera?: boolean; jenis?: string; mentah?: boolean; pratinjau?: boolean };
+    // jenis: identity document — 'ktp' (default), 'sim' or 'paspor' (the latter two without Dukcapil)
+    const jenis = b.jenis === 'sim' || b.jenis === 'paspor' ? b.jenis : 'ktp';
+    const mulai = performance.now();
+    let img: { buf: Buffer; ext: string; mime: string };
+    if (b.fromCamera) {
+      const frame = latestFrame(cid, 'baki');
+      if (!frame) throw bad(`Kamera baki tidak mengirim gambar. Unggah foto ${jenis === 'ktp' ? 'KTP' : jenis === 'sim' ? 'SIM' : 'paspor'} sebagai gantinya.`);
+      img = { buf: frame, ext: 'jpg', mime: 'image/jpeg' };
+    } else {
+      img = decodeUpload(b.image ?? '', false);
+    }
+    const bytesMasuk = img.buf.length;
+    let asli: { buf: Buffer; ext: string } | null = null;
+    if (b.mentah && !b.fromCamera) {
+      // Full-resolution device photo in the same request (older clients; the web console now sends it
+      // afterwards to /ktp-mentah): kept as foto mentah; reading and the transaction use the compressed copy.
+      asli = img;
+      const k = await kompres('ktp', img.buf, img.ext);
+      img = { buf: k.buf, ext: k.ext, mime: k.ext === 'png' ? 'image/png' : 'image/jpeg' };
+    }
+    // Storing and reading run side by side: the reading does not wait for the upload to storage.
+    const t0 = performance.now();
+    let msSimpan = 0;
+    const simpan = saveFile('ktp', img.buf, img.ext).then((p) => ((msSimpan = performance.now() - t0), p));
+    const baca = jenis === 'ktp' ? readKtp(img.buf, img.mime as 'image/jpeg' | 'image/png') : readIdDoc(jenis, img.buf, img.mime);
+    const [path, read] = await Promise.all([simpan, baca]);
+    if (asli) {
+      const a = asli;
+      void simpanMentahKtp(s, a, cid, path).catch((e) => req.log.warn({ err: e }, 'foto mentah KTP gagal disimpan'));
+    }
+    req.log.info(
+      { ktpMs: { total: Math.round(performance.now() - mulai), simpan: Math.round(msSimpan) }, bytesMasuk, jenis, sumber: read.source },
+      'baca identitas',
+    );
+    // The client that uploaded the photo already shows it: no need to send it back (pratinjau: false).
+    const preview = b.pratinjau === false && !b.fromCamera ? undefined : `data:${img.mime};base64,${img.buf.toString('base64')}`;
+    return { ref: ktpRef(path), preview, jenis, ...read };
+  });
+
+  // Full-resolution device photo of the KTP (foto mentah), sent after the reading copy so CS does not wait for it.
+  app.post('/api/counters/:cid/ktp-mentah', { bodyLimit: 20 * 1024 * 1024 }, async (req) => {
+    const s = staffOf(req);
+    const { cid } = req.params as { cid: string };
+    await counterForStaff(s, cid);
+    const b = (req.body ?? {}) as { ktpRef?: string; image?: string };
+    const ktpPath = parseKtpRef(b.ktpRef ?? '');
+    if (!ktpPath) throw bad('Foto KTP tidak dikenal');
+    const id = await simpanMentahKtp(s, decodeUpload(b.image ?? '', false), cid, ktpPath);
+    return { ok: true, id };
+  });
+
+  // Verify NIK + name + date of birth (+ KTP photo) against official population data.
+  // A verified identity is reused for 90 days so returning customers are not charged again.
+  app.post('/api/counters/:cid/ktp-verify', async (req, reply) => {
+    const s = staffOf(req);
+    const { cid } = req.params as { cid: string };
+    await counterForStaff(s, cid);
+    if (!idvEnabled()) throw bad('Verifikasi KTP belum diaktifkan');
+    const b = req.body as { ktpRef: string; nik: string; nama: string; tglLahir: string };
+    const ktpPath = parseKtpRef(b.ktpRef);
+    if (!ktpPath) throw bad('Ambil foto KTP dulu');
+    const nik = String(b.nik ?? '').replace(/\D/g, '');
+    const nama = String(b.nama ?? '').trim().toUpperCase();
+    const dob = cleanDob(b.tglLahir);
+    if (nik.length !== 16) throw bad('NIK harus 16 digit');
+    if (!nama) throw bad('Nama wajib diisi');
+    if (!dob) throw bad('Tanggal lahir wajib diisi');
+
+    // Already verified customer with the same data: no new (paid) verification.
+    const known = await one('SELECT * FROM customers WHERE nik = $1 AND verified_at IS NOT NULL', [nik]);
+    if (known && known.nama === nama && known.tgl_lahir === dob && known.idv_check_id) {
+      return { result: 'verified', referenceNumber: known.idv_reference, cached: true, ref: idvRef(known.idv_check_id), checkedAt: known.verified_at };
+    }
+    const t0 = performance.now();
+    const buf = await readStored(ktpPath);
+    const msAmbil = performance.now() - t0;
+    try {
+      const r = await verifyIdentity({ nik, name: nama, dob, image: buf, mime: ktpPath.endsWith('.png') ? 'image/png' : 'image/jpeg' });
+      req.log.info({ idvMs: { total: Math.round(performance.now() - t0), ambilFoto: Math.round(msAmbil) }, result: r.result }, 'verifikasi Dukcapil');
+      const row = await one(
+        `INSERT INTO idv_checks (nik, name, dob, result, reference_number, message, reject_code, reject_reason, raw, staff_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id, created_at`,
+        [nik, nama, dob, r.result, r.referenceNumber, r.message, r.rejectCode, r.rejectReason, JSON.stringify(r.raw), s.sid],
+      );
+      await audit(null, s.nama, 'idv.check', { nik: nik.slice(0, 4) + '…' + nik.slice(-4), result: r.result, ref: r.referenceNumber });
+      if (r.result === 'verified') {
+        await q(
+          `INSERT INTO customers (nik, nama, tgl_lahir, verified_at, idv_reference, idv_check_id)
+           VALUES ($1,$2,$3,now(),$4,$5)
+           ON CONFLICT (nik) DO UPDATE SET nama = EXCLUDED.nama, tgl_lahir = EXCLUDED.tgl_lahir, verified_at = now(),
+             idv_reference = EXCLUDED.idv_reference, idv_check_id = EXCLUDED.idv_check_id, updated_at = now()`,
+          [nik, nama, dob, r.referenceNumber, row.id],
+        );
+      }
+      return {
+        result: r.result,
+        referenceNumber: r.referenceNumber,
+        rejectReason: r.rejectReason,
+        rejectCode: r.rejectCode,
+        cached: false,
+        ref: r.result === 'verified' ? idvRef(row.id) : null,
+        checkedAt: row.created_at,
+      };
+    } catch (e) {
+      req.log.warn({ idvMs: { total: Math.round(performance.now() - t0) }, err: (e as Error).message }, 'verifikasi Dukcapil gagal');
+      if (e instanceof IdvError) return reply.status(e.providerDown ? 503 : e.status >= 400 && e.status < 500 ? 400 : 502).send({ error: e.message, providerDown: e.providerDown });
+      throw e;
+    }
+  });
+
+  // Turn the cameras on for a short while without a transaction (KTP photo).
+  // Where the scale's LCD sits in the scale-camera frame (fractions 0..1). Set by CS/admin on the console.
+  app.post('/api/counters/:cid/scale-roi', async (req) => {
+    const s = staffOf(req);
+    const { cid } = req.params as { cid: string };
+    await counterForStaff(s, cid);
+    const r = (req.body as any)?.roi;
+    let roi: { x: number; y: number; w: number; h: number } | null = null;
+    if (r) {
+      const n = (v: unknown) => Math.round(Math.min(1, Math.max(0, Number(v))) * 10000) / 10000;
+      roi = { x: n(r.x), y: n(r.y), w: n(r.w), h: n(r.h) };
+      if (![r.x, r.y, r.w, r.h].every((v) => Number.isFinite(Number(v))) || roi.w < 0.03 || roi.h < 0.02 || roi.x + roi.w > 1.001 || roi.y + roi.h > 1.001)
+        throw bad('Area layar tidak valid');
+    }
+    await q('UPDATE counters SET scale_roi = $1 WHERE id = $2', [roi && JSON.stringify(roi), cid]);
+    await audit(null, s.nama, 'counter.scale_roi', { counterId: cid, roi });
+    void sendScaleRoi(cid).catch(() => {}); // the edge reads the LCD itself: new area applies at once
+    return { ok: true, roi };
+  });
+
+  // Enlarged LCD area as the reader sees it, to check the area on the console.
+  app.get('/api/counters/:cid/scale-roi/preview', async (req, reply) => {
+    const s = staffOf(req);
+    const { cid } = req.params as { cid: string };
+    const c = await counterForStaff(s, cid);
+    const frame = latestFrame(cid, 'timbangan');
+    if (!frame) throw bad('Kamera timbangan belum mengirim gambar — nyalakan pratinjau kamera dulu');
+    return reply.type('image/jpeg').header('cache-control', 'no-store').send(await prepareFrame(frame, c.scale_roi));
+  });
+
+  // Same for the water-scale display, read from the water-scale camera ("air") on the edge.
+  app.post('/api/counters/:cid/air-roi', async (req) => {
+    const s = staffOf(req);
+    const { cid } = req.params as { cid: string };
+    await counterForStaff(s, cid);
+    const r = (req.body as any)?.roi;
+    let roi: { x: number; y: number; w: number; h: number } | null = null;
+    if (r) {
+      const n = (v: unknown) => Math.round(Math.min(1, Math.max(0, Number(v))) * 10000) / 10000;
+      roi = { x: n(r.x), y: n(r.y), w: n(r.w), h: n(r.h) };
+      if (![r.x, r.y, r.w, r.h].every((v) => Number.isFinite(Number(v))) || roi.w < 0.03 || roi.h < 0.02 || roi.x + roi.w > 1.001 || roi.y + roi.h > 1.001)
+        throw bad('Area layar tidak valid');
+    }
+    await q('UPDATE counters SET air_roi = $1 WHERE id = $2', [roi && JSON.stringify(roi), cid]);
+    await audit(null, s.nama, 'counter.air_roi', { counterId: cid, roi });
+    void sendAirRoi(cid).catch(() => {});
+    return { ok: true, roi };
+  });
+
+  app.get('/api/counters/:cid/air-roi/preview', async (req, reply) => {
+    const s = staffOf(req);
+    const { cid } = req.params as { cid: string };
+    const c = await counterForStaff(s, cid);
+    const frame = latestFrame(cid, 'air');
+    if (!frame) throw bad('Kamera timbangan air belum mengirim gambar — nyalakan pratinjau kamera dulu');
+    return reply.type('image/jpeg').header('cache-control', 'no-store').send(await prepareFrame(frame, c.air_roi));
+  });
+
+  // AI reads the water-scale display (weight, or the gold content after the test) from its camera. The console asks whenever the display changed.
+  const airBusy = new Set<string>();
+  app.post('/api/counters/:cid/air-baca', async (req) => {
+    const s = staffOf(req);
+    const { cid } = req.params as { cid: string };
+    const c = await counterForStaff(s, cid);
+    const frame = latestFrame(cid, 'air', 5000);
+    if (!frame) throw bad('Kamera timbangan air belum mengirim gambar');
+    if (airBusy.has(cid)) throw bad('AI masih membaca layar — tunggu sebentar');
+    airBusy.add(cid);
+    try {
+      const { read, jawaban } = await readAirFrame(frame, c.air_roi);
+      if (jawaban != null) await simpanLatih(cid, frame, c.air_roi, labelDariJawaban(jawaban));
+      return { id: read.note ? null : keepAirRead(cid, frame, read), ...read, foto: `data:image/jpeg;base64,${frame.toString('base64')}` };
+    } finally {
+      airBusy.delete(cid);
+    }
+  });
+
+  app.post('/api/counters/:cid/preview', async (req) => {
+    const s = staffOf(req);
+    const { cid } = req.params as { cid: string };
+    await counterForStaff(s, cid);
+    const { on } = (req.body ?? {}) as { on?: boolean };
+    setPreview(cid, on ? 90 : 0);
+    return { ok: true };
+  });
+
+  /** A called ticket not yet started at the queue machine: nothing of the customer is taken in before "Mulai layanan". */
+  async function tungguMulai(cid: string) {
+    const tiket = await tiketBelumDimulai(cid);
+    if (tiket) throw bad(`Antrian ${tiket} belum dimulai. Tekan Mulai layanan di aplikasi Antrian dulu, baru isi data pelanggan.`);
+  }
+
+  // Queue number typed by CS (queue machine not connected): same as a call from the queue machine.
+  app.post('/api/counters/:cid/antrian', async (req) => {
+    const s = staffOf(req);
+    const { cid } = req.params as { cid: string };
+    await counterForStaff(s, cid);
+    const ticket = rapikanTiket((req.body as { ticket?: unknown } | null)?.ticket);
+    if (!ticket) throw bad('Nomor antrian tidak valid — huruf dan angka saja, contoh A012');
+    const call = await panggil(cid, ticket, { source: 'manual' });
+    await audit(null, s.nama, 'antrian.manual', { counter: cid, ticket });
+    return { call };
+  });
+
+  app.post('/api/counters/:cid/antrian/:id/abaikan', async (req) => {
+    const s = staffOf(req);
+    const { cid, id } = req.params as { cid: string; id: string };
+    await counterForStaff(s, cid);
+    if (!/^[0-9a-f-]{36}$/i.test(id) || !(await batalPanggil(id, cid))) throw bad('Panggilan sudah tidak menunggu');
+    return { ok: true };
+  });
+
+  // Customer lookup by NIK (filled by KTP OCR or typed) — verified customers skip verification.
+  app.get('/api/customers/:nik', async (req) => {
+    staffOf(req);
+    // NIK, or the key of a SIM / passport customer (SIM-<no>, PASPOR-<no>)
+    const raw = String((req.params as { nik: string }).nik ?? '').toUpperCase();
+    const nik = /^(SIM|PASPOR)-[A-Z0-9]{6,16}$/.test(raw) ? raw : raw.replace(/\D/g, '');
+    if (!/^(SIM|PASPOR)-/.test(nik) && nik.length !== 16) throw bad('NIK harus 16 digit');
+    const c = await one('SELECT * FROM customers WHERE nik = $1', [nik]);
+    if (!c) return { found: false };
+    return {
+      found: true,
+      nama: c.nama,
+      tglLahir: c.tgl_lahir,
+      hp: c.hp,
+      alamat: c.alamat ?? null,
+      agama: c.agama ?? null,
+      kota: c.kota ?? null,
+      verified: !!c.verified_at,
+      verifiedAt: c.verified_at,
+      referenceNumber: c.idv_reference,
+      txCount: c.tx_count,
+      lastTxAt: c.last_tx_at,
+    };
+  });
+
+  // The ID photo of a transaction: staff of its branch (console, Head Store, history), finance within its scope,
+  // superadmin — the same people who may open the raw photos. Every opening is audited.
+  app.get('/api/tx/:id/ktp', async (req, reply) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const t = /^[0-9a-f-]{36}$/.test(id) ? await one('SELECT id, branch_id, ktp_path FROM transactions WHERE id = $1', [id]) : null;
+    if (!t || !(await fotoMentahBoleh(s, t.branch_id))) throw new HttpError(404, 'Transaksi tidak ditemukan');
+    if (!t.ktp_path) throw new HttpError(404, 'Foto identitas tidak ada');
+    const buf = await readStored(t.ktp_path);
+    await audit(t.id, s.nama, 'ktp.buka', { role: s.role });
+    return reply.type(t.ktp_path.endsWith('.png') ? 'image/png' : 'image/jpeg').header('cache-control', 'private, no-store').send(buf);
+  });
+
+  app.post('/api/counters/:cid/transactions', async (req) => {
+    const s = staffOf(req);
+    const { cid } = req.params as { cid: string };
+    const c = await counterForStaff(s, cid);
+    if (c.active_tx_id) {
+      const cur = await one('SELECT status FROM transactions WHERE id = $1', [c.active_tx_id]);
+      if (cur?.status === 'aktif') throw bad('Masih ada transaksi aktif di counter ini');
+    }
+    await tungguMulai(cid);
+    const body = req.body as {
+      customer: { nama: string; nik: string; hp: string; tglLahir?: string; alamat?: string; agama?: string; kota?: string; idJenis?: string; idNomor?: string; kewarganegaraan?: string };
+      ktpRef: string;
+      idvRef?: string;
+      idvOverride?: string;
+      jenis?: string;
+    };
+    const jenis = body.jenis && (JENIS_TX_PILIHAN as readonly string[]).includes(body.jenis) ? body.jenis : 'jual';
+    const demo = !!(await one('SELECT demo FROM staff WHERE id = $1', [s.sid]))?.demo;
+    const ktpPath = parseKtpRef(body.ktpRef);
+    // Identity document: KTP (NIK + Dukcapil), or SIM / passport — no NIK on those, so no Dukcapil
+    // check; the document number becomes the customer key (SIM-<no> / PASPOR-<no>) and the reason
+    // is written into the transaction's identity record.
+    const idJenis: IdJenis = body.customer?.idJenis === 'sim' || body.customer?.idJenis === 'paspor' ? body.customer.idJenis : 'ktp';
+    const docLabel = ID_JENIS_LABEL[idJenis];
+    if (!ktpPath && !demo) throw bad(`Foto ${docLabel} wajib diambil dulu`);
+    const idNomor = idJenis === 'ktp' ? '' : String(body.customer?.idNomor ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (idJenis === 'sim' && !/^\d{10,16}$/.test(idNomor)) throw bad('Nomor SIM harus 10–16 angka');
+    if (idJenis === 'paspor' && !/^[A-Z0-9]{6,12}$/.test(idNomor)) throw bad('Nomor paspor harus 6–12 huruf/angka');
+    const kewarganegaraan = idJenis === 'ktp' || idJenis === 'sim' ? 'INDONESIA' : String(body.customer?.kewarganegaraan ?? '').trim().toUpperCase().slice(0, 60);
+    if (idJenis === 'paspor' && !kewarganegaraan) throw bad('Kewarganegaraan pemegang paspor wajib diisi');
+    // Address as on the card (OCR) or as typed by CS — required, except for demo accounts.
+    const alamat = String(body.customer?.alamat ?? '').replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 300);
+    if (!demo && alamat.length < 10) throw bad(`Alamat pelanggan wajib diisi (sesuai ${idJenis === 'paspor' ? 'tempat tinggal' : docLabel})`);
+    const agama = cleanAgama(body.customer?.agama);
+    const kota = String(body.customer?.kota ?? '').replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 80);
+    const cust: { nama: string; nik: string; hp: string; tglLahir?: string; alamat?: string; agama?: string; kota?: string; idJenis?: IdJenis; idNomor?: string; kewarganegaraan?: string } = {
+      nama: String(body.customer?.nama ?? '').trim().toUpperCase(),
+      ...(alamat ? { alamat } : {}),
+      ...(agama ? { agama } : {}),
+      ...(kota ? { kota } : {}),
+      nik: idJenis === 'ktp' ? String(body.customer?.nik ?? '').replace(/\D/g, '') : idKey(idJenis, idNomor),
+      hp: String(body.customer?.hp ?? '').replace(/[^\d+]/g, ''),
+      ...(idJenis === 'ktp' ? {} : { idJenis, idNomor, kewarganegaraan }),
+    };
+    if (!cust.nama) throw bad('Nama pelanggan wajib diisi');
+    if (idJenis === 'ktp' && cust.nik.length !== 16) throw bad('NIK harus 16 digit');
+    const tglLahir = cleanDob(body.customer?.tglLahir);
+    if (idJenis !== 'ktp' && !tglLahir) throw bad('Tanggal lahir wajib diisi');
+    let idv: Record<string, unknown> | null = null;
+    if (idJenis !== 'ktp') {
+      idv = { result: 'override', alasan: `Identitas ${docLabel} — tanpa verifikasi Dukcapil`, by: s.nama, dokumen: idJenis };
+    } else if (demo) {
+      idv = { result: 'override', alasan: 'Akun demo — tanpa verifikasi', by: s.nama };
+    } else if (idvEnabled()) {
+      const checkId = parseIdvRef(body.idvRef ?? '');
+      const check = checkId ? await one('SELECT * FROM idv_checks WHERE id = $1', [checkId]) : null;
+      const known = check ? null : await one('SELECT * FROM customers WHERE nik = $1 AND verified_at IS NOT NULL', [cust.nik]);
+      if (check) {
+        if (check.result !== 'verified' || check.nik !== cust.nik || check.name !== cust.nama || check.dob !== tglLahir)
+          throw bad('Data pelanggan berbeda dengan data yang diverifikasi. Verifikasi ulang.');
+        idv = { result: 'verified', referenceNumber: check.reference_number, checkedAt: check.created_at };
+      } else if (known && known.nama === cust.nama && known.tgl_lahir === tglLahir) {
+        // Returning customer: verified earlier, no new verification needed.
+        idv = { result: 'verified', referenceNumber: known.idv_reference, checkedAt: known.verified_at, source: 'pelanggan_terdaftar' };
+      } else if (body.idvOverride && String(body.idvOverride).trim().length >= 5) {
+        // Only when the verification service is down; reason is required and audited.
+        idv = { result: 'override', alasan: String(body.idvOverride).trim().slice(0, 300), by: s.nama };
+      } else {
+        throw bad('Identitas pelanggan belum diverifikasi ke data kependudukan');
+      }
+    }
+    // Cek Emas: the result is sent over WhatsApp, so a usable number is required.
+    if (jenis === 'cek' && !demo && !waNumber(cust.hp)) throw bad('No. WhatsApp pelanggan wajib diisi — hasil Cek Emas dikirim ke sana');
+    const harga = jenis === 'cek' ? TANPA_HARGA : await hargaCabang(s.branchId, jenis === 'beli');
+    const { hargaTabel } = harga;
+    // Buying LM: the sell-price sheet, frozen the same way. The buy-price table is not needed.
+    const hj = jenis === 'beli' ? hargaJual() : null;
+    if (jenis === 'beli' && !hj) throw bad('Daftar harga jual belum tersedia — cek koneksi server ke Google Sheet harga');
+    const no = await nextTxNo();
+    const t = await one(
+      `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, ktp_path, idv, jenis, harga_tabel, harga_jual, demo)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+      [no, s.branchId, cid, s.sid, JSON.stringify({ ...cust, tglLahir: tglLahir ?? undefined }), harga.hargaMurni, ktpPath, idv && JSON.stringify(idv), jenis, hargaTabel && JSON.stringify(hargaTabel), hj && JSON.stringify(hj), demo],
+    );
+    if (ktpPath) await q('UPDATE foto_mentah SET tx_id = $1 WHERE ktp_path = $2 AND tx_id IS NULL', [t.id, ktpPath]);
+    const lama = await one(
+      `WITH lama AS (SELECT active_tx_id FROM counters WHERE id = $2 FOR UPDATE)
+       UPDATE counters SET active_tx_id = $1 FROM lama WHERE id = $2 RETURNING lama.active_tx_id AS id`,
+      [t.id, cid],
+    );
+    await q(
+      `INSERT INTO customers (nik, nama, tgl_lahir, hp, tx_count, last_tx_at, id_jenis, kewarganegaraan, alamat, agama, kota) VALUES ($1,$2,$3,$4,1,now(),$5,$6,$7,$8,$9)
+       ON CONFLICT (nik) DO UPDATE SET hp = COALESCE(NULLIF(EXCLUDED.hp, ''), customers.hp),
+         alamat = COALESCE(NULLIF(EXCLUDED.alamat, ''), customers.alamat),
+         agama = COALESCE(EXCLUDED.agama, customers.agama), kota = COALESCE(EXCLUDED.kota, customers.kota),
+         id_jenis = EXCLUDED.id_jenis, kewarganegaraan = COALESCE(EXCLUDED.kewarganegaraan, customers.kewarganegaraan),
+         tx_count = customers.tx_count + 1, last_tx_at = now(), updated_at = now(),
+         nama = CASE WHEN customers.verified_at IS NULL THEN EXCLUDED.nama ELSE customers.nama END,
+         tgl_lahir = CASE WHEN customers.verified_at IS NULL THEN COALESCE(EXCLUDED.tgl_lahir, customers.tgl_lahir) ELSE customers.tgl_lahir END`,
+      [cust.nik, cust.nama, tglLahir, cust.hp, idJenis, idJenis === 'ktp' ? null : kewarganegaraan || null, alamat || null, agama, kota || null],
+    );
+    await audit(t.id, s.nama, 'tx.create', { no, hargaMurni: harga.hargaMurni, jenis, hargaJual: hj && { produk: hj.produk.length, diambil: hj.diambil }, hargaTabel: hargaTabel && { wilayah: hargaTabel.wilayahKarat.nama, diperbarui: hargaTabel.diperbarui } });
+    if (idv) await audit(t.id, s.nama, idv.result === 'verified' ? 'idv.verified' : 'idv.override', idv);
+    await publishTx(cid);
+    await publishUnassigned(cid); // a new customer: the previous one's XRF readings leave the list
+    // The previous customer's transaction was done but never closed: the queue machine still has that ticket open.
+    if (lama?.id) await catatLayanan('service.finished', lama.id, { diganti: true });
+    if (!demo) await layaniPanggilan(cid, t.id);
+    await catatLayanan('service.started', t.id);
+    return { id: t.id };
+  });
+
+  app.post('/api/counters/:cid/close', async (req) => {
+    const s = staffOf(req);
+    const { cid } = req.params as { cid: string };
+    const c = await counterForStaff(s, cid);
+    if (c.active_tx_id) {
+      const t = await one('SELECT status FROM transactions WHERE id = $1', [c.active_tx_id]);
+      if (t?.status === 'aktif') throw bad('Selesaikan atau batalkan transaksi dulu');
+    }
+    stopWeighing(cid);
+    // Only the click that really frees the counter counts: a double click must not call two customers.
+    const ditutup = c.active_tx_id && (await one('UPDATE counters SET active_tx_id = NULL WHERE id = $1 AND active_tx_id = $2 RETURNING id', [cid, c.active_tx_id]));
+    await publishTx(cid);
+    await publishUnassigned(cid);
+    if (ditutup) await catatLayanan('service.finished', c.active_tx_id);
+    return { ok: true };
+  });
+
+  app.get('/api/tx/:id', async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    await txForStaff(s, id);
+    return loadTx(id);
+  });
+
+  // Raw device-camera photos (foto_mentah): branch staff of that branch; finance within its scope; admin pusat all.
+  const fotoMentahBoleh = async (s: StaffSession, branchId: string) => {
+    if (s.role === 'superadmin') return true;
+    if (s.role === 'finance') {
+      const { cabang } = await cakupanFinance(s);
+      return !cabang || cabang.includes(branchId);
+    }
+    return s.branchId === branchId;
+  };
+  app.get('/api/tx/:id/foto-mentah', async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const t = /^[0-9a-f-]{36}$/.test(id) ? await one('SELECT branch_id FROM transactions WHERE id = $1', [id]) : null;
+    if (!t || !(await fotoMentahBoleh(s, t.branch_id))) throw new HttpError(404, 'Transaksi tidak ditemukan');
+    const rows = await q(
+      `SELECT f.id, f.jenis, f.phase, f.bytes, f.created_at, i.no AS item_no, st.nama AS oleh
+         FROM foto_mentah f LEFT JOIN items i ON i.id = f.item_id LEFT JOIN staff st ON st.id = f.staff_id
+        WHERE f.tx_id = $1 ORDER BY f.created_at`,
+      [id],
+    );
+    return rows.map((r) => ({ ...r, url: `/api/foto-mentah/${r.id}` }));
+  });
+  app.get('/api/foto-mentah/:id', async (req, reply) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const f = /^[0-9a-f-]{36}$/.test(id) ? await one('SELECT branch_id, path, tx_id FROM foto_mentah WHERE id = $1', [id]) : null;
+    if (!f || !(await fotoMentahBoleh(s, f.branch_id))) throw new HttpError(404, 'Foto tidak ditemukan');
+    const buf = await readStored(f.path);
+    await audit(f.tx_id, s.nama, 'foto_mentah.buka', { id });
+    return reply
+      .type(f.path.endsWith('.png') ? 'image/png' : 'image/jpeg')
+      .header('cache-control', 'private, no-store')
+      .header('content-disposition', `inline; filename="foto-asli-${id.slice(0, 8)}.${f.path.endsWith('.png') ? 'png' : 'jpg'}"`)
+      .send(buf);
+  });
+
+  // History. Branch staff (CS, admin, Head Store, Checker): their branch. Finance: the branches of its group, or
+  // every branch (finance pusat), optionally one (?branch=). ?q= searches number/name, ?sebelum= (ISO) pages back.
+  app.get('/api/transactions', async (req) => {
+    const s = staffOf(req);
+    const f = req.query as { q?: string; branch?: string; sebelum?: string; status?: string };
+    let cabang: string[] | null = [s.branchId];
+    if (s.role === 'finance') {
+      cabang = (await cakupanFinance(s)).cabang;
+      if (f.branch && /^[0-9a-f-]{36}$/.test(f.branch)) cabang = !cabang || cabang.includes(f.branch) ? [f.branch] : [];
+    }
+    const sebelum = f.sebelum && !Number.isNaN(Date.parse(f.sebelum)) ? new Date(f.sebelum) : null;
+    const status = f.status === 'tidak_berlaku' ? null : f.status && /^[a-z_]{2,30}$/.test(f.status) ? f.status : null;
+    const rows = await q(
+      `SELECT t.id, t.no, t.status, t.step, t.customer->>'nama' AS nama, t.customer->>'hp' AS hp, t.total, t.created_at, t.rating,
+              t.jenis, t.demo, t.google_review, s.nama AS staff, t.batal_kode, t.batal_alasan, t.batal_catatan, t.batal_oleh,
+              t.invalid_at, t.invalid_alasan, b.nama AS branch, t.hs_validated_nama, t.paid_by_nama, t.paid_at,
+              (SELECT count(*)::int FROM foto_mentah f WHERE f.tx_id = t.id) AS foto_mentah,
+              (SELECT count(*)::int FROM tablet_foto f WHERE f.tx_id = t.id) AS foto_tablet,
+              (t.ktp_path IS NOT NULL) AS ada_ktp,
+              COALESCE((SELECT json_agg(json_build_object('id', d.id, 'kind', d.kind, 'no', d.no) ORDER BY d.signed_at)
+                          FROM documents d WHERE d.tx_id = t.id), '[]') AS docs,
+              COALESCE((SELECT json_agg(json_build_object('id', i.id, 'no', i.no, 'nama', i.nama) ORDER BY i.no)
+                          FROM items i WHERE i.tx_id = t.id AND EXISTS (SELECT 1 FROM xrf_measurements x WHERE x.item_id = i.id AND NOT x.excluded)), '[]') AS xrf
+         FROM transactions t JOIN staff s ON s.id = t.staff_id JOIN branches b ON b.id = t.branch_id
+        WHERE ($1::uuid[] IS NULL OR t.branch_id = ANY($1))
+          AND ($2::text IS NULL OR t.no ILIKE '%' || $2 || '%' OR t.customer->>'nama' ILIKE '%' || $2 || '%')
+          AND ($3::timestamptz IS NULL OR t.created_at < $3)
+          AND ($4::text IS NULL OR t.status = $4) AND (NOT $5 OR t.invalid_at IS NOT NULL)
+        ORDER BY t.created_at DESC LIMIT 100`,
+      [cabang, f.q?.trim().slice(0, 60) || null, sebelum, status, f.status === 'tidak_berlaku'],
+    );
+    return rows.map(({ docs, xrf, ...r }) => ({
+      ...r,
+      total: r.total == null ? null : Number(r.total),
+      notaUrl: notaUrlOf(r.id, r.status),
+      hasilUrl: hasilUrlOf(r.id, r.status),
+      documents: docs.map((d: any) => ({ kind: d.kind, no: d.no, url: docUrl(d.id) })),
+      xrf: xrf.map((i: any) => ({ no: i.no, nama: i.nama, url: `/laporan/${reportSlug(i.id)}` })), // items with an XRF result
+    }));
+  });
+
+  app.post('/api/tx/:id/step', async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    // One read instead of two (remote database): the branch check uses the loaded transaction.
+    const tx = await loadTx(id);
+    if (!tx || tx.branch.id !== s.branchId) throw new HttpError(404, 'Transaksi tidak ditemukan');
+    if (tx.status !== 'aktif') throw bad('Transaksi tidak aktif');
+    const t = { counter_id: tx.counter.id };
+    const { step } = req.body as { step: StepKey };
+    const keys = stepsFor(tx.jenis).map((x) => x.key) as string[];
+    if (!keys.includes(step)) throw bad('Langkah tidak dikenal');
+    if (keys.indexOf(step) > keys.indexOf(tx.step)) stepGuard(tx, step);
+    stopWeighing(t.counter_id);
+    if (tx.jenis === 'cek' && step === 'selesai') {
+      // Last step of Cek Emas: results are final, the gold goes back, the result goes out over WhatsApp.
+      const r = await q(`UPDATE transactions SET step = 'selesai', status = 'dicek', completed_at = now() WHERE id = $1 AND status = 'aktif' RETURNING id`, [id]);
+      if (!r.length) throw bad('Transaksi tidak aktif');
+      await audit(id, s.nama, 'tx.dicek', { item: tx.items.map((it) => ({ no: it.no, berat: it.awal.berat, kadar: kadarAcuan(it.awal), acuan: labelAcuan(it.awal) })) });
+      await publishTx(t.counter_id);
+      void autoWhatsApp(id);
+      return { ok: true };
+    }
+    // Step and audit entry in one statement (one round trip to the remote database).
+    await q(
+      `WITH u AS (UPDATE transactions SET step = $1 WHERE id = $2)
+       INSERT INTO audit_log (tx_id, actor, action, data) VALUES ($2, $3, 'tx.step', $4)`,
+      [step, id, s.nama, JSON.stringify({ from: tx.step, to: step })],
+    );
+    await publishTx(t.counter_id);
+    return { ok: true };
+  });
+
+  app.post('/api/tx/:id/cancel', async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const t = await txForStaff(s, id);
+    // Beli: the buyer signed but did not pay after all — nothing was handed over yet, so it can still be cancelled.
+    const belumBayar = t.jenis === 'beli' && t.status === 'menunggu_pembayaran';
+    if (t.status !== 'aktif' && !belumBayar) throw bad('Transaksi tidak aktif');
+    const b = await batalkan(t, cleanAlasan(t.jenis, req.body, true), 'petugas', s.nama);
+    await audit(id, s.nama, 'tx.cancel', { ...b, alasan: teksPembatalan(b), status: t.status });
+    stopWeighing(t.counter_id);
+    await publishTx(t.counter_id);
+    return { ok: true };
+  });
+
+  // Transaction type label (jual / beli; tukar tambah no longer offered) — can be corrected by staff at any time, audited.
+  app.post('/api/tx/:id/jenis', async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const t = await txForStaff(s, id);
+    const jenis = String((req.body as any)?.jenis ?? '');
+    if (!(JENIS_TX_PILIHAN as readonly string[]).includes(jenis)) throw bad('Jenis transaksi tidak dikenal');
+    // Beli has its own flow and items: switching to or from it only before anything was recorded.
+    if ((jenis === 'beli') !== (t.jenis === 'beli')) {
+      const n = await one(
+        'SELECT (SELECT count(*) FROM items WHERE tx_id = $1)::int + (SELECT count(*) FROM beli_items WHERE tx_id = $1)::int AS n',
+        [id],
+      );
+      if (t.status !== 'aktif' || t.step !== 'welcome' || n.n > 0) throw bad('Jenis beli hanya bisa diubah di tahap sambutan, sebelum ada item');
+      if (jenis === 'beli') {
+        const hj = hargaJual();
+        if (!hj) throw bad('Daftar harga jual belum tersedia');
+        await q('UPDATE transactions SET harga_jual = $1 WHERE id = $2', [JSON.stringify(hj), id]);
+      }
+    }
+    // Cek ⇄ jual share the check itself, so the customer may decide to sell after seeing the result:
+    // today's price is frozen at that moment. Once the sale went on (or the check is finished) it is fixed.
+    let baru: typeof TANPA_HARGA | null = null;
+    if ((jenis === 'cek') !== (t.jenis === 'cek')) {
+      if (t.status !== 'aktif' || (t.step !== 'welcome' && t.step !== 'cek')) throw bad('Jenis Cek Emas hanya bisa diubah sebelum pemeriksaan selesai');
+      if (jenis === 'cek' && !t.demo && !waNumber(t.customer.hp)) throw bad('Nomor WhatsApp pelanggan tidak valid — hasil Cek Emas dikirim ke sana');
+      baru = jenis === 'cek' ? TANPA_HARGA : await hargaCabang(t.branch_id, jenis === 'beli');
+      await q('UPDATE transactions SET harga_murni = $1, harga_tabel = $2 WHERE id = $3', [baru.hargaMurni, baru.hargaTabel && JSON.stringify(baru.hargaTabel), id]);
+    }
+    await q('UPDATE transactions SET jenis = $1 WHERE id = $2', [jenis, id]);
+    await audit(id, s.nama, 'tx.jenis', { from: t.jenis, to: jenis, hargaMurni: baru?.hargaMurni });
+    await publishTx(t.counter_id);
+    return { ok: true };
+  });
+
+  // Google Maps review: CS marks "diminta" when the link was sent/shown and "sudah" once the customer reviewed.
+  app.post('/api/tx/:id/google-review', async (req) => {
+    const s = staffOf(req);
+    // Recorded by the counter (CS asked the customer); other roles only read it in the history.
+    if (!['cs', 'admin', 'superadmin'].includes(s.role)) throw new HttpError(403, 'Status ulasan dicatat oleh CS');
+    const { id } = req.params as { id: string };
+    const t = await txForStaff(s, id);
+    const status = String((req.body as any)?.status ?? '') as GoogleReview;
+    if (!(status in GOOGLE_REVIEW_LABEL)) throw bad('Status ulasan tidak dikenal');
+    await q(
+      `UPDATE transactions SET google_review = $1,
+              google_review_requested_at = CASE WHEN $1 = 'belum' THEN NULL ELSE COALESCE(google_review_requested_at, now()) END,
+              google_reviewed_at = CASE WHEN $1 = 'sudah' THEN COALESCE(google_reviewed_at, now()) ELSE NULL END
+        WHERE id = $2`,
+      [status, id],
+    );
+    await audit(id, s.nama, 'review.google', { from: t.google_review, to: status });
+    await publishTx(t.counter_id);
+    return { ok: true };
+  });
+
+  app.post('/api/tx/:id/paid', { bodyLimit: 12 * 1024 * 1024 }, async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const t = await txForStaff(s, id);
+    if (t.status !== 'menunggu_pembayaran') throw bad('Transaksi belum siap dibayar');
+    const { bukti, metode, diterima } = (req.body ?? {}) as { bukti?: string; metode?: MetodeBayar; diterima?: number };
+    if (t.jenis === 'beli') {
+      // The customer pays Raja Emas: cash at the counter, or a transfer (proof required).
+      if (metode !== 'tunai' && metode !== 'transfer') throw bad('Pilih metode pembayaran');
+      if (metode === 'transfer' && !bukti) throw bad('Unggah bukti transfer dari pembeli');
+      const total = Number(t.total);
+      let uang: number | null = null;
+      if (metode === 'tunai' && diterima != null && diterima !== ('' as any)) {
+        uang = Math.round(Number(diterima));
+        if (!Number.isFinite(uang) || uang < total) throw bad('Uang tunai yang diterima kurang dari total');
+      }
+      const f = bukti ? decodeUpload(bukti, true) : null;
+      const p = f ? await saveFile('bukti', f.buf, f.ext) : null;
+      await q(
+        `UPDATE transactions SET status = 'dibayar', step = 'tanda_terima', paid_at = now(), paid_proof_path = $1,
+                pembayaran = $2, paid_by = $4, paid_by_nama = $5 WHERE id = $3 AND status = 'menunggu_pembayaran'`,
+        [p, JSON.stringify({ metode, diterima: uang }), id, s.sid, s.nama],
+      );
+      await audit(id, s.nama, 'tx.paid', { bukti: p, metode, total, diterima: uang });
+      await publishTx(t.counter_id);
+      return { ok: true };
+    }
+    await payout(t, s, bukti);
+    return { ok: true };
+  });
+
+  /**
+   * Sell flow: Raja Emas paid the seller (transfer with proof, or cash with optional photo). Only after the
+   * Head Store validated it. No receipt signature any more: paid = done, and the customer gets WhatsApp.
+   */
+}

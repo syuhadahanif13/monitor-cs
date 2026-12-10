@@ -1,0 +1,451 @@
+// Helpers shared by the route modules (sessions, access checks, uploads, bank check, …). Moved from routes.ts.
+import type { FastifyRequest } from 'fastify';
+import { onBackplane, publish } from '../backplane.ts';
+import {
+  BANK_CODES,
+  kadarAcuan,
+  wajibAir,
+  labelAcuan,
+  finalPhase,
+  phaseStarted,
+  hargaItem,
+  waPesan,
+  type WaKind,
+  waNumber,
+  type Phase,
+  type PriceTable,
+  type StepKey,
+  type Transaction,
+  type TxStatus,
+  ALASAN_LAINNYA,
+  alasanBatalFor,
+  type Pembatalan,
+  type TxJenis,
+  kurangSerial,
+} from '@rajaemas/shared';
+import { sendWhatsApp, waEnabled } from '../wa.ts';
+import { audit, one, pool, q } from '../db.ts';
+import { loginLockedMin, readStaffToken, sign, verify, type StaffSession } from '../auth.ts';
+import { loadTx } from '../txview.ts';
+import { saveFile, kompres } from '../storage.ts';
+import { publishTx } from '../realtime.ts';
+import { BankValError, checkAccount, listBanks, type BankCheck } from '../bankval.ts';
+import { env } from '../env.ts';
+import { branchTable, hargaApiEnabled } from '../harga.ts';
+
+export class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+export const bad = (msg: string) => new HttpError(400, msg);
+/** Who signed: kept with the document as audit trail (not shown publicly). */
+export const signer = (req: FastifyRequest) => ({ ip: req.ip, agent: String(req.headers['user-agent'] ?? '') });
+
+/** admin = admin cabang; superadmin = admin pusat, bisa pindah ke cabang mana pun. */
+export const isAdmin = (role: string) => role === 'admin' || role === 'superadmin';
+
+// ---------- Edge authentication ----------
+// Two kinds of edge token in the x-agent-token header:
+//  - the counter's own agent token (link / QR setup, one edge per counter), and
+//  - an edge login token "edl_…" (edge signed in with a staff account): it follows the counter of the
+//    customer tablet paired to that account, so CS app, tablet and edge of one account work together.
+export const isEdgeLogin = (t: string) => t.startsWith('edl_');
+/** Counter (and account) an edge token currently points to. Null counter = account has no tablet yet. */
+export async function edgeTarget(token: string): Promise<{ counterId: string | null; staff: { id: string; nama: string } | null } | null> {
+  if (!token) return null;
+  if (!isEdgeLogin(token)) {
+    const c = await one('SELECT id FROM counters WHERE agent_token = $1', [token]);
+    return c ? { counterId: c.id, staff: null } : null;
+  }
+  const r = await one(
+    `SELECT s.id, s.nama, s.active, t.counter_id FROM edge_logins e JOIN staff s ON s.id = e.staff_id
+       LEFT JOIN tablets t ON t.staff_id = s.id WHERE e.token = $1`,
+    [token],
+  );
+  if (!r || !r.active) return null;
+  return { counterId: r.counter_id ?? null, staff: { id: r.id, nama: r.nama } };
+}
+/** Edge sockets signed in per staff account — closed (they reconnect) when the account's tablet moves. */
+export const edgeSockets = new Map<string, Set<any>>();
+export function reconnectEdges(staffId: string | null | undefined, why: string) {
+  if (!staffId) return;
+  for (const ws of edgeSockets.get(staffId) ?? []) ws.close(4005, why);
+  publish({ t: 'edge_close', counterId: '-', staffId, why });
+}
+onBackplane((ev) => {
+  if (ev.t !== 'edge_close') return;
+  for (const ws of edgeSockets.get(String(ev.staffId)) ?? []) ws.close(4005, String(ev.why ?? 'reconnect'));
+});
+
+// Login brute-force guard: shared with the Antrian API's /staff/verify (auth.ts).
+export function loginCheck(login: string) {
+  const min = loginLockedMin(login);
+  if (min) throw new HttpError(429, `Terlalu banyak PIN salah — coba lagi dalam ${min} menit`);
+}
+
+export function staffOf(req: FastifyRequest): StaffSession {
+  const h = req.headers.authorization;
+  const s = readStaffToken(h?.startsWith('Bearer ') ? h.slice(7) : undefined);
+  if (!s) throw new HttpError(401, 'Sesi berakhir, silakan login ulang');
+  return s;
+}
+
+export async function counterForStaff(s: StaffSession, counterId: string) {
+  const c = await one('SELECT * FROM counters WHERE id = $1 AND branch_id = $2', [counterId, s.branchId]);
+  if (!c) throw new HttpError(404, 'Counter tidak ditemukan');
+  return c;
+}
+
+export async function txForStaff(s: StaffSession, txId: string) {
+  const t = await one('SELECT * FROM transactions WHERE id = $1 AND branch_id = $2', [txId, s.branchId]);
+  if (!t) throw new HttpError(404, 'Transaksi tidak ditemukan');
+  return t;
+}
+
+export async function itemForStaff(s: StaffSession, itemId: string) {
+  const it = await one(
+    `SELECT i.*, t.counter_id, t.status, t.step FROM items i JOIN transactions t ON t.id = i.tx_id
+      WHERE i.id = $1 AND t.branch_id = $2`,
+    [itemId, s.branchId],
+  );
+  if (!it) throw new HttpError(404, 'Item tidak ditemukan');
+  if (it.status !== 'aktif') throw bad('Transaksi sudah tidak aktif');
+  return it;
+}
+
+/** Counter untuk token tablet: token tablet milik akun CS (tablets.token) atau token tampilan counter (lama). */
+export async function counterForDisplay(token: string) {
+  if (!token) return null;
+  return (
+    (await one('SELECT c.* FROM tablets t JOIN counters c ON c.id = t.counter_id JOIN staff st ON st.id = t.staff_id WHERE t.token = $1 AND st.active', [token])) ??
+    (await one('SELECT * FROM counters WHERE display_token = $1', [token]))
+  );
+}
+
+export async function txForDisplay(token: string, allowed: TxStatus[] = ['aktif']) {
+  const c = await counterForDisplay(token);
+  if (!c) throw new HttpError(404, 'Tablet tidak dikenal');
+  if (!c.active_tx_id) throw bad('Belum ada transaksi aktif');
+  const tx = await loadTx(c.active_tx_id);
+  if (!tx || !allowed.includes(tx.status)) throw bad('Langkah ini tidak tersedia untuk transaksi ini');
+  return { counter: c, tx };
+}
+
+/** Accepts a base64 image/PDF from the browser; returns buffer + extension. */
+export function decodeUpload(b64: string, allowPdf: boolean): { buf: Buffer; ext: string; mime: string } {
+  const m = /^data:([\w/+.-]+);base64,(.+)$/.exec(b64 ?? '');
+  const buf = Buffer.from(m ? m[2] : String(b64 ?? ''), 'base64');
+  if (buf.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return { buf, ext: 'jpg', mime: 'image/jpeg' };
+  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { buf, ext: 'png', mime: 'image/png' };
+  if (allowPdf && buf.subarray(0, 5).toString() === '%PDF-') return { buf, ext: 'pdf', mime: 'application/pdf' };
+  throw bad(allowPdf ? 'File harus JPG, PNG, atau PDF' : 'File harus JPG atau PNG');
+}
+
+/** Keeps the full-resolution device-camera photo (folder mentah/, up to 4K, compressed JPEG, private). */
+export async function simpanMentah(
+  s: StaffSession,
+  img: { buf: Buffer; ext: string },
+  o: { counterId: string | null; txId?: string | null; itemId?: string | null; jenis: 'emas' | 'identitas'; phase?: string | null; ktpPath?: string | null },
+) {
+  const k = await kompres('mentah', img.buf, img.ext);
+  const path = await saveFile('mentah', k.buf, k.ext, true);
+  const r = await one(
+    `INSERT INTO foto_mentah (branch_id, counter_id, tx_id, item_id, jenis, phase, path, ktp_path, bytes, staff_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+    [s.branchId, o.counterId, o.txId ?? null, o.itemId ?? null, o.jenis, o.phase ?? null, path, o.ktpPath ?? null, k.buf.length, s.sid],
+  );
+  return r.id as string;
+}
+
+/**
+ * Full-resolution KTP photo, stored after the reading has started (or finished): when the transaction was
+ * already started with that KTP meanwhile, the photo is linked to it here.
+ */
+export async function simpanMentahKtp(s: StaffSession, img: { buf: Buffer; ext: string }, counterId: string, ktpPath: string) {
+  const id = await simpanMentah(s, img, { counterId, jenis: 'identitas', ktpPath });
+  await q(
+    `UPDATE foto_mentah f SET tx_id = t.id FROM transactions t
+      WHERE f.id = $1 AND f.tx_id IS NULL AND t.ktp_path = $2`,
+    [id, ktpPath],
+  );
+  return id;
+}
+
+export const idvRef =(id: string) => id + '|' + sign('idv:' + id);
+export function parseIdvRef(ref: string): string | null {
+  const i = ref.lastIndexOf('|');
+  if (i < 0) return null;
+  const id = ref.slice(0, i);
+  return verify('idv:' + id, ref.slice(i + 1)) ? id : null;
+}
+
+export const ktpRef = (path: string) => path + '|' + sign('ktp:' + path);
+export function parseKtpRef(ref: string): string | null {
+  const i = (ref ?? '').lastIndexOf('|');
+  if (i < 0) return null;
+  const path = ref.slice(0, i);
+  return verify('ktp:' + path, ref.slice(i + 1)) && path.startsWith('ktp/') ? path : null;
+}
+
+/** After the final signature: send nota & laporan links over WhatsApp (if a gateway is set). */
+/** Money paid out (jual), bars handed over (beli) or check finished (cek): the final WhatsApp may go out. */
+export const isFinal = (tx: Transaction) => tx.status === 'lunas' || tx.status === 'dicek' || (tx.jenis === 'beli' && tx.status === 'dibayar');
+
+/** Final message of a transaction: dana terkirim (jual), beli selesai (beli LM) or the result (Cek Emas). */
+export const finalKind = (tx: Transaction): WaKind => (tx.jenis === 'beli' ? 'beli_selesai' : tx.jenis === 'cek' ? 'hasil_cek' : 'dana_terkirim');
+
+/** Automatic WhatsApp (gateway configured, valid number). Final messages mark the nota as sent. */
+export async function autoWhatsApp(txId: string, kind?: WaKind) {
+  if (!waEnabled()) return;
+  const tx = await loadTx(txId);
+  const to = tx && waNumber(tx.customer.hp);
+  if (!tx || !to) return;
+  const k = kind ?? finalKind(tx);
+  const r = await sendWhatsApp(to, waPesan(k, tx, env.publicWebUrl));
+  if (r.ok) {
+    if (k === finalKind(tx)) await q('UPDATE transactions SET wa_sent_at = now() WHERE id = $1', [txId]);
+    await audit(txId, 'sistem', 'tx.whatsapp', { to, kind: k, refId: r.refId });
+  } else {
+    await audit(txId, 'sistem', 'tx.whatsapp_gagal', { to, kind: k, error: r.error });
+  }
+  await publishTx(tx.counter.id);
+}
+
+export const phaseCols = (p: Phase) => (p === 'awal' ? 'awal' : 'val');
+export const parsePhase = (v: unknown): Phase => {
+  if (v !== 'awal' && v !== 'validasi') throw bad('phase harus awal/validasi');
+  return v;
+};
+
+export async function nextTxNo(): Promise<string> {
+  const year = new Date().getFullYear();
+  const r = await one<{ last: number }>(
+    `INSERT INTO doc_sequences (year, last) VALUES ($1, 1)
+     ON CONFLICT (year) DO UPDATE SET last = doc_sequences.last + 1 RETURNING last`,
+    [year],
+  );
+  return `RE/${year}/${String(r!.last).padStart(5, '0')}`;
+}
+
+/** Cek Emas carries no price at all, so none can reach the tablet, the result page or WhatsApp. */
+export const TANPA_HARGA: { hargaMurni: number; hargaTabel: PriceTable | null } = { hargaMurni: 0, hargaTabel: null };
+
+/**
+ * Official price list of a branch, to freeze into a transaction. With api-harga configured there is no
+ * silent fallback to the old kadar x harga murni formula. `opsional`: beli LM does not need it.
+ */
+export async function hargaCabang(branchId: string, opsional = false): Promise<typeof TANPA_HARGA> {
+  const branch = await one('SELECT harga_murni, harga_wilayah_karat, harga_wilayah_beli FROM branches WHERE id = $1', [branchId]);
+  const hargaTabel = hargaApiEnabled() ? branchTable(branch) : null;
+  if (!opsional) {
+    if (hargaApiEnabled() && !hargaTabel) throw bad('Harga emas dari api-harga belum tersedia untuk wilayah cabang ini — cek koneksi server / pengaturan wilayah');
+    if (!hargaTabel && !branch.harga_murni) throw bad('Harga emas hari ini belum diatur admin');
+  }
+  return { hargaTabel, hargaMurni: hargaTabel ? hargaTabel.karat['K24*'] : (branch.harga_murni ?? 0) };
+}
+
+/** Why the transaction did not go through: a code from ALASAN_BATAL, and a note (required for "Lainnya"). */
+export function cleanAlasan(jenis: TxJenis, body: unknown, petugas: boolean) {
+  const b = (body ?? {}) as { alasanKode?: string; catatan?: string };
+  const a = alasanBatalFor(jenis, petugas).find((x) => x.kode === b.alasanKode);
+  if (!a) throw bad('Pilih alasan tidak jadi');
+  const catatan = String(b.catatan ?? '').replace(/\s+/g, ' ').trim().slice(0, 300) || null;
+  if (a.kode === ALASAN_LAINNYA && (catatan?.length ?? 0) < 3) throw bad('Tulis alasannya');
+  return { kode: a.kode, alasan: a.label, catatan };
+}
+
+/** Ends a transaction without a deal. Refused when its status changed in the meantime (e.g. just paid). */
+export async function batalkan(
+  t: { id: string; status: string },
+  a: { kode: string; alasan: string; catatan: string | null },
+  oleh: NonNullable<Pembatalan['oleh']>,
+  nama: string | null,
+) {
+  const r = await q(
+    `UPDATE transactions SET status = 'batal', completed_at = now(), batal_kode = $3, batal_alasan = $4, batal_catatan = $5, batal_oleh = $6, batal_nama = $7
+      WHERE id = $1 AND status = $2 RETURNING id`,
+    [t.id, t.status, a.kode, a.alasan, a.catatan, oleh, nama],
+  );
+  if (!r.length) throw bad('Status transaksi sudah berubah — muat ulang halaman');
+  await q('UPDATE beli_items SET aktif = false WHERE tx_id = $1', [t.id]); // serial numbers can be sold again
+  return { kode: a.kode, alasan: a.alasan, catatan: a.catatan };
+}
+
+export function stepGuard(tx: Transaction, to: StepKey) {
+  const need = (cond: boolean, msg: string) => {
+    if (!cond) throw bad(msg);
+  };
+  if (tx.jenis === 'beli') {
+    if (to === 'persetujuan') {
+      need(tx.beli.length > 0, 'Tambahkan minimal 1 keping logam mulia');
+      for (const b of tx.beli) need(!kurangSerial(b), `Keping ${b.no} (${b.nama}): nomor seri belum diisi`);
+    }
+    if (to === 'pembayaran' || to === 'tanda_terima' || to === 'selesai')
+      throw bad('Tahap ini berjalan otomatis: pembeli menandatangani persetujuan → pembayaran dicatat → pembeli menandatangani serah terima');
+    return;
+  }
+  const cek = tx.jenis === 'cek';
+  if (to === 'persetujuan' || (cek && to === 'selesai')) {
+    need(tx.items.length > 0, 'Tambahkan minimal 1 item');
+    for (const it of tx.items) {
+      need(it.awal.berat != null, `Item ${it.no}: berat belum ditetapkan`);
+      need(it.awal.xrf.length > 0 || !!it.awal.airs?.length, `Item ${it.no}: belum ada hasil XRF / timbangan air`);
+      if (!tx.demo) need(!wajibAir(it.jenis) || !!it.awal.airs?.length, `Item ${it.no}: ${it.jenis} (barang solid) wajib diuji timbangan air`);
+      need(kadarAcuan(it.awal) != null, `Item ${it.no}: pilih pengukuran yang dipakai untuk ${cek ? 'hasil' : 'harga'} (${labelAcuan(it.awal)})`);
+      if (cek) continue; // no price in Cek Emas
+      const h = hargaItem(tx, it, it.awal);
+      need(h.perGram != null, `Item ${it.no}: belum ada harga (${h.kelas ?? 'kadar di bawah kelas K5 di daftar harga'})`);
+    }
+  }
+  if (cek) return;
+  if (to === 'validasi') need(!!tx.approvedAt, 'Pelanggan belum menyetujui estimasi');
+  if (to === 'tinjau') {
+    // Validasi = CS confirms the first check. Re-measuring is optional, but once started it must be complete,
+    // or the final price would silently fall back to the first check.
+    for (const it of tx.items) {
+      const v = it.validasi;
+      if (phaseStarted(v)) {
+        need(v.berat != null, `Item ${it.no}: berat validasi belum ditetapkan — lengkapi pengukuran ulang`);
+        need(v.xrf.length > 0 || !!v.airs?.length, `Item ${it.no}: XRF / timbangan air validasi belum ada — lengkapi pengukuran ulang`);
+      }
+      const p = finalPhase(it);
+      need(kadarAcuan(p) != null, `Item ${it.no}: pilih pengukuran yang dipakai untuk harga (${labelAcuan(p)})`);
+      const h = hargaItem(tx, it, p);
+      need(h.perGram != null, `Item ${it.no}: belum ada harga (${h.kelas ?? 'kadar di bawah kelas K5 di daftar harga'})`);
+    }
+  }
+  if (to === 'headstore' || to === 'pembayaran' || to === 'tanda_terima' || to === 'selesai')
+    throw bad('Tahap ini berjalan otomatis: BAST ditandatangani → Head Store memvalidasi → Finance membayar');
+}
+
+// ---------- Payout account check (api.co.id Bank Validation) ----------
+// Last check per transaction, so finalize does not pay for the same account twice.
+export type BankCheckEntry = { key: string; result: BankCheck | null; err: BankValError | null; at: number; tries: number; timeouts: number };
+export const bankChecks = new Map<string, BankCheckEntry>();
+export const BANK_CHECK_MAX = 6; // per transaction — stops guessing account numbers on a public tablet
+
+export async function resolveBankCode(bank: string, bankCode?: string): Promise<string> {
+  const known = BANK_CODES[bank];
+  if (known) return known;
+  const code = String(bankCode ?? '').trim();
+  if (!code) throw bad('Pilih bank dari daftar');
+  const list = await listBanks().catch(() => []);
+  if (list.length && !list.some((b) => b.code === code)) throw bad('Bank tidak dikenal');
+  return code;
+}
+
+/** Checks the account against the KTP name; result null + err = no verdict from the service. */
+export async function bankCheckFor(txId: string, bankCode: string, norek: string, name: string): Promise<BankCheckEntry> {
+  const key = `${bankCode}|${norek}`;
+  const prev = bankChecks.get(txId);
+  if (prev && prev.key === key && Date.now() - prev.at < 30 * 60_000 && prev.result) return prev;
+  const tries = (prev?.tries ?? 0) + 1;
+  if (tries > BANK_CHECK_MAX) throw bad('Terlalu banyak percobaan cek rekening — minta bantuan petugas');
+  let entry: BankCheckEntry;
+  try {
+    entry = { key, result: await checkAccount({ bankCode, norek, name }), err: null, at: Date.now(), tries, timeouts: prev?.timeouts ?? 0 };
+  } catch (e) {
+    if (!(e instanceof BankValError)) throw e;
+    entry = { key, result: null, err: e, at: Date.now(), tries, timeouts: (prev?.timeouts ?? 0) + (e.status === 504 ? 1 : 0) };
+  }
+  bankChecks.set(txId, entry);
+  return entry;
+}
+
+/** The bank did not answer (often a wrong account number): ask to re-check, accept unchecked only after 2 tries. */
+export const needsRecheck = (c: BankCheckEntry) => !c.result && c.err?.status === 504 && c.timeouts < 2;
+export const NO_ANSWER = 'Bank tidak menjawab untuk rekening ini — periksa kembali nomor rekening dan banknya, lalu tekan Cek rekening lagi.';
+
+export const MISMATCH = (nama: string) =>
+  `Nama pemilik rekening tidak cocok dengan nama di KTP (${nama}). Dana hanya bisa ditransfer ke rekening atas nama Anda sendiri — periksa nomor rekening dan banknya, atau pilih tunai.`;
+
+
+export const adminOf = (req: FastifyRequest) => {
+  const s = staffOf(req);
+  if (!isAdmin(s.role)) throw new HttpError(403, 'Khusus admin');
+  return s;
+};
+
+// Admin pusat only: a key can read NIK and phone numbers of every branch.
+export const pusatOf = async (req: FastifyRequest) => {
+  const s = adminOf(req);
+  const me = await one('SELECT role, active FROM staff WHERE id = $1', [s.sid]);
+  if (!me?.active || me.role !== 'superadmin') throw new HttpError(403, 'Khusus admin pusat');
+  return s;
+};
+
+export const simpanGrup = async (id: string | null, body: any, oleh: string) => {
+  const nama = String(body?.nama ?? '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  if (nama.length < 2) throw bad('Nama grup wajib');
+  const ids: string[] = Array.isArray(body?.cabang) ? [...new Set<string>(body.cabang.map(String))] : [];
+  if (ids.some((x) => !/^[0-9a-f-]{36}$/.test(x))) throw bad('Cabang tidak dikenal');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    if ((await client.query('SELECT 1 FROM finance_grup WHERE lower(nama) = lower($1) AND id IS DISTINCT FROM $2', [nama, id])).rowCount)
+      throw bad('Nama grup sudah dipakai');
+    const gid: string = id
+      ? (await client.query('UPDATE finance_grup SET nama = $2 WHERE id = $1 RETURNING id', [id, nama])).rows[0]?.id
+      : (await client.query('INSERT INTO finance_grup (nama) VALUES ($1) RETURNING id', [nama])).rows[0].id;
+    if (!gid) throw new HttpError(404, 'Grup tidak ditemukan');
+    if (ids.length && (await client.query('SELECT count(*)::int AS n FROM branches WHERE id = ANY($1)', [ids])).rows[0].n !== ids.length)
+      throw bad('Cabang tidak dikenal');
+    // A branch belongs to one group at most: picking it here moves it out of its old group.
+    const pindah = (await client.query(
+      `SELECT b.nama AS cabang, g.nama AS grup FROM finance_grup_cabang c JOIN branches b ON b.id = c.branch_id JOIN finance_grup g ON g.id = c.grup_id
+        WHERE c.branch_id = ANY($1) AND c.grup_id <> $2`,
+      [ids, gid],
+    )).rows;
+    await client.query('DELETE FROM finance_grup_cabang WHERE grup_id = $1 OR branch_id = ANY($2)', [gid, ids]);
+    if (ids.length) await client.query('INSERT INTO finance_grup_cabang (branch_id, grup_id) SELECT unnest($1::uuid[]), $2', [ids, gid]);
+    await client.query('COMMIT');
+    await audit(null, oleh, id ? 'finance_grup.ubah' : 'finance_grup.buat', { id: gid, nama, cabang: ids.length, pindah });
+    return { id: gid, pindah };
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+};
+
+export async function payout(t: any, s: StaffSession, bukti?: string) {
+  const by = s.role === 'finance' ? `${s.nama} (finance)` : s.nama;
+  const cash = t.pembayaran?.metode === 'tunai';
+  if (!cash && !bukti) throw bad('Unggah bukti transfer');
+  const file = bukti ? decodeUpload(bukti, true) : null;
+  const buktiPath = file ? await saveFile('bukti', file.buf, file.ext) : null;
+  const r = await q(
+    `UPDATE transactions SET status = 'lunas', step = 'selesai', paid_at = now(), completed_at = now(), paid_proof_path = $1,
+            paid_by = $3, paid_by_nama = $4
+      WHERE id = $2 AND status = 'menunggu_pembayaran' RETURNING id`,
+    [buktiPath, t.id, s.sid, s.nama],
+  );
+  if (!r.length) throw bad('Transaksi tidak sedang menunggu pembayaran');
+  await audit(t.id, by, 'tx.paid', { bukti: buktiPath, metode: cash ? 'tunai' : 'transfer', oleh: s.nama, role: s.role });
+  await publishTx(t.counter_id);
+  void autoWhatsApp(t.id);
+}
+
+export const cakupanFinance = async (s: StaffSession) => {
+  if (s.role !== 'finance') return { grup: null, cabang: null as string[] | null, dipegangGrup: 0 };
+  const g = await one(
+    `SELECT g.id, g.nama, COALESCE(array_agg(c.branch_id) FILTER (WHERE c.branch_id IS NOT NULL), '{}') AS cabang
+       FROM staff s JOIN finance_grup g ON g.id = s.finance_grup_id LEFT JOIN finance_grup_cabang c ON c.grup_id = g.id
+      WHERE s.id = $1 GROUP BY g.id`,
+    [s.sid],
+  );
+  if (g) return { grup: { id: g.id as string, nama: g.nama as string }, cabang: g.cabang as string[], dipegangGrup: 0 };
+  const r = await one(
+    `WITH dipegang AS (
+       SELECT c.branch_id FROM finance_grup_cabang c
+        WHERE EXISTS (SELECT 1 FROM staff f WHERE f.finance_grup_id = c.grup_id AND f.role = 'finance' AND f.active))
+     SELECT COALESCE(array_agg(b.id) FILTER (WHERE b.id NOT IN (SELECT branch_id FROM dipegang)), '{}') AS cabang,
+            (SELECT count(*)::int FROM dipegang) AS n
+       FROM branches b`,
+  );
+  return { grup: null, cabang: r.n ? (r.cabang as string[]) : null, dipegangGrup: r.n as number };
+};
+
+export const phaseOpen = (step: string, phase: Phase) => (phase === 'awal' ? step === 'welcome' || step === 'cek' : step === 'validasi');

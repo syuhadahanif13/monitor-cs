@@ -1,0 +1,127 @@
+// WebSocket: konsol, tablet, layar, dan edge.
+import type { FastifyInstance } from 'fastify';
+import { audit, one, q } from '../db.ts';
+import { checkPin, loginFailed, loginOk, randomToken, readStaffToken } from '../auth.ts';
+import { checkReading, saveReading, type TruexReading } from '../xrfdevice.ts';
+import { publishUnassigned, joinAgent, joinClient, joinDeviceCam, touchXrfRun } from '../realtime.ts';
+import { HttpError, bad, counterForDisplay, edgeSockets, edgeTarget, isEdgeLogin, loginCheck } from './bersama.ts';
+
+export async function websocketRoutes(app: FastifyInstance) {
+  // ---------- WebSockets ----------
+  app.get('/ws/staff', { websocket: true }, async (ws, req) => {
+    const { token, counter } = req.query as { token: string; counter: string };
+    const s = readStaffToken(token);
+    const c = s && (await one('SELECT id FROM counters WHERE id = $1 AND branch_id = $2', [counter, s.branchId]));
+    if (!c) return ws.close(4001, 'unauthorized');
+    await joinClient(c.id, ws, 'staff');
+  });
+
+  app.get('/ws/display', { websocket: true }, async (ws, req) => {
+    const { token } = req.query as { token: string };
+    const c = await counterForDisplay(String(token ?? ''));
+    if (!c) return ws.close(4001, 'unauthorized');
+    await joinClient(c.id, ws, 'display');
+  });
+
+  // Browser device camera (laptop/tablet webcam) as frame source; staff login required.
+  app.get('/ws/devicecam', { websocket: true }, async (ws, req) => {
+    const { token, counter } = req.query as { token: string; counter: string };
+    const s = readStaffToken(token);
+    const c = s && (await one('SELECT id FROM counters WHERE id = $1 AND branch_id = $2', [counter, s.branchId]));
+    if (!c) return ws.close(4001, 'unauthorized');
+    if (ws.readyState !== ws.OPEN) return;
+    joinDeviceCam(c.id, ws);
+  });
+
+  // Edge sign-in with a staff account → its own token (edl_…). Called by the edge app on the device.
+  app.post('/api/edge/login', async (req) => {
+    const b = (req.body ?? {}) as { username?: string; pin?: string; host?: string };
+    const login = String(b.username ?? '').trim().toLowerCase();
+    loginCheck(login); // same lockout as the staff login (shared counter per account)
+    const s = await one('SELECT * FROM staff WHERE username = $1 OR (email IS NOT NULL AND lower(email) = $1) ORDER BY username = $1 DESC LIMIT 1', [login]);
+    if (!s || !s.pin_hash || !checkPin(String(b.pin ?? ''), s.pin_hash)) {
+      loginFailed(login);
+      throw new HttpError(401, 'Username atau PIN/password salah');
+    }
+    loginOk(login);
+    if (!s.active) throw new HttpError(401, 'Akun nonaktif — hubungi admin');
+    const token = 'edl_' + randomToken(24);
+    const host = String(b.host ?? '').slice(0, 80) || null;
+    await q('INSERT INTO edge_logins (token, staff_id, host) VALUES ($1,$2,$3)', [token, s.id, host]);
+    const t = await one(
+      'SELECT c.nama, b.nama AS branch FROM tablets t JOIN counters c ON c.id = t.counter_id JOIN branches b ON b.id = c.branch_id WHERE t.staff_id = $1',
+      [s.id],
+    );
+    await audit(null, s.nama, 'edge.login', { host });
+    return { token, staff: { nama: s.nama, username: s.username }, counter: t ? { nama: t.nama, branch: t.branch } : null };
+  });
+
+  app.post('/api/edge/logout', async (req) => {
+    const token = String(req.headers['x-agent-token'] ?? '');
+    if (!isEdgeLogin(token)) return { ok: true };
+    const r = await one('DELETE FROM edge_logins WHERE token = $1 RETURNING staff_id', [token]);
+    if (r) {
+      const st = await one('SELECT nama FROM staff WHERE id = $1', [r.staff_id]);
+      await audit(null, st?.nama ?? 'edge', 'edge.logout', {});
+    }
+    return { ok: true };
+  });
+
+  // Tablet edge → hasil ukur alat XRF TrueX (satu pembacaan per kiriman, foto opsional).
+  // Satu-satunya jalur data alat ke server; otentikasi = token agent counter (header).
+  app.post('/api/agent/xrf-readings', { bodyLimit: 8 * 1024 * 1024 }, async (req) => {
+    const tgt = await edgeTarget(String(req.headers['x-agent-token'] ?? ''));
+    if (!tgt) throw new HttpError(401, 'Token agent tidak valid');
+    if (!tgt.counterId) throw new HttpError(409, 'Akun edge ini belum memasang tablet pelanggan di counter mana pun');
+    const c = { id: tgt.counterId };
+    const b = (req.body ?? {}) as { reading?: unknown; photo?: string; photoType?: string };
+    const why = checkReading(b.reading);
+    if (why) throw bad(`Pembacaan XRF ditolak: ${why}`);
+    let photo: { buf: Buffer; ext: string } | undefined;
+    if (typeof b.photo === 'string' && b.photo.length) {
+      const buf = Buffer.from(b.photo, 'base64');
+      const png = buf.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      const jpg = buf[0] === 0xff && buf[1] === 0xd8;
+      if (!png && !jpg) throw bad('Foto XRF harus PNG atau JPEG');
+      photo = { buf, ext: png ? 'png' : 'jpg' };
+    }
+    const r = await saveReading(b.reading as TruexReading, c.id, photo);
+    if (r.created) await audit(null, 'tablet-edge', 'xrf_device.received', { readingNo: (b.reading as TruexReading).readingNo });
+    if (r.created) touchXrfRun(c.id);
+    await publishUnassigned(c.id);
+    return { ok: true, id: r.id, created: r.created };
+  });
+
+  app.get('/ws/agent', { websocket: true }, async (ws, req) => {
+    const token = String(req.headers['x-agent-token'] ?? '');
+    const tgt = await edgeTarget(token);
+    if (!tgt) return ws.close(4001, 'unauthorized');
+    // The token lookup is async: a socket that closed meanwhile must not replace a newer one.
+    if (ws.readyState !== ws.OPEN) return;
+    if (tgt.staff) {
+      // Signed-in edge: remember it per account so it can follow the account's tablet.
+      const set = edgeSockets.get(tgt.staff.id) ?? new Set();
+      set.add(ws);
+      edgeSockets.set(tgt.staff.id, set);
+      ws.on('close', () => {
+        set.delete(ws);
+        if (!set.size) edgeSockets.delete(tgt.staff!.id);
+      });
+      void q('UPDATE edge_logins SET last_seen_at = now() WHERE token = $1', [token]);
+    }
+    const c = tgt.counterId
+      ? await one('SELECT c.id, c.nama, b.nama AS branch FROM counters c JOIN branches b ON b.id = c.branch_id WHERE c.id = $1', [tgt.counterId])
+      : null;
+    ws.send(
+      JSON.stringify({
+        type: 'edge_assign',
+        account: tgt.staff ? { nama: tgt.staff.nama } : null,
+        counter: c ? { id: c.id, nama: c.nama, branch: c.branch } : null,
+        reason: c ? null : 'Akun ini belum memasang tablet pelanggan. Pasang tablet (QR atau login) — edge langsung tersambung ke counter yang sama.',
+      }),
+    );
+    if (!c) return; // waits; reconnected as soon as the account pairs a tablet
+    app.log.info(`agent online: ${c.nama}${tgt.staff ? ` (akun ${tgt.staff.nama})` : ''}`);
+    joinAgent(c.id, ws);
+  });
+}

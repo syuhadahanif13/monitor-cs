@@ -1,0 +1,124 @@
+// Head Store: validasi transaksi jual cabangnya sebelum Finance membayar.
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { ALASAN_HEAD_STORE } from '@rajaemas/shared';
+import { audit, one, q } from '../db.ts';
+import { type StaffSession } from '../auth.ts';
+import { loadTx } from '../txview.ts';
+import { saveFile } from '../storage.ts';
+import { publishTx } from '../realtime.ts';
+import { HttpError, autoWhatsApp, bad, batalkan, decodeUpload, isAdmin, staffOf } from './bersama.ts';
+
+export async function headStoreRoutes(app: FastifyInstance) {
+  // ---------- Head Store: validates each sell transaction of its branch before Finance pays ----------
+  // After the customer signs the BAST the transaction waits here (menunggu_validasi). Validasi → Finance
+  // (transfer) or CS (cash) pays; the customer's tablet says the money is on its way. Tolak → batal.
+  const headStoreOf = (req: FastifyRequest) => {
+    const s = staffOf(req);
+    if (s.role !== 'headstore' && !isAdmin(s.role)) throw new HttpError(403, 'Khusus Head Store');
+    return s;
+  };
+  const hsTx = async (s: StaffSession, id: string) => {
+    const t = /^[0-9a-f-]{36}$/.test(id) ? await one('SELECT * FROM transactions WHERE id = $1 AND branch_id = $2', [id, s.branchId]) : null;
+    if (!t || t.jenis === 'beli') throw new HttpError(404, 'Transaksi tidak ditemukan');
+    return t;
+  };
+
+  app.get('/api/headstore/tx', async (req) => {
+    const s = headStoreOf(req);
+    const f = req.query as { tab?: string; q?: string; demo?: string };
+    const tab = ['perlu', 'divalidasi', 'ditolak'].includes(f.tab ?? '') ? f.tab! : 'perlu';
+    // Waiting requests always show, demo ones too (labelled DEMO): a demo account at this branch is waiting for them.
+    const demo = tab === 'perlu' || f.demo === '1';
+    const where =
+      tab === 'perlu'
+        ? "t.status = 'menunggu_validasi'"
+        : tab === 'divalidasi'
+          ? 't.hs_validated_at IS NOT NULL'
+          : "t.status = 'batal' AND EXISTS (SELECT 1 FROM audit_log a WHERE a.tx_id = t.id AND a.action = 'hs.tolak')";
+    const rows = await q(
+      `SELECT t.id, t.no, t.status, t.total, t.bank, t.pembayaran, t.demo, t.created_at, t.hs_validated_at, t.hs_validated_nama, t.paid_at,
+              t.customer->>'nama' AS nama, c.nama AS counter, st.nama AS staff,
+              (SELECT d.signed_at FROM documents d WHERE d.tx_id = t.id AND d.kind = 'persetujuan') AS signed_at,
+              (SELECT count(*) FROM items i WHERE i.tx_id = t.id)::int AS n_item
+         FROM transactions t JOIN counters c ON c.id = t.counter_id JOIN staff st ON st.id = t.staff_id
+        WHERE t.branch_id = $1 AND t.jenis <> 'beli' AND ${where} AND ($3 OR NOT t.demo)
+          AND ($2::text IS NULL OR t.no ILIKE '%' || $2 || '%' OR t.customer->>'nama' ILIKE '%' || $2 || '%')
+        ORDER BY ${tab === 'perlu' ? 't.created_at ASC' : 'COALESCE(t.hs_validated_at, t.completed_at, t.created_at) DESC'} LIMIT 200`,
+      [s.branchId, f.q?.trim() || null, demo],
+    );
+    const perlu = await one(
+      `SELECT count(*)::int AS n, COALESCE(sum(total), 0)::bigint AS total FROM transactions
+        WHERE branch_id = $1 AND jenis <> 'beli' AND status = 'menunggu_validasi'`,
+      [s.branchId],
+    );
+    return { tab, perlu: { n: perlu.n, total: Number(perlu.total) }, rows: rows.map((r) => ({ ...r, total: Number(r.total) })) };
+  });
+
+  app.get('/api/headstore/tx/:id', async (req) => {
+    const s = headStoreOf(req);
+    const t = await hsTx(s, (req.params as { id: string }).id);
+    const tx = await loadTx(t.id);
+    // Rejected by the Head Store: who, when and why (from the audit log)
+    const tolak = await one(`SELECT actor, data, at FROM audit_log WHERE tx_id = $1 AND action = 'hs.tolak' ORDER BY at DESC LIMIT 1`, [t.id]);
+    return { ...tx, penolakan: tolak ? { alasan: tolak.data?.alasan ?? null, oleh: String(tolak.actor).replace(/ \(Head Store\)$/, ''), at: tolak.at.toISOString() } : null };
+  });
+
+  app.post('/api/headstore/tx/:id/validasi', async (req) => {
+    const s = headStoreOf(req);
+    const t = await hsTx(s, (req.params as { id: string }).id);
+    if (t.status !== 'menunggu_validasi') throw bad('Transaksi tidak sedang menunggu validasi Head Store');
+    // Nota signatures in order: customer → CS → Head Store.
+    if (!t.cs_ttd_path && !t.demo) throw bad('CS belum menandatangani nota — minta CS menandatangani di konsol dulu');
+    const ttd = (req.body as any)?.ttd;
+    if (!ttd && !t.demo) throw bad('Tanda tangan Head Store wajib diisi');
+    const ttdPath = ttd ? await saveFile('ttd', decodeUpload(ttd, false).buf, 'png') : null;
+    const catatan = String((req.body as any)?.catatan ?? '').trim().slice(0, 300) || null;
+    const r = await q(
+      `UPDATE transactions SET status = 'menunggu_pembayaran', step = 'pembayaran', hs_validated_at = now(), hs_validated_by = $2,
+              hs_validated_nama = $3, hs_catatan = $4, hs_ttd_path = $5
+        WHERE id = $1 AND status = 'menunggu_validasi' RETURNING id`,
+      [t.id, s.sid, s.nama, catatan, ttdPath],
+    );
+    if (!r.length) throw bad('Transaksi tidak sedang menunggu validasi Head Store');
+    await audit(t.id, `${s.nama} (Head Store)`, 'hs.validasi', { catatan, total: Number(t.total), metode: t.pembayaran?.metode ?? null });
+    await publishTx(t.counter_id);
+    // transfer: the customer may leave — tell them the money is on its way (the tablet promises it)
+    if (t.pembayaran?.metode !== 'tunai') void autoWhatsApp(t.id, 'dana_diproses');
+    return { ok: true };
+  });
+
+  // Void a transaction that was already paid out (or paid in, for beli). Money already moved, so the status stays;
+  // nota, letters and the CRM API say it is no longer valid. Head Store of the branch or admin, with a reason.
+  app.post('/api/headstore/tx/:id/invalidasi', async (req) => {
+    const s = headStoreOf(req);
+    const t = /^[0-9a-f-]{36}$/.test((req.params as { id: string }).id)
+      ? await one('SELECT * FROM transactions WHERE id = $1 AND branch_id = $2', [(req.params as { id: string }).id, s.branchId])
+      : null;
+    if (!t) throw new HttpError(404, 'Transaksi tidak ditemukan');
+    if (t.invalid_at) throw bad('Transaksi sudah diinvalidasi');
+    if (!['dibayar', 'lunas'].includes(t.status))
+      throw bad(t.status === 'batal' ? 'Transaksi sudah batal' : 'Transaksi belum selesai — batalkan lewat Tidak jadi / Tolak, bukan invalidasi');
+    const alasan = String((req.body as any)?.alasan ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    if (alasan.length < 10) throw bad('Tulis alasan invalidasi (minimal 10 huruf)');
+    const r = await q(
+      `UPDATE transactions SET invalid_at = now(), invalid_alasan = $2, invalid_nama = $3 WHERE id = $1 AND invalid_at IS NULL RETURNING id`,
+      [t.id, alasan, s.nama],
+    );
+    if (!r.length) throw bad('Transaksi sudah diinvalidasi');
+    await audit(t.id, `${s.nama} (${s.role === 'headstore' ? 'Head Store' : 'admin'})`, 'tx.invalidasi', { alasan, status: t.status, total: Number(t.total ?? 0) });
+    await publishTx(t.counter_id);
+    return { ok: true };
+  });
+
+  app.post('/api/headstore/tx/:id/tolak', async (req) => {
+    const s = headStoreOf(req);
+    const t = await hsTx(s, (req.params as { id: string }).id);
+    if (t.status !== 'menunggu_validasi') throw bad('Transaksi tidak sedang menunggu validasi Head Store');
+    const alasan = String((req.body as any)?.alasan ?? '').trim().slice(0, 300);
+    if (alasan.length < 5) throw bad('Tulis alasan penolakan');
+    await batalkan(t, { ...ALASAN_HEAD_STORE, alasan: ALASAN_HEAD_STORE.label, catatan: alasan }, 'head_store', s.nama);
+    await audit(t.id, `${s.nama} (Head Store)`, 'hs.tolak', { alasan });
+    await publishTx(t.counter_id);
+    return { ok: true };
+  });
+}

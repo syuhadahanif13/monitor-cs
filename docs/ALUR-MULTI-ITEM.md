@@ -82,4 +82,4 @@ diukur ulang harus dilengkapi berat dan kadarnya. Item yang tidak diukur ulang m
 
 ---
 Aturan di kode: `itemSelesai` dan `XRF_POINTS` di `packages/shared/src/index.ts` (dipakai konsol, label status, dan tablet),
-`stepGuard` di `apps/server/src/routes.ts`.
+`stepGuard` di `apps/server/src/routes/bersama.ts`.

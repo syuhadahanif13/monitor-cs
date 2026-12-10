@@ -1,0 +1,115 @@
+// Dokumen publik: nota, surat, laporan, hasil (tautan bertanda tangan).
+import type { FastifyInstance } from 'fastify';
+import { hasNota } from '@rajaemas/shared';
+import { dialStatus, dialStatusSah } from '../wa.ts';
+import { audit, one } from '../db.ts';
+import { parseNotaSlug, parseReportSlug } from '../auth.ts';
+import { loadTx } from '../txview.ts';
+import { readStored } from '../storage.ts';
+import { publishTx } from '../realtime.ts';
+import { env } from '../env.ts';
+import { kuotaMeterai, meteraiEnabled, ulangiMeterai, webhookMeterai, webhookSah } from '../meterai.ts';
+import { loadDocument, parseDocSlug } from '../documents.ts';
+import { HttpError, bad, isAdmin, staffOf, txForStaff } from './bersama.ts';
+
+export async function publikRoutes(app: FastifyInstance) {
+  // ---------- Public documents ----------
+  app.get('/api/public/laporan/:slug', async (req) => {
+    const { slug } = req.params as { slug: string };
+    const itemId = parseReportSlug(slug);
+    if (!itemId) throw new HttpError(404, 'Laporan tidak ditemukan');
+    const it = await one('SELECT tx_id FROM items WHERE id = $1', [itemId]);
+    if (!it) throw new HttpError(404, 'Laporan tidak ditemukan');
+    const tx = (await loadTx(it.tx_id))!;
+    const item = tx.items.find((x) => x.id === itemId)!;
+    return {
+      item,
+      tx: { no: tx.no, branch: tx.branch, staff: tx.staff, status: tx.status, createdAt: tx.createdAt },
+    };
+  });
+
+  app.get('/api/public/dokumen/:slug', async (req) => {
+    const id = parseDocSlug((req.params as { slug: string }).slug);
+    const d = id ? await loadDocument(id) : null;
+    if (!d) throw new HttpError(404, 'Dokumen tidak ditemukan');
+    return d;
+  });
+
+  // The letter with its e-meterai (PDF from ezMeterai, unchanged: the stamp is a digital signature over the file).
+  app.get('/api/public/dokumen/:slug/pdf', async (req, reply) => {
+    const id = parseDocSlug((req.params as { slug: string }).slug);
+    const m = id ? await one('SELECT m.pdf_path, d.no FROM meterai m JOIN documents d ON d.id = m.doc_id WHERE m.doc_id = $1', [id]) : null;
+    if (!m?.pdf_path) throw new HttpError(404, 'Surat bermeterai belum tersedia');
+    const buf = await readStored(m.pdf_path);
+    return reply
+      .type('application/pdf')
+      .header('cache-control', 'private, no-store')
+      .header('content-disposition', `inline; filename="${m.no.replace(/[^A-Za-z0-9]+/g, '-')}.pdf"`)
+      .send(buf);
+  });
+
+  // ezMeterai → us: a letter is finished (or failed). Token from ezMeterai's integration page.
+  app.post('/api/webhooks/ezmeterai', async (req) => {
+    if (!webhookSah(req.headers['webhook-token'])) throw new HttpError(401, 'Webhook token salah');
+    await webhookMeterai((req.body as { external_id?: unknown } | null)?.external_id);
+    return { ok: true };
+  });
+
+  // Dial by ACS → us: delivery status of a WhatsApp message.
+  app.post('/api/webhooks/dial/:token', async (req) => {
+    if (!dialStatusSah((req.params as { token: string }).token)) throw new HttpError(401, 'Token salah');
+    const counterId = await dialStatus(req.body);
+    if (counterId) await publishTx(counterId);
+    return { ok: true };
+  });
+
+  app.post('/api/tx/:id/meterai', async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    await txForStaff(s, id);
+    const tx = await loadTx(id);
+    if (!tx) throw new HttpError(404, 'Transaksi tidak ditemukan');
+    await ulangiMeterai(tx).catch((e) => {
+      throw bad(e.message);
+    });
+    await audit(id, s.nama, 'doc.meterai.ulang');
+    return { ok: true };
+  });
+
+  app.get('/api/admin/meterai', async (req) => {
+    const s = staffOf(req);
+    if (!isAdmin(s.role)) throw new HttpError(403, 'Khusus admin');
+    const n = await one<{ antre: number; gagal: number; selesai: number }>(
+      `SELECT count(*) FILTER (WHERE status IN ('antre','proses'))::int AS antre, count(*) FILTER (WHERE status = 'gagal')::int AS gagal,
+              count(*) FILTER (WHERE status = 'selesai')::int AS selesai FROM meterai`,
+    );
+    const base = { aktif: meteraiEnabled(), webhook: !!env.ezMeteraiWebhookToken, webhookUrl: env.publicWebUrl + '/api/webhooks/ezmeterai', ...n };
+    if (!base.aktif) return { ...base, kuota: null, error: null };
+    try {
+      return { ...base, kuota: await kuotaMeterai(), error: null };
+    } catch (e: any) {
+      return { ...base, kuota: null, error: e.message as string };
+    }
+  });
+
+  app.get('/api/public/nota/:slug', async (req) => {
+    const { slug } = req.params as { slug: string };
+    const id = parseNotaSlug(slug);
+    const tx = id ? await loadTx(id) : null;
+    if (!tx || !hasNota(tx.status)) throw new HttpError(404, 'Nota tidak ditemukan');
+    // For the nota's notes 7 & 8 (ownership and origin of the gold) and its letterhead.
+    const [own, br] = await Promise.all([
+      one(`SELECT content->'kepemilikan' AS k FROM documents WHERE tx_id = $1 AND kind = 'kepemilikan'`, [tx.id]),
+      one('SELECT telepon FROM branches WHERE id = $1', [tx.branch.id]),
+    ]);
+    return { ...tx, kepemilikan: own?.k ?? null, branchTelepon: br?.telepon ?? null };
+  });
+
+  // Cek Emas result: only what the page shows (no identity number, phone or address).
+  app.get('/api/public/hasil/:slug', async (req) => {
+    const id = parseNotaSlug((req.params as { slug: string }).slug);
+    const tx = id ? await loadTx(id) : null;
+    if (!tx?.hasilUrl) throw new HttpError(404, 'Hasil cek tidak ditemukan');
+    return { no: tx.no, nama: tx.customer.nama, branch: { nama: tx.branch.nama, alamat: tx.branch.alamat }, staff: tx.staff.nama, completedAt: tx.completedAt ?? tx.createdAt, items: tx.items };
+  });
+}

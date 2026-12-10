@@ -173,6 +173,21 @@ Prinsip desain:
   emas, PDF XRF, tanda tangan) disimpan di server saat petugas menetapkannya.
 - **Semua koreksi tercatat** di `audit_log` dan ditampilkan ke pelanggan sebagai linimasa.
 
+Kode server (`apps/server/src`): `routes.ts` hanya mendaftarkan modul endpoint di `routes/`, satu berkas per area:
+
+| Berkas | Isi |
+|---|---|
+| `routes/bersama.ts` | Helper bersama: sesi petugas dan cek akses (`staffOf`, `adminOf`, `pusatOf`), unggahan, nomor transaksi, harga cabang, `stepGuard`, cek rekening, pembayaran (`payout`) |
+| `routes/auth.ts` | Login, sesi, profil, PIN |
+| `routes/admin-pusat.ts` | Ulasan Google, grup Finance, promo, daftar akun, data cabang REI, data karyawan, pilih cabang, bahan latih timbangan air |
+| `routes/admin-cabang.ts` | Counter dan petugas cabang, CS dari CRM, kunci API |
+| `routes/transaksi.ts` | Transaksi di konsol CS |
+| `routes/finance.ts` · `headstore.ts` · `checker.ts` | Halaman Finance, Head Store, Checker |
+| `routes/items.ts` · `pengukuran.ts` · `beli.ts` | Item dan sub item, timbangan air/kamera dan XRF, Beli Emas |
+| `routes/edge.ts` · `tablet.ts` · `publik.ts` · `websocket.ts` | Panel edge, tablet pelanggan, dokumen publik, WebSocket |
+
+Endpoint baru masuk ke modul areanya; helper yang dipakai lebih dari satu modul masuk ke `routes/bersama.ts`.
+
 ## 4. Teknologi yang dipakai
 
 | Lapisan | Teknologi | Kegunaan |

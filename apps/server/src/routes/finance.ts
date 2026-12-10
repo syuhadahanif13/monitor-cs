@@ -1,0 +1,159 @@
+// Finance pusat: pembayaran transaksi semua cabang dalam cakupannya.
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { audit, one, q } from '../db.ts';
+import { type StaffSession } from '../auth.ts';
+import { notaUrlOf } from '../txview.ts';
+import { saveFile, fileUrl } from '../storage.ts';
+import { publishTx } from '../realtime.ts';
+import { HttpError, bad, cakupanFinance, decodeUpload, payout, staffOf } from './bersama.ts';
+
+export async function financeRoutes(app: FastifyInstance) {
+  // ---------- Finance pusat: payouts of every branch ----------
+  const financeOf = (req: FastifyRequest) => {
+    const s = staffOf(req);
+    if (s.role !== 'finance' && s.role !== 'superadmin') throw new HttpError(403, 'Khusus finance');
+    return s;
+  };
+  /**
+   * Branches a finance account may see and pay. In a group (finance_grup): that group's branches. Without a group
+   * (finance pusat): every branch except those held by a group that has an active finance account, so a branch
+   * assigned to a group's finance is theirs alone. null = everything (admin pusat).
+   */
+  const txFinance = async (s: StaffSession, id: string) => {
+    const { cabang } = await cakupanFinance(s);
+    const t = /^[0-9a-f-]{36}$/.test(id) ? await one('SELECT * FROM transactions WHERE id = $1', [id]) : null;
+    if (!t || t.jenis === 'beli' || (cabang && !cabang.includes(t.branch_id))) throw new HttpError(404, 'Transaksi tidak ditemukan');
+    return t;
+  };
+
+  app.get('/api/finance/tx', async (req) => {
+    const fs = financeOf(req);
+    const { grup, cabang, dipegangGrup } = await cakupanFinance(fs);
+    const f = req.query as { status?: string; branch?: string; q?: string; demo?: string; oleh?: string; sejak?: string };
+    const status = ['menunggu_pembayaran', 'dibayar', 'lunas'].includes(f.status ?? '') ? [f.status!] : ['menunggu_pembayaran', 'dibayar', 'lunas'];
+    const rows = await q(
+      `SELECT t.id, t.no, t.status, t.step, t.jenis, t.total, t.bank, t.pembayaran, t.paid_at, t.received_at, t.created_at, t.demo, t.paid_by, t.paid_by_nama,
+              t.hs_validated_at, t.hs_validated_nama, t.paid_proof_path, t.pusat_ttd_at, t.pusat_ttd_nama, t.customer->>'nama' AS nama, t.customer->>'hp' AS hp, b.id AS branch_id, b.nama AS branch, c.nama AS counter,
+              s.nama AS staff, (SELECT d.signed_at FROM documents d WHERE d.tx_id = t.id AND d.kind = 'persetujuan') AS signed_at,
+              (t.pembayaran->>'metode' = 'tunai' AND c.active_tx_id IS DISTINCT FROM t.id) AS tunai_ditinggal
+         FROM transactions t JOIN branches b ON b.id = t.branch_id JOIN counters c ON c.id = t.counter_id JOIN staff s ON s.id = t.staff_id
+        WHERE t.jenis <> 'beli' AND t.status = ANY($1::text[])
+          -- "Perlu dibayar" is Finance's to-do list: cash is handed over by CS at the counter, so it is left out
+          -- there while the counter still serves it (still listed under "Semua" and, once paid, "Selesai").
+          -- CS closed the service without recording the cash payout: Finance's to settle.
+          AND NOT ($6 AND t.status = 'menunggu_pembayaran' AND t.pembayaran->>'metode' = 'tunai' AND c.active_tx_id IS NOT DISTINCT FROM t.id)
+          AND ($2::uuid IS NULL OR t.branch_id = $2) AND ($4 OR NOT t.demo)
+          AND ($3::text IS NULL OR t.no ILIKE '%' || $3 || '%' OR t.customer->>'nama' ILIKE '%' || $3 || '%')
+          AND ($5::uuid IS NULL OR t.paid_by = $5) AND ($7::uuid[] IS NULL OR t.branch_id = ANY($7))
+        ORDER BY (t.status = 'menunggu_pembayaran') DESC, COALESCE(t.paid_at, t.created_at) DESC LIMIT 300`,
+      [status, f.branch || null, f.q?.trim() || null, f.demo === '1', /^[0-9a-f-]{36}$/.test(f.oleh ?? '') ? f.oleh : null, f.status === 'menunggu_pembayaran', cabang],
+    );
+    // Who paid out what: every finance account (also those with nothing yet) + anyone else who recorded a payout.
+    const rekap = await q(
+      `SELECT s.id, s.nama, s.username, s.role,
+              count(t.id)::int AS n, COALESCE(sum(t.total), 0)::bigint AS total,
+              count(t.id) FILTER (WHERE t.paid_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta') AT TIME ZONE 'Asia/Jakarta')::int AS n_hari_ini,
+              max(t.paid_at) AS terakhir
+         FROM staff s
+         LEFT JOIN transactions t ON t.paid_by = s.id AND t.jenis <> 'beli' AND t.status IN ('dibayar','lunas') AND ($1 OR NOT t.demo)
+              AND ($2::uuid IS NULL OR t.branch_id = $2) AND ($3::uuid[] IS NULL OR t.branch_id = ANY($3))
+        WHERE (s.role = 'finance' AND ($5 OR s.finance_grup_id IS NOT DISTINCT FROM $4)) OR t.id IS NOT NULL
+        GROUP BY s.id ORDER BY (s.role = 'finance') DESC, s.nama`,
+      [f.demo === '1', f.branch || null, cabang, grup?.id ?? null, fs.role === 'superadmin'],
+    );
+    const sum = await q(
+      `SELECT status, count(*)::int AS n, COALESCE(sum(total),0)::bigint AS total FROM transactions t
+        WHERE jenis <> 'beli' AND status IN ('menunggu_pembayaran','dibayar','lunas') AND ($1 OR NOT demo)
+          AND NOT (status = 'menunggu_pembayaran' AND pembayaran->>'metode' = 'tunai' AND EXISTS (SELECT 1 FROM counters c WHERE c.active_tx_id = t.id))
+          AND ($2::uuid IS NULL OR branch_id = $2) AND ($3::uuid[] IS NULL OR branch_id = ANY($3)) GROUP BY status`,
+      [f.demo === '1', f.branch || null, cabang],
+    );
+    // Demo transactions waiting for a payout while the page hides them: the page says so, so they are not taken for lost.
+    const demoPerlu =
+      f.demo === '1'
+        ? 0
+        : (
+            await one(
+              `SELECT count(*)::int AS n FROM transactions t
+                WHERE t.demo AND t.jenis <> 'beli' AND t.status = 'menunggu_pembayaran' AND ($1::uuid[] IS NULL OR t.branch_id = ANY($1))
+                  AND NOT (t.pembayaran->>'metode' = 'tunai' AND EXISTS (SELECT 1 FROM counters c WHERE c.active_tx_id = t.id))`,
+              [cabang],
+            )
+          ).n;
+    // Transfers that became payable since the page last looked (?sejak=ISO): the page notifies Finance of them.
+    const sejak = f.sejak && !Number.isNaN(Date.parse(f.sejak)) ? new Date(f.sejak) : null;
+    const baru = sejak
+      ? await q(
+          `SELECT t.id, t.no, t.total, b.nama AS branch FROM transactions t JOIN branches b ON b.id = t.branch_id
+            WHERE t.jenis <> 'beli' AND t.status = 'menunggu_pembayaran' AND t.pembayaran->>'metode' IS DISTINCT FROM 'tunai'
+              AND ($1 OR NOT t.demo) AND ($2::uuid[] IS NULL OR t.branch_id = ANY($2))
+              AND COALESCE(t.hs_validated_at, t.created_at) > $3
+            ORDER BY COALESCE(t.hs_validated_at, t.created_at) LIMIT 20`,
+          [f.demo === '1', cabang, sejak],
+        )
+      : [];
+    return {
+      grup,
+      dipegangGrup,
+      now: new Date().toISOString(),
+      baru: baru.map((r) => ({ ...r, total: Number(r.total) })),
+      demoPerlu,
+      ringkasan: Object.fromEntries(sum.map((r) => [r.status, { n: r.n, total: Number(r.total) }])),
+      rekap: rekap.map((r) => ({ ...r, total: Number(r.total) })),
+      rows: rows.map(({ paid_proof_path, ...r }) => ({ ...r, total: Number(r.total), paidProofUrl: fileUrl(paid_proof_path), notaUrl: notaUrlOf(r.id, r.status) })),
+    };
+  });
+
+  app.get('/api/finance/branches', async (req) => {
+    const { cabang } = await cakupanFinance(financeOf(req));
+    return q(`SELECT id, nama FROM branches WHERE $1::uuid[] IS NULL OR id = ANY($1) ORDER BY nama`, [cabang]);
+  });
+
+  app.post('/api/finance/tx/:id/paid', { bodyLimit: 12 * 1024 * 1024 }, async (req) => {
+    const s = financeOf(req);
+    const t = await txFinance(s, (req.params as { id: string }).id);
+    if (t.status !== 'menunggu_pembayaran') throw bad('Transaksi tidak sedang menunggu pembayaran');
+    await payout(t, s, (req.body as any)?.bukti);
+    return { ok: true };
+  });
+
+  // "Diketahui Pusat" on the nota: admin pusat or a finance account holding the branch signs once, after the Head
+  // Store validated (also after payment). Does not hold the payout.
+  app.post('/api/finance/tx/:id/ttd-pusat', { bodyLimit: 2 * 1024 * 1024 }, async (req) => {
+    const s = financeOf(req);
+    const t = await txFinance(s, (req.params as { id: string }).id);
+    if (!t.hs_validated_at || !['menunggu_pembayaran', 'dibayar', 'lunas'].includes(t.status)) throw bad('Nota ditandatangani Pusat setelah Head Store memvalidasi');
+    if (t.pusat_ttd_path) throw bad('Nota ini sudah ditandatangani Pusat');
+    const ttd = String((req.body as any)?.ttd ?? '');
+    if (!ttd) throw bad('Tanda tangan wajib diisi');
+    const img = decodeUpload(ttd, false);
+    if (img.buf.length > 1024 * 1024) throw bad('Gambar tanda tangan terlalu besar');
+    const path = await saveFile('ttd', img.buf, img.ext);
+    const r = await q(
+      `UPDATE transactions SET pusat_ttd_path = $2, pusat_ttd_nama = $3, pusat_ttd_at = now() WHERE id = $1 AND pusat_ttd_path IS NULL RETURNING id`,
+      [t.id, path, s.nama],
+    );
+    if (!r.length) throw bad('Nota ini sudah ditandatangani Pusat');
+    await audit(t.id, `${s.nama} (pusat)`, 'pusat.ttd', { path, role: s.role });
+    await publishTx(t.counter_id);
+    return { ok: true };
+  });
+
+  // Undo a payout recorded by mistake (wrong proof / transfer failed). Sell flow has no receipt signature any
+  // more, so a paid (lunas) payout can be undone; the old flow's signed receipts (received_at) cannot.
+  app.post('/api/finance/tx/:id/batal-bayar', async (req) => {
+    const s = financeOf(req);
+    const t = await txFinance(s, (req.params as { id: string }).id);
+    if (!['dibayar', 'lunas'].includes(t.status) || !t.paid_at || t.received_at) throw bad('Hanya pembayaran yang belum ditandatangani penjual yang bisa dibatalkan');
+    const alasan = String((req.body as any)?.alasan ?? '').trim().slice(0, 200);
+    if (alasan.length < 5) throw bad('Tulis alasan pembatalan pembayaran');
+    await q(
+      `UPDATE transactions SET status = 'menunggu_pembayaran', step = 'pembayaran', paid_at = NULL, completed_at = NULL, paid_proof_path = NULL, paid_by = NULL, paid_by_nama = NULL
+        WHERE id = $1 AND status IN ('dibayar', 'lunas') AND received_at IS NULL`,
+      [t.id],
+    );
+    await audit(t.id, `${s.nama} (finance)`, 'tx.unpaid', { alasan, bukti: t.paid_proof_path, sebelumnya: t.paid_by_nama });
+    await publishTx(t.counter_id);
+    return { ok: true };
+  });
+}
