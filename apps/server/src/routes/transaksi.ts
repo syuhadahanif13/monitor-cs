@@ -12,6 +12,7 @@ import {
   type StepKey,
   ID_JENIS_LABEL,
   idKey,
+  simBerNik,
   type IdJenis,
   teksPembatalan,
 } from '@rajaemas/shared';
@@ -372,22 +373,24 @@ export async function transaksiRoutes(app: FastifyInstance) {
     if (!demo && alamat.length < 10) throw bad(`Alamat pelanggan wajib diisi (sesuai ${idJenis === 'paspor' ? 'tempat tinggal' : docLabel})`);
     const agama = cleanAgama(body.customer?.agama);
     const kota = String(body.customer?.kota ?? '').replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 80);
+    const tglLahir = cleanDob(body.customer?.tglLahir);
+    // A newer SIM whose number is the NIK: keyed by the NIK and checked against Dukcapil like a KTP.
+    const simNik = idJenis === 'sim' && simBerNik(idNomor, tglLahir);
     const cust: { nama: string; nik: string; hp: string; tglLahir?: string; alamat?: string; agama?: string; kota?: string; idJenis?: IdJenis; idNomor?: string; kewarganegaraan?: string } = {
       nama: String(body.customer?.nama ?? '').trim().toUpperCase(),
       ...(alamat ? { alamat } : {}),
       ...(agama ? { agama } : {}),
       ...(kota ? { kota } : {}),
-      nik: idJenis === 'ktp' ? String(body.customer?.nik ?? '').replace(/\D/g, '') : idKey(idJenis, idNomor),
+      nik: idJenis === 'ktp' ? String(body.customer?.nik ?? '').replace(/\D/g, '') : simNik ? idNomor : idKey(idJenis, idNomor),
       hp: String(body.customer?.hp ?? '').replace(/[^\d+]/g, ''),
       ...(idJenis === 'ktp' ? {} : { idJenis, idNomor, kewarganegaraan }),
     };
     if (!cust.nama) throw bad('Nama pelanggan wajib diisi');
     if (idJenis === 'ktp' && cust.nik.length !== 16) throw bad('NIK harus 16 digit');
-    const tglLahir = cleanDob(body.customer?.tglLahir);
     if (idJenis !== 'ktp' && !tglLahir) throw bad('Tanggal lahir wajib diisi');
     let idv: Record<string, unknown> | null = null;
-    if (idJenis !== 'ktp') {
-      idv = { result: 'override', alasan: `Identitas ${docLabel} — tanpa verifikasi Dukcapil`, by: s.nama, dokumen: idJenis };
+    if (idJenis !== 'ktp' && !simNik) {
+      idv = { result: 'override', alasan: `Identitas ${docLabel}${idJenis === 'sim' ? ' (nomor belum NIK)' : ''} — tanpa verifikasi Dukcapil`, by: s.nama, dokumen: idJenis };
     } else if (demo) {
       idv = { result: 'override', alasan: 'Akun demo — tanpa verifikasi', by: s.nama };
     } else if (idvEnabled()) {

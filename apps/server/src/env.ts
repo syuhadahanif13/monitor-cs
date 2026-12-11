@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 // .env fills only what the process does not already have: process.loadEnvFile overwrote variables set by the
 // caller, so `npm run dev` could not switch integrations off and tests ran against the database in .env.
 // Tests never reach the real CRM from .env either (a test that needs one sets its own stand-in before importing).
-const HANYA_BUKAN_TES = new Set(['CRM_API_URL', 'CRM_API_KEY']);
+// Outside services a test must never reach with the values in .env (production): a test that needs one sets its own.
+const HANYA_BUKAN_TES = new Set(['CRM_API_URL', 'CRM_API_KEY', 'ANTRIAN_WEBHOOK_URL', 'ANTRIAN_API_KEY', 'WA_DIAL_URL', 'WA_DIAL_PASSWORD', 'WA_WEBHOOK_URL']);
 if (fs.existsSync('.env')) {
   for (const [k, v] of Object.entries(util.parseEnv(fs.readFileSync('.env', 'utf8'))))
     if (process.env[k] === undefined && !(process.env.TEST_DATABASE_URL && HANYA_BUKAN_TES.has(k))) process.env[k] = v;

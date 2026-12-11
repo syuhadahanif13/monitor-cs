@@ -44,6 +44,7 @@ import {
   AGAMA_OPTIONS,
   umur,
   idKey,
+  simBerNik,
   identitas,
   type IdJenis,
   phaseStarted,
@@ -746,9 +747,13 @@ function NewTx({
   const [idvError, setIdvError] = useState<{ msg: string; providerDown: boolean } | null>(null);
   const [override, setOverride] = useState('');
 
-  const dataKey = `${c.nik}|${c.nama.trim().toUpperCase()}|${c.tglLahir}|${ktp?.ref ?? ''}`;
+  // A newer SIM whose number is the NIK (agreeing with the birth date): verified at Dukcapil like a KTP.
+  const simNik = idJenis === 'sim' && simBerNik(c.idNomor, isoToDmy(c.tglLahir) || null);
+  const pakaiNik = isKtp || simNik;
+  const nikAktif = isKtp ? c.nik : simNik ? c.idNomor : '';
+  const dataKey = `${nikAktif}|${c.nama.trim().toUpperCase()}|${c.tglLahir}|${ktp?.ref ?? ''}`;
   const idNomorOk = idJenis === 'sim' ? /^\d{10,16}$/.test(c.idNomor) : idJenis === 'paspor' ? /^[A-Z0-9]{6,12}$/.test(c.idNomor) : true;
-  const custKey = isKtp ? c.nik : idNomorOk ? idKey(idJenis, c.idNomor) : '';
+  const custKey = pakaiNik ? nikAktif : idNomorOk ? idKey(idJenis, c.idNomor) : '';
   const idvValid = idv && idv.key === dataKey ? idv : null;
 
   // Customer lookup as soon as the NIK is complete (from KTP OCR or typed).
@@ -781,7 +786,7 @@ function NewTx({
   // phone number and Google review status fill in. A short pause so typing does not ask on every key.
   const [ionbit, setIonbit] = useState<PelangganIonbit | null>(null);
   const hpDigit = c.hp.replace(/\D/g, '');
-  const ionbitKunci = isKtp && c.nik.length === 16 && c.nama.trim().length >= 3 ? `nik:${c.nik}:${c.nama.trim().toUpperCase()}` : hpDigit.length >= 10 ? `hp:${hpDigit}` : '';
+  const ionbitKunci = pakaiNik && nikAktif.length === 16 && c.nama.trim().length >= 3 ? `nik:${nikAktif}:${c.nama.trim().toUpperCase()}` : hpDigit.length >= 10 ? `hp:${hpDigit}` : '';
   useEffect(() => {
     if (!ionbitKunci) {
       setIonbit(null);
@@ -789,7 +794,7 @@ function NewTx({
     }
     let batal = false;
     const t = setTimeout(() => {
-      api<PelangganIonbit>('/api/customers/ionbit', { body: ionbitKunci.startsWith('nik:') ? { nik: c.nik, nama: c.nama, hp: c.hp } : { hp: c.hp, nama: c.nama } })
+      api<PelangganIonbit>('/api/customers/ionbit', { body: ionbitKunci.startsWith('nik:') ? { nik: nikAktif, nama: c.nama, hp: c.hp } : { hp: c.hp, nama: c.nama } })
         .then((p) => {
           if (batal) return;
           setIonbit(p.found ? p : null);
@@ -891,7 +896,7 @@ function NewTx({
       const res = await fetch(`/api/counters/${counterId}/ktp-verify`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${getToken()}` },
-        body: JSON.stringify({ ktpRef: ktp?.ref, nik: c.nik, nama: c.nama, tglLahir: isoToDmy(c.tglLahir) }),
+        body: JSON.stringify({ ktpRef: ktp?.ref, nik: nikAktif, nama: c.nama, tglLahir: isoToDmy(c.tglLahir) }),
       });
       const d = await res.json();
       if (!res.ok) setIdvError({ msg: d.error ?? `HTTP ${res.status}`, providerDown: !!d.providerDown });
@@ -910,12 +915,12 @@ function NewTx({
     (isKtp
       ? c.nik.length === 16 && (!idvEnabled || !!c.tglLahir)
       : idNomorOk && !!c.tglLahir && (idJenis !== 'paspor' || !!c.kewarganegaraan.trim()));
-  // SIM / passport: no Dukcapil (no NIK on those documents) — the document itself is the identity
+  // Older SIM / passport: no Dukcapil (no NIK on those documents) — the document itself is the identity
   const waOk = jenis !== 'cek' || demo || !!waNumber(c.hp); // Cek Emas: the result is sent there
   const canStart =
     filled &&
     waOk &&
-    (!isKtp || !idvEnabled || knownVerified || idvValid?.result === 'verified' || (idvError?.providerDown && override.trim().length >= 5));
+    (!pakaiNik || !idvEnabled || knownVerified || idvValid?.result === 'verified' || (idvError?.providerDown && override.trim().length >= 5));
   const chooseDoc = (j: IdJenis) => {
     if (j === idJenis) return;
     setIdJenis(j);
@@ -952,7 +957,12 @@ function NewTx({
           </div>
           {!isKtp && (
             <div className="muted" style={{ fontSize: 12, margin: '-4px 0 10px' }}>
-              {docLabel} tidak memuat NIK, jadi tidak diverifikasi ke Dukcapil. Tercatat di transaksi sebagai identitas {docLabel}.
+              {idJenis === 'sim'
+                ? simNik
+                  ? 'Nomor SIM ini adalah NIK, jadi diverifikasi ke Dukcapil seperti KTP.'
+                  : 'SIM baru bernomor NIK diverifikasi ke Dukcapil; SIM lama (nomor belum NIK) tidak. Isi nomor dan tanggal lahir sesuai kartu.'
+                : `${docLabel} tidak memuat NIK, jadi tidak diverifikasi ke Dukcapil.`}{' '}
+              Tercatat di transaksi sebagai identitas {docLabel}.
             </div>
           )}
 
@@ -1079,8 +1089,8 @@ function NewTx({
                       ? { nama: c.nama, nik: c.nik, hp: c.hp, tglLahir: isoToDmy(c.tglLahir), alamat: c.alamat, agama: c.agama, kota: c.kota }
                       : { nama: c.nama, nik: '', hp: c.hp, tglLahir: isoToDmy(c.tglLahir), alamat: c.alamat, agama: c.agama, kota: c.kota, idJenis, idNomor: c.idNomor, kewarganegaraan: c.kewarganegaraan },
                     ktpRef: ktp?.ref,
-                    idvRef: isKtp ? (idvValid?.ref ?? undefined) : undefined,
-                    idvOverride: isKtp && !idvValid && idvError?.providerDown ? override : undefined,
+                    idvRef: pakaiNik ? (idvValid?.ref ?? undefined) : undefined,
+                    idvOverride: pakaiNik && !idvValid && idvError?.providerDown ? override : undefined,
                     jenis,
                   },
                 }),
@@ -1192,7 +1202,7 @@ function NewTx({
             </div>
           )}
 
-          {idvEnabled && isKtp && (
+          {idvEnabled && pakaiNik && (
             <div style={{ marginTop: 14, padding: 12, borderRadius: 12, background: '#faf6ee', border: '1px solid var(--line)' }}>
               <div style={{ fontWeight: 700, marginBottom: 6 }}>3 · Verifikasi ke data kependudukan (Dukcapil)</div>
               {knownVerified && (

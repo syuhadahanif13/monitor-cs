@@ -1,5 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { env } from './env.ts';
+import { nikCocokTgl, nikWajar } from '@rajaemas/shared';
+
+export { nikCocokTgl, nikWajar };
 
 /**
  * Reads NIK, name and date of birth from a KTP photo so CS does not have to type them
@@ -40,21 +43,6 @@ export function cleanNik(v: unknown): string | null {
   // a longer read (text around it): the first 16-digit run that looks like a NIK
   const runs = s.replace(/[\s.\-]/g, '').match(/\d{16}/g) ?? [];
   return runs.find((r) => nikWajar(r)) ?? null;
-}
-/** NIK layout: province code 11–94, then kab/kec, then date of birth DDMMYY (DD + 40 for women). */
-export function nikWajar(nik: string): boolean {
-  if (!/^\d{16}$/.test(nik)) return false;
-  const prov = +nik.slice(0, 2);
-  const hari = +nik.slice(6, 8);
-  const bulan = +nik.slice(8, 10);
-  return prov >= 11 && prov <= 94 && ((hari >= 1 && hari <= 31) || (hari >= 41 && hari <= 71)) && bulan >= 1 && bulan <= 12;
-}
-/** The date of birth in the NIK agrees with the one read from the card ("DD-MM-YYYY"). Unknown date = agrees. */
-export function nikCocokTgl(nik: string, tglLahir: string | null): boolean {
-  if (!tglLahir) return true;
-  const [dd, mm, yyyy] = tglLahir.split('-');
-  const hari = +nik.slice(6, 8);
-  return (hari === +dd || hari === +dd + 40) && nik.slice(8, 10) === mm && nik.slice(10, 12) === yyyy?.slice(2);
 }
 const cleanName = (v: unknown) => (v ? String(v).trim().toUpperCase() || null : null);
 const val = (v: unknown) => {

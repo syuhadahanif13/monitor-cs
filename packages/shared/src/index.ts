@@ -747,6 +747,27 @@ export const maskNik = (nik: string) => (nik.length > 8 ? nik.slice(0, 4) + '•
 export type IdJenis = 'ktp' | 'sim' | 'paspor';
 export const ID_JENIS_LABEL: Record<IdJenis, string> = { ktp: 'KTP', sim: 'SIM', paspor: 'Paspor' };
 export const ID_NOMOR_LABEL: Record<IdJenis, string> = { ktp: 'NIK', sim: 'No. SIM', paspor: 'No. Paspor' };
+/** A number shaped like a NIK: 16 digits, a province code, a day (women +40) and month of birth. */
+export function nikWajar(nik: string): boolean {
+  if (!/^\d{16}$/.test(nik)) return false;
+  const prov = +nik.slice(0, 2);
+  const hari = +nik.slice(6, 8);
+  const bulan = +nik.slice(8, 10);
+  return prov >= 11 && prov <= 94 && ((hari >= 1 && hari <= 31) || (hari >= 41 && hari <= 71)) && bulan >= 1 && bulan <= 12;
+}
+/** The date of birth in the NIK agrees with the one read from the card ("DD-MM-YYYY"). Unknown date = agrees. */
+export function nikCocokTgl(nik: string, tglLahir: string | null): boolean {
+  if (!tglLahir) return true;
+  const [dd, mm, yyyy] = tglLahir.split('-');
+  const hari = +nik.slice(6, 8);
+  return (hari === +dd || hari === +dd + 40) && nik.slice(8, 10) === mm && nik.slice(10, 12) === yyyy?.slice(2);
+}
+/**
+ * Newer SIM cards carry the holder's NIK as the SIM number: such a SIM is checked against Dukcapil like a KTP and
+ * the customer is keyed by the NIK. Older SIM numbers (12 or 14 digits) are not a NIK: no Dukcapil.
+ * tglLahir "DD-MM-YYYY" (required: the NIK must agree with it).
+ */
+export const simBerNik = (nomor: string, tglLahir: string | null) => !!tglLahir && nikWajar(nomor) && nikCocokTgl(nomor, tglLahir);
 /** Customer key for a SIM / passport (customers.nik and transaction customer.nik). */
 export const idKey = (jenis: IdJenis, nomor: string) => (jenis === 'ktp' ? nomor : `${jenis === 'sim' ? 'SIM' : 'PASPOR'}-${nomor}`);
 /** Document of a transaction's customer, for screens and letters: { jenis, label 'NIK' | 'No. SIM' | 'No. Paspor', nomor }. */
