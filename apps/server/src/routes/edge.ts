@@ -2,24 +2,43 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { audit, one, q, urutCounter } from '../db.ts';
 import { room, sendToAgent, setPreview } from '../realtime.ts';
-import { HttpError, adminOf, bad } from './bersama.ts';
+import { HttpError, adminOf, bad, isAdmin, reconnectEdges, staffOf } from './bersama.ts';
 
 export async function edgeRoutes(app: FastifyInstance) {
   // ---------- Panel edge (/edge): status & pengaturan edge Orange Pi dari website ----------
   // Admin cabang melihat cabangnya; admin pusat memilih cabang lewat /api/admin/branch.
+  // Head Store sees it too (status, and which counter each edge signed in with a Head Store account is at), without
+  // the counters' agent tokens or the device settings.
   app.get('/api/edge', async (req) => {
-    const s = adminOf(req);
-    const branch = await one('SELECT id, kode, nama FROM branches WHERE id = $1', [s.branchId]);
-    const counters = await q(`SELECT id, nama, agent_token, active_tx_id FROM counters WHERE branch_id = $1 ORDER BY ${urutCounter()}`, [s.branchId]);
+    const s = staffOf(req);
+    const admin = isAdmin(s.role);
+    if (!admin && s.role !== 'headstore') throw new HttpError(403, 'Khusus admin');
+    const [branch, counters, akun] = await Promise.all([
+      one('SELECT id, kode, nama FROM branches WHERE id = $1', [s.branchId]),
+      q(`SELECT id, nama, agent_token, active_tx_id FROM counters WHERE branch_id = $1 ORDER BY ${urutCounter()}`, [s.branchId]),
+      q(
+        `SELECT e.id, e.host, e.counter_id, e.created_at, e.last_seen_at, st.nama FROM edge_logins e JOIN staff st ON st.id = e.staff_id
+          WHERE st.branch_id = $1 AND st.role = 'headstore' AND st.active ORDER BY e.created_at`,
+        [s.branchId],
+      ),
+    ]);
     return {
       branch,
       role: s.role,
+      edgeHeadStore: akun.map((e) => ({
+        id: e.id,
+        akun: e.nama,
+        host: e.host,
+        counterId: e.counter_id,
+        masuk: e.created_at,
+        terakhir: e.last_seen_at,
+      })),
       counters: counters.map((c) => {
         const r = room(c.id);
         return {
           id: c.id,
           nama: c.nama,
-          agentToken: c.agent_token,
+          agentToken: admin ? c.agent_token : null,
           melayani: !!c.active_tx_id,
           online: !!r.agent,
           browserCams: r.deviceCams.size,
@@ -29,6 +48,36 @@ export async function edgeRoutes(app: FastifyInstance) {
         };
       }),
     };
+  });
+
+  // Which counter an edge signed in with a Head Store account is at: every CS working there uses it.
+  app.post('/api/edge/headstore/:id/counter', async (req) => {
+    const s = staffOf(req);
+    if (!isAdmin(s.role) && s.role !== 'headstore') throw new HttpError(403, 'Khusus Head Store atau admin');
+    const { id } = req.params as { id: string };
+    const counterId = String((req.body as any)?.counterId ?? '') || null;
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, 'Edge tidak ditemukan');
+    const e = await one(
+      `SELECT e.id, e.staff_id, e.host FROM edge_logins e JOIN staff st ON st.id = e.staff_id
+        WHERE e.id = $1 AND st.branch_id = $2 AND st.role = 'headstore'`,
+      [id, s.branchId],
+    );
+    if (!e) throw new HttpError(404, 'Edge tidak ditemukan di cabang ini');
+    let nama: string | null = null;
+    if (counterId) {
+      const c = /^[0-9a-f-]{36}$/i.test(counterId) ? await one('SELECT id, nama FROM counters WHERE id = $1 AND branch_id = $2', [counterId, s.branchId]) : null;
+      if (!c) throw bad('Counter tidak ditemukan di cabang ini');
+      const lain = await one(
+        `SELECT e.host FROM edge_logins e JOIN staff st ON st.id = e.staff_id WHERE e.counter_id = $1 AND e.id <> $2 AND st.role = 'headstore' AND st.active`,
+        [c.id, id],
+      );
+      if (lain) throw bad(`${c.nama} sudah dipakai edge lain${lain.host ? ` (${lain.host})` : ''} — lepaskan dulu dari counter itu`);
+      nama = c.nama;
+    }
+    await q('UPDATE edge_logins SET counter_id = $1 WHERE id = $2', [counterId, id]);
+    await audit(null, s.nama, 'edge.counter', { host: e.host, counter: nama });
+    reconnectEdges(e.staff_id, 'counter edge diubah'); // they reconnect and get their counter
+    return { ok: true };
   });
 
   const edgeCounter = async (req: FastifyRequest) => {

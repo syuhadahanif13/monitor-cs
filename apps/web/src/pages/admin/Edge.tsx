@@ -49,7 +49,8 @@ const BAUDS = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
 interface EdgeCounter {
   id: string;
   nama: string;
-  agentToken: string;
+  /** null for Head Store: no device settings, status only */
+  agentToken: string | null;
   melayani: boolean;
   online: boolean;
   browserCams: number;
@@ -60,6 +61,8 @@ interface EdgeList {
   branch: { id: string; kode: string; nama: string };
   role: string;
   counters: EdgeCounter[];
+  /** Edges signed in with a Head Store account: each stays at the counter chosen here, for every CS there. */
+  edgeHeadStore?: { id: string; akun: string; host: string | null; counterId: string | null; masuk: string; terakhir: string | null }[];
 }
 interface Me {
   staff: { nama: string; role: string };
@@ -127,7 +130,9 @@ export default function Edge() {
             </span>
           )}
         </div>
-        {err && <div className="error">{err === 'Khusus admin' ? 'Halaman ini khusus admin cabang dan admin pusat.' : err}</div>}
+        {err && <div className="error">{err === 'Khusus admin' ? 'Halaman ini khusus Head Store, admin cabang, dan admin pusat.' : err}</div>}
+
+        {data && <EdgeHeadStore data={data} run={run} />}
 
         <div className="edge-grid">
           {data?.counters.map((c) => <EdgeCard key={c.id} c={c} run={run} />)}
@@ -285,6 +290,7 @@ function EdgeCard({ c, run }: { c: EdgeCounter; run: (fn: () => Promise<unknown>
           </div>
         )}
 
+        {c.agentToken && (
         <div className="row edge-actions">
           <button className="btn ghost sm" disabled={!c.online} onClick={() => toggle('preview')}>
             {panel === 'preview' ? 'Tutup pratinjau' : 'Pratinjau'}
@@ -315,19 +321,20 @@ function EdgeCard({ c, run }: { c: EdgeCounter; run: (fn: () => Promise<unknown>
             Pasang edge
           </button>
         </div>
+        )}
 
         {panel === 'preview' && <EdgePreview cid={c.id} />}
         {panel === 'config' && e && <EdgeConfig c={c} e={e} run={run} done={() => setPanel('')} />}
-        {panel === 'pair' && (
+        {panel === 'pair' && c.agentToken && (
           <div className="edge-pair">
-            <Qr value={setupLink(c.agentToken)} size={150} />
+            <Qr value={setupLink(c.agentToken!)} size={150} />
             <div className="grow" style={{ minWidth: 240 }}>
               <div className="muted" style={{ fontSize: 13 }}>
                 Aplikasi Raja Emas Edge (Linux): ⚙ Pengaturan → tempel link ini → <b>Pasang dari link</b>. Tablet edge Android: pindai QR.
               </div>
               <div className="copybox">
-                <code>{setupLink(c.agentToken)}</code>
-                <button className="btn ghost sm" onClick={() => navigator.clipboard.writeText(setupLink(c.agentToken)).then(() => setCopied('link'))}>
+                <code>{setupLink(c.agentToken!)}</code>
+                <button className="btn ghost sm" onClick={() => navigator.clipboard.writeText(setupLink(c.agentToken!)).then(() => setCopied('link'))}>
                   {copied === 'link' ? 'Tersalin' : 'Salin link'}
                 </button>
               </div>
@@ -335,8 +342,8 @@ function EdgeCard({ c, run }: { c: EdgeCounter; run: (fn: () => Promise<unknown>
                 Atau di terminal Orange Pi:
               </div>
               <div className="copybox">
-                <code>sudo rajaemas-edge setup '{setupLink(c.agentToken)}'</code>
-                <button className="btn ghost sm" onClick={() => navigator.clipboard.writeText(`sudo rajaemas-edge setup '${setupLink(c.agentToken)}'`).then(() => setCopied('cmd'))}>
+                <code>sudo rajaemas-edge setup '{setupLink(c.agentToken!)}'</code>
+                <button className="btn ghost sm" onClick={() => navigator.clipboard.writeText(`sudo rajaemas-edge setup '${setupLink(c.agentToken!)}'`).then(() => setCopied('cmd'))}>
                   {copied === 'cmd' ? 'Tersalin' : 'Salin perintah'}
                 </button>
               </div>
@@ -579,6 +586,69 @@ function EdgeConfig({ c, e, run, done }: { c: EdgeCounter; e: EdgeStatus; run: (
       </div>
       <div className="muted" style={{ fontSize: 12 }}>
         Alamat server dan token counter tidak bisa diubah dari sini (agar edge tidak terputus); ubah lewat aplikasi di Orange Pi atau Pasang edge.
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Edges signed in with a Head Store account: Head Store (or admin) says which counter each one sits at. Every CS
+ * working at that counter then uses it, without signing in on the edge themselves.
+ */
+function EdgeHeadStore({ data, run }: { data: EdgeList; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
+  const list = data.edgeHeadStore ?? [];
+  if (!list.length)
+    return data.role === 'headstore' ? (
+      <div className="card edge-hs">
+        <div className="body muted">
+          Belum ada edge yang login dengan akun Head Store di cabang ini. Login di aplikasi edge dengan akun Head Store Anda, lalu pilih counternya di sini:
+          semua CS yang bertugas di counter itu langsung memakai edge tersebut.
+        </div>
+      </div>
+    ) : null;
+  const dipakai = new Map(list.filter((e) => e.counterId).map((e) => [e.counterId!, e.id]));
+  return (
+    <div className="card edge-hs">
+      <header>Edge akun Head Store</header>
+      <div className="body">
+        <p className="muted" style={{ marginTop: 0 }}>
+          Pilih counter tempat setiap edge berada. Semua CS yang bertugas di counter itu langsung memakai edge tersebut, tanpa login sendiri di edge.
+        </p>
+        <table className="edge-hs-tabel">
+          <tbody>
+            {list.map((e) => {
+              const online = !!e.terakhir && !!e.counterId && !!data.counters.find((c) => c.id === e.counterId)?.online;
+              return (
+                <tr key={e.id}>
+                  <td>
+                    <b>{e.host || 'Edge'}</b>
+                    <div className="muted" style={{ fontSize: 12 }}>
+                      akun {e.akun} · login {new Date(e.masuk).toLocaleDateString('id-ID')}
+                    </div>
+                  </td>
+                  <td>
+                    <select
+                      className="in"
+                      value={e.counterId ?? ''}
+                      onChange={(ev) =>
+                        run(() => api(`/api/edge/headstore/${e.id}/counter`, { body: { counterId: ev.target.value || null } }), ev.target.value ? 'Counter edge disimpan' : 'Edge dilepas dari counter')
+                      }
+                    >
+                      <option value="">— Pilih counter —</option>
+                      {data.counters.map((c) => (
+                        <option key={c.id} value={c.id} disabled={dipakai.has(c.id) && dipakai.get(c.id) !== e.id}>
+                          {c.nama}
+                          {dipakai.has(c.id) && dipakai.get(c.id) !== e.id ? ' (dipakai edge lain)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>{e.counterId ? <span className={`pill ${online ? 'ok' : 'bad'}`}>{online ? 'Online' : 'Offline'}</span> : <span className="pill wait">Belum dipilih</span>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
     </div>
   );

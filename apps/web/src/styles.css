@@ -3277,3 +3277,9 @@ html body.cs-nav-bawah .topbar.topbar .who { flex: none; margin-left: 12px; disp
 .pelanggan-lama { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: #F3EEFB; color: var(--fg-text, #2b2b2b); font-size: 13px; line-height: 1.5; }
 .pelanggan-lama .ms { color: #5B2A86; font-size: 20px; }
 .pelanggan-lama b.ok { color: #1E7B45; }
+
+/* Edge page: edges signed in with a Head Store account and their counter */
+.edge-hs { margin: 12px 0; }
+.edge-hs-tabel { width: 100%; border-collapse: collapse; }
+.edge-hs-tabel td { padding: 8px 6px; border-top: 1px solid var(--line, #eee); vertical-align: middle; }
+.edge-hs-tabel select { min-width: 180px; }

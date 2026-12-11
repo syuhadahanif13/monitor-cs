@@ -48,11 +48,23 @@ export async function websocketRoutes(app: FastifyInstance) {
     if (!s.active) throw new HttpError(401, 'Akun nonaktif — hubungi admin');
     const token = 'edl_' + randomToken(24);
     const host = String(b.host ?? '').slice(0, 80) || null;
-    await q('INSERT INTO edge_logins (token, staff_id, host) VALUES ($1,$2,$3)', [token, s.id, host]);
-    const t = await one(
-      'SELECT c.nama, b.nama AS branch FROM tablets t JOIN counters c ON c.id = t.counter_id JOIN branches b ON b.id = c.branch_id WHERE t.staff_id = $1',
-      [s.id],
-    );
+    // Head Store: the edge belongs to one counter of the branch, for every CS there. A branch with one counter
+    // gets it at once; otherwise Head Store picks it on the Edge page.
+    const headStore = s.role === 'headstore';
+    const t = headStore
+      ? await one(
+          `INSERT INTO edge_logins (token, staff_id, host, counter_id)
+           SELECT $1, $2, $3, (SELECT CASE WHEN count(*) = 1 THEN (array_agg(id))[1] END FROM counters WHERE branch_id = $4)
+           RETURNING (SELECT c.nama FROM counters c WHERE c.id = edge_logins.counter_id) AS nama,
+                     (SELECT b.nama FROM branches b WHERE b.id = $4) AS branch, counter_id`,
+          [token, s.id, host, s.branch_id],
+        ).then((r) => (r?.counter_id ? r : null))
+      : await q('INSERT INTO edge_logins (token, staff_id, host) VALUES ($1,$2,$3)', [token, s.id, host]).then(() =>
+          one(
+            'SELECT c.nama, b.nama AS branch FROM tablets t JOIN counters c ON c.id = t.counter_id JOIN branches b ON b.id = c.branch_id WHERE t.staff_id = $1',
+            [s.id],
+          ),
+        );
     await audit(null, s.nama, 'edge.login', { host });
     return { token, staff: { nama: s.nama, username: s.username }, counter: t ? { nama: t.nama, branch: t.branch } : null };
   });
@@ -118,7 +130,11 @@ export async function websocketRoutes(app: FastifyInstance) {
         type: 'edge_assign',
         account: tgt.staff ? { nama: tgt.staff.nama } : null,
         counter: c ? { id: c.id, nama: c.nama, branch: c.branch } : null,
-        reason: c ? null : 'Akun ini belum memasang tablet pelanggan. Pasang tablet (QR atau login) — edge langsung tersambung ke counter yang sama.',
+        reason: c
+          ? null
+          : tgt.headStore
+            ? 'Edge akun Head Store belum dipilihkan counter. Buka menu Edge di website, lalu pilih counter tempat edge ini berada.'
+            : 'Akun ini belum memasang tablet pelanggan. Pasang tablet (QR atau login) — edge langsung tersambung ke counter yang sama.',
       }),
     );
     if (!c) return; // waits; reconnected as soon as the account pairs a tablet

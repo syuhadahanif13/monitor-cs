@@ -12,7 +12,7 @@ const ITEMS = [
   { to: '/headstore', label: 'Head Store', icon: 'verified_user', roles: ['headstore', ...ADMIN] },
   { to: '/finance', label: 'Finance', icon: 'payments', roles: ['finance', 'superadmin'] },
   { to: '/checker', label: 'Checker', icon: 'fact_check', roles: ['checker', 'headstore', ...ADMIN] },
-  { to: '/edge', label: 'Edge', icon: 'router', roles: ADMIN },
+  { to: '/edge', label: 'Edge', icon: 'router', roles: ['headstore', ...ADMIN] },
   { to: '/admin/akun', label: 'Akun', icon: 'group', roles: ['superadmin'] },
   { to: '/admin/pengaturan', label: 'Pengaturan', icon: 'settings', roles: ADMIN },
   { to: '/admin/profil', label: 'Profil', icon: 'person', roles: [...COUNTER, 'headstore', 'checker', 'finance'] },
