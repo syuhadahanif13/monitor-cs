@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AdminLinks from './AdminLinks';
 import BranchSwitch from '../../components/BranchSwitch';
@@ -44,7 +44,7 @@ import {
 } from '@rajaemas/shared';
 import { api, fmtTime, getToken, setToken, useCounterLive, type AntrianCall, type UnassignedXrf } from '../../api';
 import { ELEMENT_NAMES } from '../../components/customer';
-import { CamPanel, RunClock, ItemTable, Qr, RekeningBadge, ScaleBadge, TopBar, namaCabang, scaleSourceText, useToast } from '../../components/ui';
+import { CamPanel, FotoBesar, RunClock, ItemTable, Qr, RekeningBadge, ScaleBadge, TopBar, namaCabang, scaleSourceText, useToast } from '../../components/ui';
 import { DeviceVideo, ambilBingkai, captureJpeg, captureJpegTunggu, kecilkanGambar, useVideoDevices } from '../../components/deviceCam';
 import { BeliDone, BeliItems } from './Beli';
 import { TtdCs } from '../../components/TtdCs';
@@ -1655,17 +1655,21 @@ function GoldPhoto({
     if (gagal) setPratinjau(null);
   };
   const hasil = pratinjau ?? saved;
+  const [besar, setBesar] = useState(false);
+  const tutupBesar = useCallback(() => setBesar(false), []);
 
   return (
     <>
       {hasil && (
         <div className="foto-hasil">
-          <a href={saved ?? undefined} target="_blank" rel="noreferrer" className="ktp-pratinjau">
+          {/* tap: the photo large over the page, closed with ✕ (was a new browser tab with no way back on the tablet app) */}
+          <button type="button" className="ktp-pratinjau" disabled={!saved} onClick={() => setBesar(true)} title={saved ? 'Lihat foto besar' : undefined}>
             <img src={hasil} alt="Foto emas" />
             <span className={menyimpan ? 'ktp-membaca' : 'foto-hasil-tanda'}>{menyimpan ? 'Menyimpan foto…' : '✓ Foto tersimpan · tampil di tablet pelanggan'}</span>
-          </a>
+          </button>
         </div>
       )}
+      {besar && saved && <FotoBesar src={saved} alt="Foto emas" onClose={tutupBesar} />}
       {source === 'baki' && <CamPanel src={live.frames.baki} live={{ feed: live.feed, cam: 'baki' }} empty="Kamera baki belum mengirim gambar" />}
       {source === 'device' &&
         (camError ? (

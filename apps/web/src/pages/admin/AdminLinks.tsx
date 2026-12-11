@@ -64,6 +64,24 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
     setToken(null);
     nav('/admin/login');
   };
+  // CS bottom menu folds to the Beranda button at the bottom left while the page is scrolled (down, or any inner
+  // area sideways), so it covers less of the work; it opens again on scrolling up, at the top, or with a tap on it.
+  const [lipat, setLipat] = useState(false);
+  useEffect(() => {
+    if (!cs) return;
+    let y = window.scrollY;
+    const geser = (e: Event) => {
+      if (e.target === document || e.target === document.documentElement) {
+        const ny = window.scrollY;
+        if (ny < 40) setLipat(false);
+        else if (ny > y + 6) setLipat(true);
+        else if (ny < y - 6) setLipat(false);
+        y = ny;
+      } else if (e.target instanceof HTMLElement && !e.target.closest('.cs-nav, .cs-akun-menu')) setLipat(true);
+    };
+    window.addEventListener('scroll', geser, { capture: true, passive: true });
+    return () => window.removeEventListener('scroll', geser, { capture: true });
+  }, [cs]);
   const akunRef = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     if (!cs) return;
@@ -109,7 +127,18 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
       )}
       {cs &&
         createPortal(
-          <nav className="cs-nav" aria-label="Menu CS">
+          <nav
+            className={`cs-nav ${lipat ? 'lipat' : ''}`}
+            aria-label="Menu CS"
+            title={lipat ? 'Buka menu' : undefined}
+            onClickCapture={(e) => {
+              // folded: a tap opens the menu instead of following the Beranda link
+              if (!lipat) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setLipat(false);
+            }}
+          >
             {CS_NAV.filter((i) => !('roles' in i) || i.roles!.includes(role ?? '')).map((i) => (
               <NavLink key={i.to} to={i.to} end={i.end} className="cs-nav-item">
                 <i aria-hidden style={{ WebkitMaskImage: `url(/figma-cs/${i.icon}.svg)`, maskImage: `url(/figma-cs/${i.icon}.svg)` }} />

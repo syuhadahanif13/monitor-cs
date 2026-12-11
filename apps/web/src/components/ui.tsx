@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import { LOGO_URL } from '../config';
 import { peranTerakhir, type FrameFeed } from '../api';
@@ -30,6 +31,29 @@ import {
 
 /** Branch as in the CS / tablet header ("Jakarta Pusat – Petojo"): without the "RAJA EMAS - " prefix. */
 export const namaCabang = (nama: string) => nama.replace(/^RAJA EMAS\s*-\s*/i, '');
+
+/**
+ * A photo shown large over the page, with a ✕ button; a click beside it or Esc closes it too.
+ * Portal to <body>: an ancestor of a card can make position: fixed relative to the card instead of the screen.
+ */
+export function FotoBesar({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [onClose]);
+  return createPortal(
+    <div className="lacak-latar" onClick={onClose}>
+      <div className="foto-besar" onClick={(e) => e.stopPropagation()}>
+        <img src={src} alt={alt} />
+        <button type="button" className="foto-besar-tutup" aria-label="Tutup" onClick={onClose}>
+          ✕
+        </button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
 
 /** Full logo (emblem + wordmark as one image) for the login pages, on a dark header. */
 export function LogoLengkap() {
