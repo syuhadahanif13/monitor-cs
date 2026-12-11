@@ -85,7 +85,8 @@ export default function Tablet() {
     setKeluar('tanya');
     setKeluarErr(r ? ((await r.json().catch(() => null))?.error ?? 'Gagal keluar') : 'Tidak terhubung ke server');
   };
-  const live = useCounterLive(`/ws/display?token=${encodeURIComponent(token)}`);
+  // kamera: only the camera the checking screen shows is sent, as binary pictures (light on the tablet)
+  const live = useCounterLive(`/ws/display?token=${encodeURIComponent(token)}`, { kamera: true });
   const tx = live.tx;
   useFotoTahap(token, tx);
   const [toast, showToast] = useToast();

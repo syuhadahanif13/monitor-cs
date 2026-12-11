@@ -189,6 +189,14 @@ export function TahapanPemeriksaan({ tx, live, phase, item }: { tx: Transaction;
   useEffect(() => setPilih(null), [otomatis, item.id]); // a new stage starts: follow it again
   const aktif = pilih ?? otomatis;
   const label = tahap.find((t) => t.key === aktif)?.label ?? '';
+  // The one camera on screen now (none once a stored photo shows instead): the server sends only its pictures.
+  const kamera =
+    aktif === 'foto' ? (p.foto ? null : 'baki') : aktif === 'timbang' ? (p.berat != null && !live.weighing && p.beratFoto ? null : 'timbangan') : aktif === 'air' ? 'air' : null;
+  const { lihat } = live;
+  useEffect(() => {
+    lihat(kamera ? [kamera] : []);
+    return () => lihat([]);
+  }, [lihat, kamera]);
   return (
     <div className="tb-periksa">
       <section className="card tb-tahapan">

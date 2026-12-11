@@ -112,12 +112,28 @@ export interface CounterLive {
   antrianCall: AntrianCall | null;
   /** Water-scale test in progress: CS pressed "Mulai uji timbangan air". */
   airRun: { itemId: string; phase: string; startedAt: string } | null;
+  /** Customer tablet (opts.kamera): the cameras shown now; the server sends only their pictures. */
+  lihat: (cams: string[]) => void;
 }
 
-/** Live counter state over WebSocket (reconnects automatically). */
-export function useCounterLive(path: string | null): CounterLive {
+/**
+ * Live counter state over WebSocket (reconnects automatically).
+ * opts.kamera (customer tablet): no camera pictures until the page calls lihat(cams), then only those, as binary
+ * messages (no JSON parse or base64 decode per picture: much lighter on an Android tablet).
+ */
+export function useCounterLive(path: string | null, opts: { kamera?: boolean } = {}): CounterLive {
   const [feed] = useState(() => new FrameFeed());
+  const ref = useRef<WebSocket | null>(null);
+  const dilihat = useRef<string[]>([]);
+  const [lihat] = useState(() => (cams: string[]) => {
+    const next = [...new Set(cams)].sort();
+    if (next.join() === dilihat.current.join()) return;
+    dilihat.current = next;
+    const ws = ref.current;
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'lihat', cams: next }));
+  });
   const [s, setS] = useState<CounterLive>({
+    lihat,
     feed,
     connected: false,
     ready: false,
@@ -135,7 +151,7 @@ export function useCounterLive(path: string | null): CounterLive {
     antrianCall: null,
     airRun: null,
   });
-  const ref = useRef<WebSocket | null>(null);
+  const kamera = !!opts.kamera;
 
   useEffect(() => {
     if (!path) return;
@@ -143,26 +159,55 @@ export function useCounterLive(path: string | null): CounterLive {
     let timer: number | undefined;
     let shownAt: Record<string, number> = {}; // cam -> last time its picture went into React state
     let liveTimer: number | undefined; // the RS232 weight disappears when the cable goes quiet
+    // Binary pictures become blob: URLs. One is freed a few seconds after it is neither the newest picture nor the
+    // one in React state (an <img> may still be loading it).
+    const urlTerbaru: Record<string, string> = {};
+    const urlState: Record<string, string> = {};
+    const lepas = (url: string | undefined, cam: string) => {
+      if (url?.startsWith('blob:')) setTimeout(() => url !== urlTerbaru[cam] && url !== urlState[cam] && URL.revokeObjectURL(url), 3000);
+    };
+    const gambar = (cam: string, src: string) => {
+      const lama = urlTerbaru[cam];
+      urlTerbaru[cam] = src;
+      lepas(lama, cam);
+      feed.push(cam, src);
+      if (Date.now() - (shownAt[cam] ?? 0) < 900) return;
+      shownAt[cam] = Date.now();
+      const lamaState = urlState[cam];
+      urlState[cam] = src;
+      lepas(lamaState, cam);
+      setS((p) => ({ ...p, frames: { ...p.frames, [cam]: src } }));
+    };
     const open = () => {
-      const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}`);
+      const q = kamera ? `${path!.includes('?') ? '&' : '?'}biner=1&lihat=${dilihat.current.join(',')}` : '';
+      const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}${q}`);
+      ws.binaryType = 'arraybuffer';
       ref.current = ws;
+      let sapa = kamera; // the first message means the server has joined us: tell it the cameras again (may have changed meanwhile)
       ws.onopen = () => setS((p) => ({ ...p, connected: true }));
       ws.onclose = () => {
         setS((p) => ({ ...p, connected: false }));
         if (!stop) timer = window.setTimeout(open, 2000);
       };
       ws.onmessage = (e) => {
+        if (sapa) {
+          sapa = false;
+          ws.send(JSON.stringify({ type: 'lihat', cams: dilihat.current }));
+        }
+        if (e.data instanceof ArrayBuffer) {
+          // [length of the camera name][camera name][JPEG]
+          const b = new Uint8Array(e.data);
+          const cam = String.fromCharCode(...b.subarray(1, 1 + b[0]));
+          gambar(cam, URL.createObjectURL(new Blob([b.subarray(1 + b[0])], { type: 'image/jpeg' })));
+          return;
+        }
         const m = JSON.parse(e.data);
         if (m.type === 'scale_live') {
           clearTimeout(liveTimer);
           if (m.reading) liveTimer = window.setTimeout(() => setS((p) => ({ ...p, scaleLive: null })), 3500);
         }
         if (m.type === 'frame') {
-          const src = `data:image/jpeg;base64,${m.data}`;
-          feed.push(m.cam, src);
-          if (Date.now() - (shownAt[m.cam] ?? 0) < 900) return;
-          shownAt[m.cam] = Date.now();
-          setS((p) => ({ ...p, frames: { ...p.frames, [m.cam]: src } }));
+          gambar(m.cam, `data:image/jpeg;base64,${m.data}`);
           return;
         }
         if (m.type === 'agent' && !m.online) {
@@ -205,8 +250,9 @@ export function useCounterLive(path: string | null): CounterLive {
       clearTimeout(timer);
       clearTimeout(liveTimer);
       ref.current?.close();
+      for (const url of new Set([...Object.values(urlTerbaru), ...Object.values(urlState)])) if (url.startsWith('blob:')) URL.revokeObjectURL(url);
     };
-  }, [path]);
+  }, [path, kamera]);
 
   return s;
 }

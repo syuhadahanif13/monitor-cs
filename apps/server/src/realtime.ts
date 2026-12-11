@@ -80,6 +80,25 @@ interface Client {
   kind: Kind;
   /** Cameras whose picture is still on its way to this screen → a newer one arrived meanwhile. */
   sending: Map<CamRole, boolean>;
+  /** Cameras this screen shows now (the customer tablet tells, see ClientOpts); null = every camera. */
+  cams: Set<CamRole> | null;
+  /** Pictures as binary messages instead of base64 inside JSON (see frameBin). */
+  biner: boolean;
+}
+
+/** What a screen asks for when it connects (query of /ws/display) and later in a {type: "lihat"} message. */
+export interface ClientOpts {
+  cams?: CamRole[] | null;
+  biner?: boolean;
+}
+
+const CAMS: CamRole[] = ['baki', 'timbangan', 'xrf', 'air'];
+/** "baki,air" → the known camera names; undefined = not given (every camera). */
+export function parseCams(v: unknown): CamRole[] | undefined {
+  if (Array.isArray(v)) return CAMS.filter((c) => v.includes(c));
+  if (typeof v !== 'string') return undefined;
+  const list = v.split(',');
+  return CAMS.filter((c) => list.includes(c));
 }
 
 /** Newest picture of a camera; decoded only when the server itself needs it (AI reading, photo proof). */
@@ -87,12 +106,20 @@ class Frame {
   readonly at: number;
   readonly data: string;
   private decoded?: Buffer;
+  private binary?: Buffer;
   constructor(data: string, at = Date.now()) {
     this.data = data;
     this.at = at;
   }
   get buf(): Buffer {
     return (this.decoded ??= Buffer.from(this.data, 'base64'));
+  }
+  /**
+   * The picture as one binary WebSocket message: [length of the camera name][camera name][JPEG]. A third smaller
+   * than base64 in JSON, and the tablet shows it without parsing or decoding text. Built once per picture.
+   */
+  bin(cam: CamRole): Buffer {
+    return (this.binary ??= Buffer.concat([Buffer.from([cam.length]), Buffer.from(cam, 'ascii'), this.buf]));
   }
 }
 
@@ -302,11 +329,21 @@ export function setPreview(counterId: string, seconds: number) {
   void publishTx(counterId);
 }
 
-export async function joinClient(counterId: string, ws: WebSocket, kind: Kind) {
+export async function joinClient(counterId: string, ws: WebSocket, kind: Kind, opts: ClientOpts = {}) {
   const r = room(counterId);
-  const entry: Client = { ws, kind, sending: new Map() };
+  const entry: Client = { ws, kind, sending: new Map(), cams: opts.cams ? new Set(opts.cams) : null, biner: !!opts.biner };
   r.clients.add(entry);
   ws.on('close', () => r.clients.delete(entry));
+  // The customer tablet says which cameras it shows now: only those pictures are sent (a camera just added gets
+  // its newest picture right away).
+  ws.on('message', (raw) => {
+    const m = parse(raw);
+    if (m?.type !== 'lihat') return;
+    const cams = parseCams(m.cams);
+    const before = entry.cams;
+    entry.cams = cams ? new Set(cams) : null;
+    for (const cam of r.frames.keys()) if (wants(entry, cam) && !(before ? before.has(cam) : true)) sendFrame(r, entry, cam);
+  });
   send(ws, { type: 'agent', online: camsOnline(r) });
   send(ws, { type: 'scale', reading: r.scale, weighing: r.weighing });
   send(ws, { type: 'scale_live', reading: deviceScaleReading(r) });
@@ -608,8 +645,10 @@ const frameText = (cam: CamRole, f: Frame) => JSON.stringify({ type: 'frame', ca
  * One picture per camera at a time to each screen: a screen on a slow connection skips pictures (and gets
  * the newest one next) instead of falling further and further behind at 10–20 pictures a second.
  */
+const wants = (c: Client, cam: CamRole) => !c.cams || c.cams.has(cam);
+
 function sendFrame(r: Room, c: Client, cam: CamRole, text?: string) {
-  if (c.ws.readyState !== c.ws.OPEN) return;
+  if (c.ws.readyState !== c.ws.OPEN || !wants(c, cam)) return;
   if (c.sending.has(cam)) {
     c.sending.set(cam, true);
     return;
@@ -617,7 +656,7 @@ function sendFrame(r: Room, c: Client, cam: CamRole, text?: string) {
   const f = r.frames.get(cam);
   if (!f) return;
   c.sending.set(cam, false);
-  c.ws.send(text ?? frameText(cam, f), () => {
+  c.ws.send(c.biner ? f.bin(cam) : (text ?? frameText(cam, f)), () => {
     const newer = c.sending.get(cam);
     c.sending.delete(cam);
     if (newer) sendFrame(r, c, cam);

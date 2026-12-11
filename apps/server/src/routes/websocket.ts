@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { audit, one, q } from '../db.ts';
 import { checkPin, loginFailed, loginOk, randomToken, readStaffToken } from '../auth.ts';
 import { checkReading, saveReading, type TruexReading } from '../xrfdevice.ts';
-import { publishUnassigned, joinAgent, joinClient, joinDeviceCam, touchXrfRun } from '../realtime.ts';
+import { publishUnassigned, joinAgent, joinClient, joinDeviceCam, parseCams, touchXrfRun } from '../realtime.ts';
 import { HttpError, bad, counterForDisplay, edgeSockets, edgeTarget, isEdgeLogin, loginCheck } from './bersama.ts';
 
 export async function websocketRoutes(app: FastifyInstance) {
@@ -17,10 +17,11 @@ export async function websocketRoutes(app: FastifyInstance) {
   });
 
   app.get('/ws/display', { websocket: true }, async (ws, req) => {
-    const { token } = req.query as { token: string };
+    const { token, lihat, biner } = req.query as { token: string; lihat?: string; biner?: string };
     const c = await counterForDisplay(String(token ?? ''));
     if (!c) return ws.close(4001, 'unauthorized');
-    await joinClient(c.id, ws, 'display');
+    // lihat: the cameras the tablet shows (none = no pictures until it says so); biner=1: pictures as binary
+    await joinClient(c.id, ws, 'display', { cams: parseCams(lihat), biner: biner === '1' });
   });
 
   // Browser device camera (laptop/tablet webcam) as frame source; staff login required.
