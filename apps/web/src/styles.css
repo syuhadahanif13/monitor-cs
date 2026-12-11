@@ -2460,7 +2460,6 @@ select.in.in-kecil { width: auto; min-width: 0; padding: 6px 34px 6px 12px; font
 .layar-tunggu-titik i { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,.35); }
 .layar-tunggu-titik i.on { background: #f5c451; }
 @keyframes tunggu-putar { 0%, 40% { transform: rotate(0); } 60%, 100% { transform: rotate(180deg); } }
-.tunggu-ke-grafis { display: block; margin: 12px auto 0; }
 
 /* CS console: the customer tablet has not taken its photo of this transaction yet */
 .foto-belum { display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; margin-bottom: 12px; border-radius: 12px;
@@ -2734,7 +2733,6 @@ body.has-appnav .topbar.topbar .who b, .display .topbar.topbar .who b { color: v
 .display .page.tb-halaman { max-width: 1280px; margin: 0 auto; padding: 20px 40px 40px; }
 .tb-halaman > * + * { margin-top: 0; }
 .tb-halaman { display: flex; flex-direction: column; gap: 20px; }
-.tb-halaman > .tunggu-ke-grafis { align-self: center; }
 html body .page h1.tb-judul, .tb-judul { margin: 0; font-size: 24px; line-height: 32px; font-weight: 700; color: var(--fg-title); }
 .tb-judul2 { margin: 4px 0 -8px; font-size: 18px; line-height: 26px; font-weight: 700; color: var(--fg-text); }
 .tb-sub { margin: 0; font-size: 14px; line-height: 20px; color: var(--fg-text-2); }

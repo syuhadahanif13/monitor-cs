@@ -738,11 +738,10 @@ function CekSelesai({ tx, post }: { tx: Transaction; post: (p: string, b: unknow
 /** Step 6 (jual): signed — the Head Store checks the transaction before the money is paid. */
 /**
  * Seconds the details (total, CS rating, Google review QR) show first, and again after the customer taps the
- * graphic. Not rated yet: longer, since once the Head Store approves a transfer the customer may leave the counter.
- * Rated: a little more time to scan the Google review QR.
+ * graphic; the graphics then start by themselves (no button). Just rated: a little more time to scan the Google
+ * review QR.
  */
 const TUNGGU_DETAIL_AWAL = 15;
-const TUNGGU_DETAIL_BELUM_NILAI = 60;
 const TUNGGU_DETAIL_SETELAH_NILAI = 20;
 const TUNGGU_DETAIL_SENTUH = 30;
 
@@ -754,7 +753,7 @@ const TUNGGU_DETAIL_SENTUH = 30;
 function LayarTunggu({ tx, post, token }: { tx: Transaction; post: (p: string, b: unknown) => Promise<unknown> | void; token: string }) {
   const [materi, setMateri] = useState<Promo[]>([]);
   const [i, setI] = useState(0);
-  const [detailSampai, setDetailSampai] = useState(() => Date.now() + (tx.rating ? TUNGGU_DETAIL_AWAL : TUNGGU_DETAIL_BELUM_NILAI) * 1000);
+  const [detailSampai, setDetailSampai] = useState(() => Date.now() + TUNGGU_DETAIL_AWAL * 1000);
   const [, setDetik] = useState(0);
   // the customer just rated the CS: time to scan the Google review QR before the graphics start
   const dinilai = !!tx.rating;
@@ -786,17 +785,7 @@ function LayarTunggu({ tx, post, token }: { tx: Transaction; post: (p: string, b
     const t = window.setTimeout(() => setI((n) => n + 1), m.durasi * 1000);
     return () => clearTimeout(t);
   }, [detail, i, m?.id]);
-  if (detail || !m)
-    return (
-      <>
-        <Dana tx={tx} post={post} />
-        {!!materi.length && (
-          <button className="btn ghost tunggu-ke-grafis" onClick={() => setDetailSampai(0)}>
-            Tampilkan info Raja Emas
-          </button>
-        )}
-      </>
-    );
+  if (detail || !m) return <Dana tx={tx} post={post} />;
   return (
     <div className="layar-tunggu" onClick={() => setDetailSampai(Date.now() + TUNGGU_DETAIL_SENTUH * 1000)} role="button" aria-label="Lihat detail transaksi">
       <img key={m.id} src={m.gambarUrl} alt={m.judul} />
