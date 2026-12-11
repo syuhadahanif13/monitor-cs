@@ -225,3 +225,26 @@ export async function kecilkanGambar(dataUrl: string, maxSisi = 2000, quality = 
     return dataUrl;
   }
 }
+
+/**
+ * A photo taken with the device camera (tablet / phone: the camera opens straight away; a laptop shows the file
+ * picker), made smaller for upload. Null when cancelled. For proof photos such as the customer's Google review.
+ */
+export function fotoBukti(): Promise<string | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.setAttribute('capture', 'environment');
+    input.onchange = () => {
+      const f = input.files?.[0];
+      if (!f) return resolve(null);
+      const r = new FileReader();
+      r.onload = () => void kecilkanGambar(String(r.result), 1600, 0.85).then(resolve, () => resolve(String(r.result)));
+      r.onerror = () => resolve(null);
+      r.readAsDataURL(f);
+    };
+    // no change event when the picker is closed without a photo: nothing to do then
+    input.click();
+  });
+}

@@ -5,6 +5,13 @@ import {
   BANK_CODES,
   kadarAcuan,
   wajibAir,
+  perluBongkar,
+  bongkarSetuju,
+  siapTanyaBongkar,
+  xrfSetelahBongkar,
+  airSetelahBongkar,
+  XRF_SETELAH_BONGKAR,
+  XRF_POINTS,
   labelAcuan,
   finalPhase,
   phaseStarted,
@@ -292,6 +299,12 @@ export function stepGuard(tx: Transaction, to: StepKey) {
       need(it.awal.berat != null, `Item ${it.no}: berat belum ditetapkan`);
       need(it.awal.xrf.length > 0 || !!it.awal.airs?.length, `Item ${it.no}: belum ada hasil XRF / timbangan air`);
       if (!tx.demo) need(!wajibAir(it.jenis) || !!it.awal.airs?.length, `Item ${it.no}: ${it.jenis} (barang solid) wajib diuji timbangan air`);
+      if (!tx.demo && perluBongkar(it.jenis, 'awal')) {
+        // jewellery: XRF 1 → customer agrees to take it apart → XRF 2 → water scale
+        need(bongkarSetuju(it.awal), `Item ${it.no}: ${siapTanyaBongkar(it.awal) ? 'menunggu persetujuan bongkar dari pelanggan di tablet' : `uji XRF pertama belum ${XRF_POINTS.awal} titik`}`);
+        need(xrfSetelahBongkar(it.awal).length >= XRF_SETELAH_BONGKAR, `Item ${it.no}: uji XRF kedua (setelah dibongkar) belum ada`);
+        need(airSetelahBongkar(it.awal).length > 0, `Item ${it.no}: timbangan air setelah dibongkar belum ada`);
+      }
       need(kadarAcuan(it.awal) != null, `Item ${it.no}: pilih pengukuran yang dipakai untuk ${cek ? 'hasil' : 'harga'} (${labelAcuan(it.awal)})`);
       if (cek) continue; // no price in Cek Emas
       const h = hargaItem(tx, it, it.awal);
@@ -413,7 +426,8 @@ export const simpanGrup = async (id: string | null, body: any, oleh: string) => 
 export async function payout(t: any, s: StaffSession, bukti?: string) {
   const by = s.role === 'finance' ? `${s.nama} (finance)` : s.nama;
   const cash = t.pembayaran?.metode === 'tunai';
-  if (!cash && !bukti) throw bad('Unggah bukti transfer');
+  // Cash handed over at the counter needs proof too (photo of the hand-over or the signed receipt): Finance sees it.
+  if (!bukti) throw bad(cash ? 'Unggah foto bukti serah terima uang tunai' : 'Unggah bukti transfer');
   const file = bukti ? decodeUpload(bukti, true) : null;
   const buktiPath = file ? await saveFile('bukti', file.buf, file.ext) : null;
   const r = await q(

@@ -9,6 +9,9 @@ import {
   type Transaction,
   teksPembatalan,
   kurangSerial,
+  ALASAN_TOLAK_BONGKAR,
+  perluBongkar,
+  siapTanyaBongkar,
 } from '@rajaemas/shared';
 import { audit, one, pool, q, urutCounter } from '../db.ts';
 import { randomToken, issueStaffToken, notaSlug, type StaffSession } from '../auth.ts';
@@ -283,6 +286,33 @@ export async function tabletRoutes(app: FastifyInstance) {
     const buf = await readStored(f.path);
     await audit(f.tx_id, s.nama, 'foto_tablet.buka', { id });
     return reply.type(f.path.endsWith('.png') ? 'image/png' : 'image/jpeg').header('cache-control', 'private, no-store').send(buf);
+  });
+
+  // Jewellery after XRF 1: the customer answers on the tablet whether the piece may be taken apart (XRF 2 and the
+  // water scale follow). "Tidak" ends the transaction: tidak jadi, reason ALASAN_TOLAK_BONGKAR.
+  app.post('/api/display/:token/bongkar', async (req) => {
+    const { token } = req.params as { token: string };
+    const { counter, tx } = await txForDisplay(token);
+    const b = (req.body ?? {}) as { itemId?: string; setuju?: boolean };
+    const it = tx.items.find((x) => x.id === b.itemId);
+    if (!it || !perluBongkar(it.jenis, 'awal')) throw bad('Barang tidak memerlukan persetujuan bongkar');
+    if (tx.step !== 'welcome' && tx.step !== 'cek') throw bad('Pemeriksaan awal sudah ditutup');
+    if (it.awal.bongkar) throw bad('Persetujuan bongkar barang ini sudah dijawab');
+    if (!siapTanyaBongkar(it.awal)) throw bad('Uji XRF pertama barang ini belum selesai');
+    const at = new Date().toISOString();
+    if (b.setuju === true) {
+      const r = await q(`UPDATE items SET awal_bongkar = $1 WHERE id = $2 AND awal_bongkar IS NULL RETURNING id`, [JSON.stringify({ status: 'setuju', at }), it.id]);
+      if (!r.length) throw bad('Persetujuan bongkar barang ini sudah dijawab');
+      await audit(tx.id, 'pelanggan', 'item.bongkar', { itemId: it.id, no: it.no, status: 'setuju' });
+    } else if (b.setuju === false) {
+      await q(`UPDATE items SET awal_bongkar = $1 WHERE id = $2 AND awal_bongkar IS NULL`, [JSON.stringify({ status: 'tolak', at }), it.id]);
+      const alasan = { kode: ALASAN_TOLAK_BONGKAR.kode, alasan: ALASAN_TOLAK_BONGKAR.label, catatan: `Barang ${it.no}${it.nama ? ` (${it.nama})` : ''}` };
+      const batal = await batalkan(tx, alasan, 'pelanggan', null);
+      await audit(tx.id, 'pelanggan', 'item.bongkar', { itemId: it.id, no: it.no, status: 'tolak' });
+      await audit(tx.id, 'pelanggan', 'tx.decline', { ...batal, alasan: teksPembatalan(batal) });
+    } else throw bad('Jawaban tidak dikenal');
+    await publishTx(counter.id);
+    return { ok: true };
   });
 
   app.post('/api/display/:token/survey', async (req) => {

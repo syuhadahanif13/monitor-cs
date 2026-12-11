@@ -3247,3 +3247,33 @@ html body.cs-nav-bawah .topbar.topbar .who { flex: none; margin-left: 12px; disp
 .cs-nav.lipat .cs-nav-item:not(:first-child) { display: none; }
 .cs-nav.lipat .cs-nav-item { width: 64px; background: rgba(255, 255, 255, .85); color: var(--fg-title); font-weight: 600; box-shadow: 0 2px 8px rgba(55, 31, 118, .1); }
 @media (prefers-reduced-motion: reduce) { .cs-nav { transition: none; } }
+
+/* Finance: proof of payment shown in the detail (cash hand-over by CS, or transfer) */
+.fin-bukti { display: grid; gap: 6px; margin: 12px 0; }
+.fin-bukti img { display: block; width: 100%; max-height: 320px; object-fit: contain; border-radius: 10px; border: 1px solid var(--line); background: #fff; }
+
+/* Photo of the customer's posted Google review (proof for "Sudah mengulas") */
+.ulasan-bukti { display: inline-block; vertical-align: middle; margin-left: 6px; }
+.ulasan-bukti img { display: block; width: 36px; height: 36px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
+
+/* Nota page: every document of the transaction, linked from the one WhatsApp link */
+.dokumen-anda { max-width: 820px; margin: 12px auto; padding: 14px 18px; border-radius: 12px; background: #fff; border: 1px solid var(--line); }
+.dokumen-anda ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.dokumen-anda li, .dokumen-anda a { display: flex; align-items: center; gap: 8px; }
+.dokumen-anda .ms { font-size: 20px; color: var(--gold, #D4AF37); }
+
+/* Tablet: customer's consent to take a jewellery piece apart after XRF 1 (TanyaBongkar) */
+.tb-bongkar { position: absolute; inset: 0; padding: 24px; display: grid; gap: 14px; align-content: center; background: #fff; color: #2b2b2b; border-radius: inherit; overflow: auto; }
+.tb-kamera-isi > .tb-bongkar:not(.tb-langsung):not(.panel):not(.timbang-proses) { padding: 24px 28px; } /* over the camera panel's own padding */
+.tb-bongkar h3 { margin: 0; font-size: 22px; color: #3B1F5C; }
+.tb-bongkar p { margin: 0; font-size: 16px; line-height: 1.5; }
+.tb-bongkar-peringatan { padding: 10px 12px; border-radius: 10px; background: #FEF2F2; color: #991B1B; }
+.tb-bongkar-tombol { display: flex; gap: 10px; flex-wrap: wrap; }
+.tb-bongkar-tombol .btn { flex: 1 1 160px; min-height: 48px; font-size: 16px; }
+/* CS: bongkar stage status */
+.cs-bongkar p { margin: 0; line-height: 1.6; }
+
+/* CS customer form: returning customer from the old CRM (IONBIT) */
+.pelanggan-lama { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: #F3EEFB; color: var(--fg-text, #2b2b2b); font-size: 13px; line-height: 1.5; }
+.pelanggan-lama .ms { color: #5B2A86; font-size: 20px; }
+.pelanggan-lama b.ok { color: #1E7B45; }

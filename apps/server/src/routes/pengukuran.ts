@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import crypto from 'node:crypto';
 import {
   XRF_POINTS,
+  perluBongkar,
   type AcuanPilihan,
   densitasDariBerat,
   kadarDariDensitas,
@@ -72,6 +73,9 @@ export async function pengukuranRoutes(app: FastifyInstance) {
       return { ok: true };
     }
     if (list.length >= 10) throw bad('Maksimal 10 hasil timbangan air per item');
+    // Jewellery: the water scale comes after the piece was taken apart (customer agreed on the tablet, XRF 2 done)
+    const bongkar = perluBongkar(it.jenis, phase);
+    if (bongkar && it.awal_bongkar?.status !== 'setuju') throw bad('Timbangan air perhiasan dilakukan setelah dibongkar: tunggu persetujuan bongkar dari pelanggan di tablet');
     const num = (v: unknown, a: number, z: number) => {
       if (v == null || v === '') return null;
       const n = Number(v);
@@ -124,6 +128,7 @@ export async function pengukuranRoutes(app: FastifyInstance) {
       at: new Date().toISOString(),
       ...(src.deviceAt ? { deviceAt: src.deviceAt } : {}),
       ...(foto ? { foto } : {}),
+      ...(bongkar ? { setelahBongkar: true } : {}),
     };
     // Reading and audit entry in one statement (one round trip to the remote database)
     await q(
@@ -256,6 +261,8 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     const phase = parsePhase(body.phase);
     const on = body.on !== false;
     if (on && !phaseOpen(it.step, phase)) throw bad(phase === 'awal' ? 'Hasil cek awal terkunci setelah tahap persetujuan' : 'Timbangan air validasi hanya di tahap validasi');
+    if (on && perluBongkar(it.jenis, phase) && it.awal_bongkar?.status !== 'setuju')
+      throw bad('Timbangan air perhiasan dilakukan setelah dibongkar: tunggu persetujuan bongkar dari pelanggan di tablet');
     setAirRun(it.counter_id, on ? { itemId: id, phase } : null);
     await audit(it.tx_id, s.nama, on ? 'air.start' : 'air.stop', { itemId: id, phase });
     return { ok: true, on };
@@ -295,8 +302,9 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     const pdfPath = await saveFile('xrf', pdf, 'pdf');
     for (const [i, p] of result.points.entries()) {
       await q(
-        `INSERT INTO xrf_measurements (counter_id, item_id, phase, au, elements, method, measured_at, pdf_path, source_file, row_hash)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        // jewellery: points shot after the customer agreed to take it apart are XRF 2
+        `INSERT INTO xrf_measurements (counter_id, item_id, phase, au, elements, method, measured_at, pdf_path, source_file, row_hash, setelah_bongkar)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, ($3 = 'awal' AND EXISTS (SELECT 1 FROM items WHERE id = $2 AND awal_bongkar->>'status' = 'setuju')))`,
         [it.counter_id, id, phase, p.au, JSON.stringify(p.elements), p.method ?? null, p.measuredAt ?? new Date().toISOString(), pdfPath, body.fileName ?? null, `${pdfHash}:${i}`],
       );
     }
@@ -374,13 +382,14 @@ export async function pengukuranRoutes(app: FastifyInstance) {
        ), ok AS (SELECT (SELECT count(*) FROM r) = $5 AS semua),
        m AS (
          INSERT INTO xrf_measurements
-           (counter_id, item_id, phase, au, elements, method, sample_name, measured_at, source_file, row_hash)
-         SELECT $1, $3, $4, COALESCE(r.au, 0), r.elements, COALESCE(r.method, r.mode), r.name, r.measured_at, r.source_file, r.hash
+           (counter_id, item_id, phase, au, elements, method, sample_name, measured_at, source_file, row_hash, setelah_bongkar)
+         SELECT $1, $3, $4, COALESCE(r.au, 0), r.elements, COALESCE(r.method, r.mode), r.name, r.measured_at, r.source_file, r.hash,
+                ($4 = 'awal' AND EXISTS (SELECT 1 FROM items WHERE id = $3 AND awal_bongkar->>'status' = 'setuju'))
            FROM r WHERE (SELECT semua FROM ok)
          ON CONFLICT (counter_id, row_hash) DO UPDATE SET
            item_id = EXCLUDED.item_id, phase = EXCLUDED.phase, au = EXCLUDED.au,
            elements = EXCLUDED.elements, method = EXCLUDED.method, sample_name = EXCLUDED.sample_name,
-           measured_at = EXCLUDED.measured_at, excluded = false
+           measured_at = EXCLUDED.measured_at, excluded = false, setelah_bongkar = EXCLUDED.setelah_bongkar
          RETURNING id, row_hash
        ), u AS (
          UPDATE xrf_device_readings d SET item_id = $3, phase = $4, attached_at = now(), measurement_id = m.id,

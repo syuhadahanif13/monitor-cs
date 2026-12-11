@@ -436,7 +436,7 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
               ) : (
                 <div style={{ textAlign: 'center' }}>
                   <div style={{ fontSize: 26 }}>🧾</div>
-                  <b>{bukti ? 'PDF bukti dipilih' : cash ? 'Foto serah terima uang (opsional)' : 'Pilih bukti transfer (JPG, PNG, PDF)'}</b>
+                  <b>{bukti ? 'PDF bukti dipilih' : cash ? 'Foto bukti serah terima uang (wajib)' : 'Pilih bukti transfer (JPG, PNG, PDF)'}</b>
                 </div>
               )}
             </div>
@@ -454,7 +454,7 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
             <button
               className="btn gold"
               style={{ marginTop: 10, width: '100%' }}
-              disabled={busy || (!cash && !bukti)}
+              disabled={busy || !bukti}
               onClick={() => act(() => api(`/api/finance/tx/${row.id}/paid`, { body: { bukti: bukti ?? undefined } }), 'Dibayar — transaksi selesai, penjual menerima WhatsApp')}
             >
               {cash ? 'Tandai sudah dibayar tunai' : 'Simpan bukti & tandai dibayar'}
@@ -463,11 +463,22 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
         )}
 
         {row.paidProofUrl && (
-          <p>
-            <a href={row.paidProofUrl} target="_blank">
-              Lihat bukti {cash ? 'pembayaran' : 'transfer'}
-            </a>
-          </p>
+          // the proof itself on the page (a PDF stays a link): cash paid by CS at the counter, or a transfer
+          <div className="fin-bukti">
+            <span className="muted">
+              Bukti {cash ? 'serah terima tunai' : 'transfer'}
+              {row.paid_by_nama ? ` · ${row.paid_by_nama}` : ''}
+            </span>
+            {/\.pdf(\?|$)/i.test(row.paidProofUrl) ? (
+              <a href={row.paidProofUrl} target="_blank" rel="noreferrer">
+                Buka bukti (PDF)
+              </a>
+            ) : (
+              <a href={row.paidProofUrl} target="_blank" rel="noreferrer">
+                <img src={row.paidProofUrl} alt={`Bukti ${cash ? 'serah terima tunai' : 'transfer'}`} />
+              </a>
+            )}
+          </div>
         )}
         {(row.status === 'dibayar' || row.status === 'lunas') && row.paid_at && !row.received_at && (
           <button

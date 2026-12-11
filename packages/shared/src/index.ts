@@ -58,7 +58,7 @@ export const hasNota = (s: TxStatus) => s === 'menunggu_validasi' || s === 'menu
 
 export const XRF_POINTS: Record<Phase, number> = { awal: 3, validasi: 2 };
 
-export const SUMBER_OPTIONS = ['Kebetulan lewat', 'Dari keluarga/teman', 'Instagram', 'TikTok', 'Google Maps', 'Lainnya'];
+export const SUMBER_OPTIONS = ['Sudah pernah', 'Kebetulan lewat', 'Dari keluarga/teman', 'BPRS', 'Instagram', 'TikTok', 'Google Maps', 'Lainnya'];
 export const KEPEMILIKAN_OPTIONS = ['Milik sendiri', 'Milik keluarga'];
 export const JENIS_OPTIONS = ['Perhiasan', 'Logam mulia', 'Koin', 'Lainnya'];
 /**
@@ -96,6 +96,8 @@ export const ALASAN_BATAL: readonly AlasanBatal[] = [
   { kode: 'salah_input', label: 'Salah input / transaksi ganda', untuk: ['jual', 'beli', 'tukar', 'cek'], petugas: true },
   { kode: ALASAN_LAINNYA, label: 'Lainnya', untuk: ['jual', 'beli', 'tukar', 'cek'] },
 ];
+/** Pelanggan menolak perhiasannya dibongkar setelah uji XRF pertama: transaksi tidak jadi (bukan pilihan di daftar). */
+export const ALASAN_TOLAK_BONGKAR = { kode: 'tolak_bongkar', label: 'Pelanggan tidak bersedia perhiasan dibongkar' };
 /** Ditolak Head Store: bukan pilihan, dicatat otomatis dengan alasan Head Store sebagai catatan. */
 export const ALASAN_HEAD_STORE = { kode: 'ditolak_head_store', label: 'Ditolak Head Store' };
 export const alasanBatalFor = (jenis: TxJenis, petugas: boolean) => ALASAN_BATAL.filter((a) => a.untuk.includes(jenis) && (petugas || !a.petugas));
@@ -157,6 +159,8 @@ export interface XrfPoint {
   measuredAt: string;
   pdfUrl: string | null;           // original PEDX PDF
   fotoUrl: string | null;          // TrueX camera photo of this test point
+  /** Jewellery: shot after the customer agreed to take the piece apart (XRF 2), not before (XRF 1). */
+  setelahBongkar?: boolean;
 }
 
 /**
@@ -180,6 +184,8 @@ export interface AirReading {
   deviceAt?: string;
   /** Proof photo from the water-scale camera at the moment CS recorded it (URL), if that camera is set. */
   foto?: string | null;
+  /** Jewellery: weighed after the piece was taken apart (the water scale comes after the second XRF). */
+  setelahBongkar?: boolean;
 }
 /**
  * Which single measurement CS chose as the kadar for the price of one item in one phase:
@@ -219,6 +225,14 @@ export interface PhaseData {
   airs?: AirReading[];
   /** The measurement CS chose for the price ("rata" = the XRF average); null = not chosen, the XRF average counts. */
   acuan?: AcuanPilihan;
+  /** Jewellery, first check: the customer's answer on the tablet to taking the piece apart (null = not asked yet). */
+  bongkar?: Bongkar | null;
+}
+
+/** Customer's answer to taking a jewellery piece apart after the first XRF test. "tolak" ends the transaction. */
+export interface Bongkar {
+  status: 'setuju' | 'tolak';
+  at: string;
 }
 
 /** Sub item: a named part of an item (e.g. "Pengait cincin") whose weight is part of the item's weight. No own test or price. */
@@ -375,7 +389,7 @@ export interface Transaction {
   jenis: TxJenis;
   /** Made by a demo account: gold check may be auto-filled, no KTP/Dukcapil. Not a real transaction. */
   demo: boolean;
-  googleReview: { status: GoogleReview; requestedAt: string | null; reviewedAt: string | null };
+  googleReview: { status: GoogleReview; requestedAt: string | null; reviewedAt: string | null; /** photo of the posted review, taken by CS */ buktiUrl?: string | null };
   documents: DocRef[];
   items: Item[];
   /** Beli: bars bought, with serial numbers. Empty for jual. */
@@ -537,6 +551,21 @@ export function karatAcuan(p: PhaseData): number | null {
 export const JENIS_WAJIB_AIR: readonly string[] = ['Logam mulia', 'Koin'];
 export const wajibAir = (jenis: string | null | undefined) => !!jenis && JENIS_WAJIB_AIR.includes(jenis);
 
+/**
+ * Jewellery, first check: XRF 1 (XRF_POINTS.awal points) → the customer agrees on the tablet to take the piece apart
+ * → XRF 2 on the opened piece (at least XRF_SETELAH_BONGKAR points) → water scale. A customer who refuses ends the
+ * transaction (tidak jadi, reason ALASAN_TOLAK_BONGKAR).
+ */
+export const JENIS_BONGKAR: readonly string[] = ['Perhiasan'];
+export const perluBongkar = (jenis: string | null | undefined, phase: Phase) => phase === 'awal' && !!jenis && JENIS_BONGKAR.includes(jenis);
+export const XRF_SETELAH_BONGKAR = 1;
+export const xrfSebelumBongkar = (p: PhaseData) => p.xrf.filter((x) => !x.setelahBongkar);
+export const xrfSetelahBongkar = (p: PhaseData) => p.xrf.filter((x) => x.setelahBongkar);
+export const airSetelahBongkar = (p: PhaseData) => (p.airs ?? []).filter((a) => a.setelahBongkar);
+/** XRF 1 is complete: the tablet asks the customer about taking the piece apart. */
+export const siapTanyaBongkar = (p: PhaseData) => p.berat != null && xrfSebelumBongkar(p).length >= XRF_POINTS.awal;
+export const bongkarSetuju = (p: PhaseData) => p.bongkar?.status === 'setuju';
+
 export const perluPilihKadar = (p: PhaseData): boolean => !!p.airs?.length && (!p.acuan || kadarAcuan(p) == null);
 
 /**
@@ -546,6 +575,15 @@ export const perluPilihKadar = (p: PhaseData): boolean => !!p.airs?.length && (!
  */
 export function itemSelesai(p: PhaseData, phase: Phase, jenis?: string): boolean {
   if (p.berat == null) return false;
+  if (perluBongkar(jenis, phase))
+    return (
+      siapTanyaBongkar(p) &&
+      bongkarSetuju(p) &&
+      xrfSetelahBongkar(p).length >= XRF_SETELAH_BONGKAR &&
+      airSetelahBongkar(p).length > 0 &&
+      !perluPilihKadar(p) &&
+      kadarAcuan(p) != null
+    );
   if (phase === 'awal' && jenis && wajibAir(jenis) && !p.airs?.length) return false;
   return p.airs?.length ? !perluPilihKadar(p) : p.xrf.length >= XRF_POINTS[phase] && kadarAcuan(p) != null;
 }
@@ -763,6 +801,8 @@ export function waMessage(tx: Transaction, origin: string): string {
     lines.push(tx.bank ? `Dana telah ditransfer ke rekening ${tx.bank.bank} ${maskNorek(tx.bank.norek)} a.n. ${tx.bank.atasNama}.` : 'Dana telah dibayarkan tunai di counter.');
   if (tx.notaUrl) lines.push('', `${beli ? 'Nota' : 'Nota pembelian'}: ${origin}${tx.notaUrl}`);
   for (const it of tx.items) if (it.reportUrl) lines.push(`Laporan uji XRF item ${it.no} (${it.nama}): ${origin}${it.reportUrl}`);
+  // the signed letters too (ownership statement, sale agreement, purchase letter)
+  for (const d of tx.documents ?? []) lines.push(`${DOC_SHORT[d.kind]} ${d.no}: ${d.url.startsWith('/') ? origin + d.url : d.url}`);
   lines.push('', 'Simpan pesan ini sebagai bukti transaksi.');
   return lines.join('\n');
 }

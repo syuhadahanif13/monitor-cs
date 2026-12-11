@@ -87,7 +87,9 @@ test('grup finance & promo tablet', { skip: TEST_DATABASE_URL ? false : 'TEST_DA
   await q('UPDATE counters SET active_tx_id = NULL WHERE id = $1', [tunai.counter_id]);
   const perlu = (await call(finPusat, 'GET', '/api/finance/tx?status=menunggu_pembayaran')).body;
   assert.equal(perlu.rows.find((r: any) => r.id === tunai.id)?.tunai_ditinggal, true, 'CS menutup layanan: tampil untuk finance');
-  assert.equal((await call(finPusat, 'POST', `/api/finance/tx/${tunai.id}/paid`, {})).status, 200);
+  // cash needs proof of the hand-over now
+  assert.equal((await call(finPusat, 'POST', `/api/finance/tx/${tunai.id}/paid`, {})).status, 400, 'tunai tanpa bukti ditolak');
+  assert.equal((await call(finPusat, 'POST', `/api/finance/tx/${tunai.id}/paid`, { bukti: PNG })).status, 200);
   assert.ok(!(await lihat(finPusat)).includes(tunai.id));
 
   // Demo transaction waiting for a payout: hidden from the list, but counted so the page can say so.

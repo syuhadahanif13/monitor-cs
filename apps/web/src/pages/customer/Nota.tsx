@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rupiah, teksSni, terbilang, totalTx, type Ownership, type Transaction, identitas } from '@rajaemas/shared';
+import { DOC_SHORT, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rupiah, teksSni, terbilang, totalTx, type Ownership, type Transaction, identitas } from '@rajaemas/shared';
 import { api, fmtDate } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
 import { COMPANY } from '../../config';
@@ -67,6 +67,7 @@ function NotaJual({ tx }: { tx: NotaTx }) {
   return (
     <>
       <PrintBar />
+      <DokumenAnda tx={tx} />
       <div className={`doc nota-rei ${tx.items.length > 16 ? 'padat sangat-padat' : tx.items.length > 8 ? 'padat' : ''} ${tx.invalid ? 'void' : ''}`}>
         <TidakBerlaku tx={tx} />
         <div className="nota-kop">
@@ -266,6 +267,7 @@ function NotaBeli({ tx }: { tx: Transaction }) {
   return (
     <>
       <PrintBar />
+      <DokumenAnda tx={tx} />
       <div className={`doc nota-rei-beli ${tx.invalid ? 'void' : ''}`}>
         <TidakBerlaku tx={tx} />
         <div className="head">
@@ -407,5 +409,40 @@ function NotaBeli({ tx }: { tx: Transaction }) {
         </button>
       </div>
     </>
+  );
+}
+
+/**
+ * Every document of the transaction, at the top of the nota page (not printed). The WhatsApp message carries one
+ * link (an approved template has a fixed number of variables): this page, and from here the XRF reports and the
+ * signed letters the customer should keep.
+ */
+function DokumenAnda({ tx }: { tx: Transaction }) {
+  const xrf = tx.items.filter((it) => it.reportUrl);
+  if (!xrf.length && !tx.documents.length) return null;
+  return (
+    <div className="noprint dokumen-anda">
+      <b>Dokumen transaksi {tx.no}</b>
+      <ul>
+        <li>
+          <span className="ms" aria-hidden>receipt_long</span> Nota (halaman ini)
+        </li>
+        {xrf.map((it) => (
+          <li key={it.id}>
+            <a href={it.reportUrl!} target="_blank" rel="noreferrer">
+              <span className="ms" aria-hidden>science</span> Laporan uji XRF item {it.no}
+              {it.nama ? ` · ${it.nama}` : ''}
+            </a>
+          </li>
+        ))}
+        {tx.documents.map((d) => (
+          <li key={d.no}>
+            <a href={d.url} target="_blank" rel="noreferrer">
+              <span className="ms" aria-hidden>description</span> {DOC_SHORT[d.kind]} · {d.no}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

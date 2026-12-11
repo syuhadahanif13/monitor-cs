@@ -5,6 +5,7 @@ import { GOOGLE_REVIEW_LABEL, JENIS_TX_LABEL, STATUS_LABEL, hasNota, rupiah, ste
 import { api, getToken } from '../../api';
 import BranchSwitch from '../../components/BranchSwitch';
 import { FotoBesar, TopBar } from '../../components/ui';
+import { fotoBukti } from '../../components/deviceCam';
 
 interface Row {
   id: string;
@@ -32,6 +33,7 @@ interface Row {
   /** the ID photo (KTP / SIM / paspor) taken at the start is kept */
   ada_ktp: boolean;
   google_review: GoogleReview;
+  googleReviewBuktiUrl?: string | null;
   documents: { kind: string; no: string; url: string }[];
   xrf: { no: number; nama: string; url: string }[];
 }
@@ -217,7 +219,13 @@ export default function Riwayat() {
     const t = setTimeout(() => load(), cari ? 300 : 0);
     return () => clearTimeout(t);
   }, [cari, status, branch]);
-  const setReview = (id: string, status: GoogleReview) => api(`/api/tx/${id}/google-review`, { body: { status } }).then(() => load());
+  // "Sudah mengulas" needs a photo of the posted review: the camera opens first
+  const setReview = async (id: string, status: GoogleReview) => {
+    const bukti = status === 'sudah' ? await fotoBukti() : undefined;
+    if (status === 'sudah' && !bukti) return load();
+    await api(`/api/tx/${id}/google-review`, { body: { status, bukti: bukti ?? undefined } }).catch((e) => alert(e.message));
+    load();
+  };
   return (
     <>
       <TopBar where={me ? <BranchSwitch role={me.staff.role} nama={lintas ? 'Finance' : me.branch.nama} /> : undefined} right={<AdminLinks role={role}  nama={me?.staff.nama} />} />
@@ -316,6 +324,11 @@ export default function Riwayat() {
                       </select>
                     ) : (
                       <span className="muted">–</span>
+                    )}
+                    {r.googleReviewBuktiUrl && (
+                      <a className="ulasan-bukti" href={r.googleReviewBuktiUrl} target="_blank" rel="noreferrer" title="Bukti ulasan">
+                        <img src={r.googleReviewBuktiUrl} alt="Bukti ulasan Google" />
+                      </a>
                     )}
                   </td>
                   <td data-label="Dokumen">

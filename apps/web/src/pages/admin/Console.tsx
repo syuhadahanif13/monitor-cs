@@ -14,8 +14,14 @@ import {
   stepsFor,
   subNo,
   XRF_POINTS,
+  XRF_SETELAH_BONGKAR,
+  airSetelahBongkar,
+  bongkarSetuju,
   itemSelesai,
+  perluBongkar,
   wajibAir,
+  xrfSebelumBongkar,
+  xrfSetelahBongkar,
   waMessage,
   waPesan,
   waNumber,
@@ -45,7 +51,7 @@ import {
 import { api, fmtTime, getToken, setToken, useCounterLive, type AntrianCall, type UnassignedXrf } from '../../api';
 import { ELEMENT_NAMES } from '../../components/customer';
 import { CamPanel, FotoBesar, RunClock, ItemTable, Qr, RekeningBadge, ScaleBadge, TopBar, namaCabang, scaleSourceText, useToast } from '../../components/ui';
-import { DeviceVideo, ambilBingkai, captureJpeg, captureJpegTunggu, kecilkanGambar, useVideoDevices } from '../../components/deviceCam';
+import { DeviceVideo, ambilBingkai, captureJpeg, captureJpegTunggu, fotoBukti, kecilkanGambar, useVideoDevices } from '../../components/deviceCam';
 import { BeliDone, BeliItems } from './Beli';
 import { TtdCs } from '../../components/TtdCs';
 import { FotoProfil } from '../../components/FotoProfil';
@@ -676,6 +682,18 @@ interface KnownCustomer {
   verifiedAt: string | null;
   referenceNumber: string | null;
   txCount: number;
+  googleReviewSudah?: boolean;
+}
+/** Returning customer from the old CRM (IONBIT): matched by NIK or by the exact phone number. */
+interface PelangganIonbit {
+  found: boolean;
+  id: number;
+  nama: string;
+  hp: string | null;
+  sudahUlasan: boolean;
+  transaksi: number;
+  terakhir: string | null;
+  cocok: 'nik' | 'hp';
 }
 
 interface IdvState {
@@ -759,6 +777,31 @@ function NewTx({
       cancelled = true;
     };
   }, [custKey]);
+  // Old CRM (IONBIT): once the NIK and name are in (KTP read), or else a typed phone number, look the person up; their
+  // phone number and Google review status fill in. A short pause so typing does not ask on every key.
+  const [ionbit, setIonbit] = useState<PelangganIonbit | null>(null);
+  const hpDigit = c.hp.replace(/\D/g, '');
+  const ionbitKunci = isKtp && c.nik.length === 16 && c.nama.trim().length >= 3 ? `nik:${c.nik}:${c.nama.trim().toUpperCase()}` : hpDigit.length >= 10 ? `hp:${hpDigit}` : '';
+  useEffect(() => {
+    if (!ionbitKunci) {
+      setIonbit(null);
+      return;
+    }
+    let batal = false;
+    const t = setTimeout(() => {
+      api<PelangganIonbit>('/api/customers/ionbit', { body: ionbitKunci.startsWith('nik:') ? { nik: c.nik, nama: c.nama, hp: c.hp } : { hp: c.hp, nama: c.nama } })
+        .then((p) => {
+          if (batal) return;
+          setIonbit(p.found ? p : null);
+          if (p.found && p.hp) setC((prev) => (prev.hp ? prev : { ...prev, hp: p.hp!.startsWith('62') ? '0' + p.hp!.slice(2) : p.hp! }));
+        })
+        .catch(() => {});
+    }, 600);
+    return () => {
+      batal = true;
+      clearTimeout(t);
+    };
+  }, [ionbitKunci]);
   const knownVerified =
     !!known?.verified && known.nama === c.nama.trim().toUpperCase() && dmyToIso(known.tglLahir) === c.tglLahir;
 
@@ -1128,6 +1171,26 @@ function NewTx({
             Nomor HP{jenis === 'cek' && !demo ? <b className="wajib">*</b> : ''} <small className="muted">· WhatsApp, {jenis === 'cek' ? 'untuk kirim hasil cek' : 'untuk kirim nota & laporan'}</small>
           </label>
           <input className="in" inputMode="tel" value={c.hp} placeholder="08xxx" onChange={(e) => setC({ ...c, hp: e.target.value })} />
+          {(ionbit || known?.googleReviewSudah) && (
+            <div className="pelanggan-lama">
+              <span className="ms" aria-hidden>
+                person_check
+              </span>
+              <span>
+                {ionbit ? (
+                  <>
+                    <b>Pelanggan lama (CRM IONBIT)</b> · {ionbit.nama}
+                    {ionbit.transaksi ? ` · ${ionbit.transaksi} transaksi` : ''}
+                    {ionbit.terakhir ? `, terakhir ${new Date(ionbit.terakhir).toLocaleDateString('id-ID')}` : ''}
+                    {ionbit.cocok === 'hp' ? ' · dikenali dari No. HP, pastikan orangnya sama' : ''}
+                    <br />
+                  </>
+                ) : null}
+                Ulasan Google Maps:{' '}
+                <b className={ionbit?.sudahUlasan || known?.googleReviewSudah ? 'ok' : ''}>{ionbit?.sudahUlasan || known?.googleReviewSudah ? 'sudah mengulas' : 'belum mengulas'}</b>
+              </span>
+            </div>
+          )}
 
           {idvEnabled && isKtp && (
             <div style={{ marginTop: 14, padding: 12, borderRadius: 12, background: '#faf6ee', border: '1px solid var(--line)' }}>
@@ -1510,7 +1573,7 @@ function ActiveTx({
   );
 }
 
-type Tahap = 'foto' | 'berat' | 'xrf' | 'air';
+type Tahap = 'foto' | 'berat' | 'xrf' | 'bongkar' | 'xrf2' | 'air';
 /**
  * Figma "Periksa emas pelanggan": the stage of the selected item on the left (camera + its controls), and on the
  * right the item with arrows to the other items and its four stages (Tersimpan / Sekarang / Belum). The stage
@@ -1539,13 +1602,18 @@ function TahapPeriksa({
 }) {
   const p = item[phase];
   const wajib = phase === 'awal' && wajibAir(item.jenis);
+  // jewellery, first check: XRF 1 → the customer agrees on the tablet to take it apart → XRF 2 → water scale
+  const bongkar = perluBongkar(item.jenis, phase);
+  const xrf1 = bongkar ? xrfSebelumBongkar(p).length : p.xrf.length;
   const done: Record<Tahap, boolean> = {
     foto: !!p.foto,
     berat: p.berat != null,
-    xrf: p.xrf.length >= XRF_POINTS[phase],
-    air: (p.airs ?? []).length > 0,
+    xrf: xrf1 >= XRF_POINTS[phase],
+    bongkar: bongkarSetuju(p),
+    xrf2: xrfSetelahBongkar(p).length >= XRF_SETELAH_BONGKAR,
+    air: (bongkar ? airSetelahBongkar(p) : p.airs ?? []).length > 0,
   };
-  const urutan: Tahap[] = ['foto', 'berat', 'xrf', 'air'];
+  const urutan: Tahap[] = bongkar ? ['foto', 'berat', 'xrf', 'bongkar', 'xrf2', 'air'] : ['foto', 'berat', 'xrf', 'air'];
   const buka = urutan.find((t) => !done[t]) ?? 'air';
   const [tahap, setTahap] = useState<Tahap>(buka);
   const last = useRef<string | null>(null);
@@ -1557,20 +1625,45 @@ function TahapPeriksa({
   const at = tx.items.findIndex((i) => i.id === item.id);
   const prev = tx.items[at - 1];
   const next = tx.items[at + 1];
-  const label: Record<Tahap, string> = { foto: 'Foto emas', berat: 'Timbangan digital', xrf: 'Uji kadar XRF', air: 'Timbangan air' };
+  const label: Record<Tahap, string> = {
+    foto: 'Foto emas',
+    berat: 'Timbangan digital',
+    xrf: bongkar ? 'Uji XRF 1' : 'Uji kadar XRF',
+    bongkar: 'Persetujuan bongkar',
+    xrf2: 'Uji XRF 2 (setelah bongkar)',
+    air: bongkar ? 'Timbangan air (setelah bongkar)' : 'Timbangan air',
+  };
   const sub: Record<Tahap, string> = {
     foto: `Barang ${item.no}`,
     berat: beratSub,
-    xrf: `${p.xrf.length}/${XRF_POINTS[phase]} titik`,
-    air: wajib && !done.air ? `wajib · ${item.jenis} barang solid` : `${(p.airs ?? []).length} pengukuran`,
+    xrf: `${xrf1}/${XRF_POINTS[phase]} titik`,
+    bongkar: p.bongkar?.status === 'setuju' ? 'disetujui pelanggan' : done.xrf ? 'menunggu jawaban pelanggan di tablet' : 'setelah uji XRF 1',
+    xrf2: `${xrfSetelahBongkar(p).length}/${XRF_SETELAH_BONGKAR} titik`,
+    air: wajib && !done.air ? `wajib · ${item.jenis} barang solid` : `${(bongkar ? airSetelahBongkar(p) : p.airs ?? []).length} pengukuran`,
   };
+  const panelBongkar = (
+    <div className="cs-bongkar">
+      {p.bongkar?.status === 'setuju' ? (
+        <p>
+          <span className="pill ok">✓ Disetujui</span> Pelanggan setuju perhiasan dibongkar ({fmtTime(p.bongkar.at)}). Bongkar perhiasan, lalu lanjut uji XRF 2.
+        </p>
+      ) : done.xrf ? (
+        <p>
+          <span className="pill live">● Menunggu</span> Tablet pelanggan menanyakan persetujuan bongkar perhiasan ini. Bila pelanggan tidak bersedia,
+          transaksi otomatis tercatat tidak jadi.
+        </p>
+      ) : (
+        <p className="muted">Persetujuan bongkar ditanyakan di tablet pelanggan setelah uji XRF 1 selesai ({XRF_POINTS[phase]} titik).</p>
+      )}
+    </div>
+  );
   return (
     <div className="cs-periksa">
       <div className="card cs-tahap-isi">
         <header>
           {label[tahap]} <small>{sub[tahap]}</small>
         </header>
-        <div className="body">{{ foto, berat, xrf, air }[tahap]}</div>
+        <div className="body">{{ foto, berat, xrf, bongkar: panelBongkar, xrf2: xrf, air }[tahap]}</div>
       </div>
       <div className="card cs-tahap">
         <header>
@@ -1597,7 +1690,7 @@ function TahapPeriksa({
                 <span className="cs-tahap-no">{i + 1}</span>
                 <span className="cs-tahap-nama">
                   {label[t]}
-                  {t === 'air' && !wajib && <small> (opsional)</small>}
+                  {t === 'air' && !wajib && !bongkar && <small> (opsional)</small>}
                 </span>
                 <span className="cs-tahap-status">{done[t] ? 'Tersimpan' : tahap === t ? 'Sekarang' : 'Belum'}</span>
               </button>
@@ -2386,7 +2479,7 @@ function DoneTx({
               <p style={{ marginTop: 0 }}>
                 {tx.bank
                   ? <>Transfer <b>{rupiah(total)}</b> ke rekening di samping, lalu unggah bukti transfernya. Transaksi selesai dan pelanggan menerima notifikasi WhatsApp.</>
-                  : <>✓ Divalidasi Head Store. Pelanggan memilih <b>tunai</b>: serahkan uang <b>{rupiah(total)}</b>, lalu tekan tombol di bawah (foto serah terima opsional). Transaksi langsung selesai.</>}
+                  : <>✓ Divalidasi Head Store. Pelanggan memilih <b>tunai</b>: serahkan uang <b>{rupiah(total)}</b>, foto bukti serah terimanya (wajib, tampil di Finance), lalu tekan tombol di bawah. Transaksi langsung selesai.</>}
               </p>
               <div
                 className="panel"
@@ -2398,7 +2491,7 @@ function DoneTx({
                 ) : (
                   <div style={{ textAlign: 'center' }}>
                     <div style={{ fontSize: 26 }}>🧾</div>
-                    <b>{bukti ? 'PDF bukti dipilih' : tx.bank ? 'Pilih bukti transfer (JPG, PNG, PDF)' : 'Foto serah terima uang (opsional)'}</b>
+                    <b>{bukti ? 'PDF bukti dipilih' : tx.bank ? 'Pilih bukti transfer (JPG, PNG, PDF)' : 'Foto bukti serah terima uang (wajib)'}</b>
                   </div>
                 )}
               </div>
@@ -2416,7 +2509,7 @@ function DoneTx({
               <button
                 className="btn gold"
                 style={{ marginTop: 10 }}
-                disabled={!bukti && !!tx.bank}
+                disabled={!bukti}
                 onClick={() => run(() => api(`/api/tx/${tx.id}/paid`, { body: { bukti: bukti ?? undefined } }), tx.bank ? 'Bukti transfer terkirim ke tablet pelanggan' : 'Pembayaran tunai dicatat')}
               >
                 {tx.bank ? 'Kirim bukti transfer' : 'Uang tunai sudah diserahkan'}
@@ -2582,7 +2675,12 @@ function ReviewRequest({ tx, run, waGateway }: { tx: Transaction; run: (fn: () =
   const review = tx.googleReview.status;
   const wa = waNumber(tx.customer.hp);
   const reviewUrl = tx.branch.googleReviewUrl;
-  const setReview = (status: GoogleReview, ok: string) => run(() => api(`/api/tx/${tx.id}/google-review`, { body: { status } }), ok);
+  const setReview = (status: GoogleReview, ok: string, bukti?: string) => run(() => api(`/api/tx/${tx.id}/google-review`, { body: { status, bukti } }), ok);
+  // after the customer posted the review: CS photographs it, and the status becomes "Sudah mengulas"
+  const fotoUlasan = async () => {
+    const bukti = await fotoBukti();
+    if (bukti) setReview('sudah', 'Bukti ulasan disimpan — status: sudah mengulas', bukti);
+  };
   return (
     <div className="row" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 12, fontSize: 13 }}>
       <span className={`pill ${review === 'sudah' ? 'ok' : review === 'diminta' ? 'live' : 'wait'}`}>Ulasan Google: {GOOGLE_REVIEW_LABEL[review]}</span>
@@ -2609,10 +2707,21 @@ function ReviewRequest({ tx, run, waGateway }: { tx: Transaction; run: (fn: () =
           Tandai sudah diminta
         </button>
       )}
-      {review !== 'sudah' && (
-        <button className="btn ghost sm" onClick={() => setReview('sudah', 'Ditandai: pelanggan sudah mengulas')}>
-          Sudah mengulas
+      {review !== 'sudah' ? (
+        <button className="btn ghost sm" onClick={fotoUlasan} title="Foto ulasan yang sudah diposting pelanggan; status berubah menjadi sudah mengulas">
+          📷 Foto bukti ulasan
         </button>
+      ) : (
+        <>
+          {tx.googleReview.buktiUrl && (
+            <a className="ulasan-bukti" href={tx.googleReview.buktiUrl} target="_blank" rel="noreferrer" title="Bukti ulasan">
+              <img src={tx.googleReview.buktiUrl} alt="Bukti ulasan Google" />
+            </a>
+          )}
+          <button className="btn ghost sm" onClick={fotoUlasan}>
+            {tx.googleReview.buktiUrl ? 'Ganti foto' : '📷 Foto bukti ulasan'}
+          </button>
+        </>
       )}
     </div>
   );

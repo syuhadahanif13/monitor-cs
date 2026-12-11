@@ -1,7 +1,7 @@
 // Item transaksi, sub item, dan pengisian demo.
 import type { FastifyInstance } from 'fastify';
 import crypto from 'node:crypto';
-import { XRF_POINTS, type ItemPart, subNo } from '@rajaemas/shared';
+import { XRF_POINTS, perluBongkar, type ItemPart, subNo } from '@rajaemas/shared';
 import { audit, one, q } from '../db.ts';
 import { type StaffSession } from '../auth.ts';
 import { publishTx } from '../realtime.ts';
@@ -177,6 +177,29 @@ export async function itemRoutes(app: FastifyInstance) {
       points.push(au);
     }
     if (points.length) await audit(it.tx_id, s.nama, 'xrf.upload', { itemId: id, phase, source: 'demo', points });
+    // Demo jewellery: the customer agrees to take it apart, XRF 2 and the water scale are filled in too
+    if (perluBongkar(it.jenis, phase) && !it.awal_bongkar) {
+      const au = Math.round(rnd(center - 0.2, center + 0.2) * 100) / 100;
+      const kadar = Math.round(rnd(center - 0.3, center + 0.3) * 100) / 100;
+      await q(
+        `WITH b AS (UPDATE items SET awal_bongkar = $3,
+                       awal_air = COALESCE(awal_air, '[]'::jsonb) || $4::jsonb,
+                       awal_acuan = COALESCE(awal_acuan, '{"sumber":"rata"}'::jsonb)
+                     WHERE id = $2)
+         INSERT INTO xrf_measurements (counter_id, item_id, phase, au, elements, method, measured_at, row_hash, setelah_bongkar)
+         VALUES ($1, $2, 'awal', $5, $6, 'DEMO', now(), $7, true)`,
+        [
+          it.counter_id,
+          id,
+          JSON.stringify({ status: 'setuju', at: new Date().toISOString() }),
+          JSON.stringify([{ id: crypto.randomUUID(), beratUdara: berat, beratAir: null, densitas: null, kadar, karat: null, kadarDari: 'alat', sumber: 'manual', alat: null, at: new Date().toISOString(), setelahBongkar: true }]),
+          au,
+          JSON.stringify({ Au: au, Ag: 4.5, Cu: Math.round((100 - au - 4.5) * 100) / 100 }),
+          'demo:' + crypto.randomUUID(),
+        ],
+      );
+      await audit(it.tx_id, s.nama, 'item.bongkar', { itemId: id, status: 'setuju', demo: true });
+    }
     await publishTx(it.counter_id);
     return { ok: true, berat, points };
   });

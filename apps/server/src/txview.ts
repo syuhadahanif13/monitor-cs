@@ -17,6 +17,7 @@ function phase(row: any, prefix: 'awal' | 'val', xrf: XrfPoint[]): PhaseData {
     // water-scale readings: an array (older rows may hold a single object)
     airs: ((v) => (Array.isArray(v) ? v : v ? [{ id: 'lama', ...v }] : []))(row[`${prefix}_air`]).map((a: any) => (a.foto ? { ...a, foto: fileUrl(a.foto) } : a)),
     acuan: row[`${prefix}_acuan`] ?? null,
+    ...(prefix === 'awal' ? { bongkar: row.awal_bongkar ?? null } : {}),
   };
 }
 
@@ -113,6 +114,7 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
           measuredAt: x.measured_at.toISOString(),
           pdfUrl: fileUrl(x.pdf_path),
           fotoUrl: fileUrl(x.photo_path),
+          ...(x.setelah_bongkar ? { setelahBongkar: true } : {}),
         }));
     return {
       id: r.id,
@@ -165,6 +167,7 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
       status: t.google_review ?? 'belum',
       requestedAt: t.google_review_requested_at?.toISOString() ?? null,
       reviewedAt: t.google_reviewed_at?.toISOString() ?? null,
+      buktiUrl: fileUrl(t.google_review_bukti_path),
     },
     documents: docRows.map((d) => {
       const m = meteraiRef(d.id, d.m_status, d.m_selesai);

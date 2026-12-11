@@ -76,7 +76,7 @@ let status: {
 };
 let running: Promise<SyncResult> | null = null;
 
-async function get<T>(path: string): Promise<{ data: T; meta?: { current_page: number; last_page: number } }> {
+export async function get<T>(path: string): Promise<{ data: T; meta?: { current_page: number; last_page: number; total?: number } }> {
   for (let attempt = 1; ; attempt++) {
     const res = await fetch(CRM_API_URL + path, {
       headers: { 'X-API-Key': CRM_API_KEY, accept: 'application/json', 'user-agent': 'RajaEmas-CSMonitor/1.0' },

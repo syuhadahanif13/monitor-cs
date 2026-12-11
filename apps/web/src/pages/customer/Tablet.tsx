@@ -211,7 +211,7 @@ export default function Tablet() {
         ) : tx.step === 'validasi' && !tx.items.some((it) => phaseStarted(it.validasi)) ? (
           <Validating tx={tx} />
         ) : tx.step === 'cek' || tx.step === 'validasi' ? (
-          <Checking tx={tx} live={live} phase={tx.step === 'cek' ? 'awal' : 'validasi'} />
+          <Checking tx={tx} live={live} phase={tx.step === 'cek' ? 'awal' : 'validasi'} onBongkar={(itemId, setuju) => void post('bongkar', { itemId, setuju })} />
         ) : tx.step === 'persetujuan' ? (
           <Approval tx={tx} post={post} signing={signing} setSigning={setSigning} />
         ) : tx.step === 'tinjau' ? (
@@ -348,7 +348,17 @@ function Validating({ tx }: { tx: Transaction }) {
   );
 }
 
-function Checking({ tx, live, phase }: { tx: Transaction; live: ReturnType<typeof useCounterLive>; phase: Phase }) {
+function Checking({
+  tx,
+  live,
+  phase,
+  onBongkar,
+}: {
+  tx: Transaction;
+  live: ReturnType<typeof useCounterLive>;
+  phase: Phase;
+  onBongkar?: (itemId: string, setuju: boolean) => void;
+}) {
   const proc = live.xrfProcessing;
   const air = live.airRun?.phase === phase ? live.airRun.itemId : null;
   const item = (proc && tx.items.find((i) => i.id === proc.itemId)) || (air && tx.items.find((i) => i.id === air)) || currentItem(tx, phase);
@@ -356,7 +366,7 @@ function Checking({ tx, live, phase }: { tx: Transaction; live: ReturnType<typeo
     <>
       <h1 className="tb-judul">{phase === 'awal' ? 'Pemeriksaan Emas' : 'Validasi Emas'}</h1>
       {phase === 'validasi' && <p className="tb-sub">Petugas menimbang dan menguji ulang kadar emas Anda. Harga final dihitung dari hasil validasi ini.</p>}
-      {item ? <TahapanPemeriksaan tx={tx} live={live} phase={phase} item={item} /> : <p className="tb-sub">Petugas sedang menyiapkan emas Anda.</p>}
+      {item ? <TahapanPemeriksaan tx={tx} live={live} phase={phase} item={item} onBongkar={onBongkar} /> : <p className="tb-sub">Petugas sedang menyiapkan emas Anda.</p>}
       <h2 className="tb-judul2">Rincian pemeriksaan</h2>
       <RincianTabel tx={tx} phase={phase} aktifId={item?.id} />
       <div className="tb-riwayat">

@@ -30,7 +30,8 @@ test('item selesai: dengan timbangan air menunggu pilihan kadar', () => {
 
 test('barang solid (logam mulia, koin) wajib timbangan air di cek awal', () => {
   const xrf = p({ xrf: x(99.9, 99.9, 99.9) });
-  assert.equal(itemSelesai(xrf, 'awal', 'Perhiasan'), true);
+  assert.equal(itemSelesai(xrf, 'awal', 'Perhiasan'), false); // perhiasan: setelah XRF 1 masih bongkar, XRF 2, timbangan air (bongkar.test.ts)
+  assert.equal(itemSelesai(xrf, 'awal', 'Lainnya'), true);
   assert.equal(itemSelesai(xrf, 'awal', 'Logam mulia'), false);
   assert.equal(itemSelesai(xrf, 'awal', 'Koin'), false);
   assert.equal(itemSelesai({ ...xrf, airs: air, acuan: { sumber: 'rata' } }, 'awal', 'Logam mulia'), true);

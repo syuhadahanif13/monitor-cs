@@ -20,7 +20,7 @@ import { IdvError, idvEnabled, verifyIdentity } from '../idv.ts';
 import { audit, one, q } from '../db.ts';
 import { reportSlug, type StaffSession } from '../auth.ts';
 import { loadTx, notaUrlOf, hasilUrlOf } from '../txview.ts';
-import { saveFile, readStored, kompres } from '../storage.ts';
+import { fileUrl, saveFile, readStored, kompres } from '../storage.ts';
 import { latestFrame, publishTx, sendTx, sendScaleRoi, sendAirRoi, publishUnassigned, setPreview } from '../realtime.ts';
 import { prepareFrame, stopWeighing } from '../scale.ts';
 import { batalPanggil, catatLayanan, layaniPanggilan, panggil, rapikanTiket, tiketBelumDimulai } from '../antrian.ts';
@@ -28,6 +28,7 @@ import { labelDariJawaban, simpanLatih } from '../airlatih.ts';
 import { keepAirRead, readAirFrame } from '../airvision.ts';
 import { docUrl } from '../documents.ts';
 import { hargaJual } from '../hargajual.ts';
+import { cariPelangganIonbit } from '../ionbitpelanggan.ts';
 import {
   HttpError,
   TANPA_HARGA,
@@ -305,7 +306,22 @@ export async function transaksiRoutes(app: FastifyInstance) {
       referenceNumber: c.idv_reference,
       txCount: c.tx_count,
       lastTxAt: c.last_tx_at,
+      googleReviewSudah: !!c.google_review_sudah,
     };
+  });
+
+  // Returning customer from the old CRM (IONBIT): matched by NIK (searched by the KTP name) or by the exact phone
+  // number. Fills the phone number and whether they already reviewed the shop on Google Maps.
+  app.post('/api/customers/ionbit', async (req) => {
+    staffOf(req);
+    const b = (req.body ?? {}) as { nik?: string; nama?: string; hp?: string };
+    try {
+      const p = await cariPelangganIonbit({ nik: b.nik, nama: b.nama, hp: b.hp });
+      return p ? { found: true, ...p } : { found: false };
+    } catch (e: any) {
+      req.log.warn({ err: e?.message }, 'cari pelanggan IONBIT');
+      return { found: false, error: 'CRM IONBIT tidak dapat dihubungi' };
+    }
   });
 
   // The ID photo of a transaction: staff of its branch (console, Head Store, history), finance within its scope,
@@ -399,11 +415,24 @@ export async function transaksiRoutes(app: FastifyInstance) {
     // Buying LM: the sell-price sheet, frozen the same way. The buy-price table is not needed.
     const hj = jenis === 'beli' ? hargaJual() : null;
     if (jenis === 'beli' && !hj) throw bad('Daftar harga jual belum tersedia — cek koneksi server ke Google Sheet harga');
-    const no = await nextTxNo();
+    // Already reviewed the shop on Google Maps: in an earlier transaction here, or in the old CRM (IONBIT, asked again
+    // here so the browser cannot claim it; usually still in memory from the form's lookup, and never waited on long).
+    const [no, lokal, ionbit] = await Promise.all([
+      nextTxNo(),
+      one('SELECT google_review_sudah FROM customers WHERE nik = $1', [cust.nik]),
+      demo
+        ? null
+        : Promise.race([
+            cariPelangganIonbit({ nik: idJenis === 'ktp' ? cust.nik : null, nama: cust.nama, hp: cust.hp }).catch(() => null),
+            new Promise<null>((r) => setTimeout(() => r(null), 3000)),
+          ]),
+    ]);
+    const sudahUlasan = !!lokal?.google_review_sudah || !!ionbit?.sudahUlasan;
     const t = await one(
-      `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, ktp_path, idv, jenis, harga_tabel, harga_jual, demo)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-      [no, s.branchId, cid, s.sid, JSON.stringify({ ...cust, tglLahir: tglLahir ?? undefined }), harga.hargaMurni, ktpPath, idv && JSON.stringify(idv), jenis, hargaTabel && JSON.stringify(hargaTabel), hj && JSON.stringify(hj), demo],
+      `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, ktp_path, idv, jenis, harga_tabel, harga_jual, demo,
+                                 google_review, google_reviewed_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, CASE WHEN $13 THEN 'sudah' ELSE 'belum' END, CASE WHEN $13 THEN now() END) RETURNING id`,
+      [no, s.branchId, cid, s.sid, JSON.stringify({ ...cust, tglLahir: tglLahir ?? undefined }), harga.hargaMurni, ktpPath, idv && JSON.stringify(idv), jenis, hargaTabel && JSON.stringify(hargaTabel), hj && JSON.stringify(hj), demo, sudahUlasan],
     );
     if (ktpPath) await q('UPDATE foto_mentah SET tx_id = $1 WHERE ktp_path = $2 AND tx_id IS NULL', [t.id, ktpPath]);
     const lama = await one(
@@ -412,16 +441,19 @@ export async function transaksiRoutes(app: FastifyInstance) {
       [t.id, cid],
     );
     await q(
-      `INSERT INTO customers (nik, nama, tgl_lahir, hp, tx_count, last_tx_at, id_jenis, kewarganegaraan, alamat, agama, kota) VALUES ($1,$2,$3,$4,1,now(),$5,$6,$7,$8,$9)
+      `INSERT INTO customers (nik, nama, tgl_lahir, hp, tx_count, last_tx_at, id_jenis, kewarganegaraan, alamat, agama, kota, ionbit_id, google_review_sudah)
+       VALUES ($1,$2,$3,$4,1,now(),$5,$6,$7,$8,$9,$10,$11)
        ON CONFLICT (nik) DO UPDATE SET hp = COALESCE(NULLIF(EXCLUDED.hp, ''), customers.hp),
+         ionbit_id = COALESCE(EXCLUDED.ionbit_id, customers.ionbit_id), google_review_sudah = customers.google_review_sudah OR EXCLUDED.google_review_sudah,
          alamat = COALESCE(NULLIF(EXCLUDED.alamat, ''), customers.alamat),
          agama = COALESCE(EXCLUDED.agama, customers.agama), kota = COALESCE(EXCLUDED.kota, customers.kota),
          id_jenis = EXCLUDED.id_jenis, kewarganegaraan = COALESCE(EXCLUDED.kewarganegaraan, customers.kewarganegaraan),
          tx_count = customers.tx_count + 1, last_tx_at = now(), updated_at = now(),
          nama = CASE WHEN customers.verified_at IS NULL THEN EXCLUDED.nama ELSE customers.nama END,
          tgl_lahir = CASE WHEN customers.verified_at IS NULL THEN COALESCE(EXCLUDED.tgl_lahir, customers.tgl_lahir) ELSE customers.tgl_lahir END`,
-      [cust.nik, cust.nama, tglLahir, cust.hp, idJenis, idJenis === 'ktp' ? null : kewarganegaraan || null, alamat || null, agama, kota || null],
+      [cust.nik, cust.nama, tglLahir, cust.hp, idJenis, idJenis === 'ktp' ? null : kewarganegaraan || null, alamat || null, agama, kota || null, ionbit?.id ?? null, sudahUlasan],
     );
+    if (ionbit) await audit(t.id, s.nama, 'pelanggan.ionbit', { id: ionbit.id, cocok: ionbit.cocok, sudahUlasan: ionbit.sudahUlasan, transaksi: ionbit.transaksi });
     await audit(t.id, s.nama, 'tx.create', { no, hargaMurni: harga.hargaMurni, jenis, hargaJual: hj && { produk: hj.produk.length, diambil: hj.diambil }, hargaTabel: hargaTabel && { wilayah: hargaTabel.wilayahKarat.nama, diperbarui: hargaTabel.diperbarui } });
     if (idv) await audit(t.id, s.nama, idv.result === 'verified' ? 'idv.verified' : 'idv.override', idv);
     await publishTx(cid);
@@ -507,7 +539,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
     const status = f.status === 'tidak_berlaku' ? null : f.status && /^[a-z_]{2,30}$/.test(f.status) ? f.status : null;
     const rows = await q(
       `SELECT t.id, t.no, t.status, t.step, t.customer->>'nama' AS nama, t.customer->>'hp' AS hp, t.total, t.created_at, t.rating,
-              t.jenis, t.demo, t.google_review, s.nama AS staff, t.batal_kode, t.batal_alasan, t.batal_catatan, t.batal_oleh,
+              t.jenis, t.demo, t.google_review, t.google_review_bukti_path, s.nama AS staff, t.batal_kode, t.batal_alasan, t.batal_catatan, t.batal_oleh,
               t.invalid_at, t.invalid_alasan, b.nama AS branch, t.hs_validated_nama, t.paid_by_nama, t.paid_at,
               (SELECT count(*)::int FROM foto_mentah f WHERE f.tx_id = t.id) AS foto_mentah,
               (SELECT count(*)::int FROM tablet_foto f WHERE f.tx_id = t.id) AS foto_tablet,
@@ -524,8 +556,9 @@ export async function transaksiRoutes(app: FastifyInstance) {
         ORDER BY t.created_at DESC LIMIT 100`,
       [cabang, f.q?.trim().slice(0, 60) || null, sebelum, status, f.status === 'tidak_berlaku'],
     );
-    return rows.map(({ docs, xrf, ...r }) => ({
+    return rows.map(({ docs, xrf, google_review_bukti_path, ...r }) => ({
       ...r,
+      googleReviewBuktiUrl: fileUrl(google_review_bukti_path),
       total: r.total == null ? null : Number(r.total),
       notaUrl: notaUrlOf(r.id, r.status),
       hasilUrl: hasilUrlOf(r.id, r.status),
@@ -624,16 +657,25 @@ export async function transaksiRoutes(app: FastifyInstance) {
     if (!['cs', 'admin', 'superadmin'].includes(s.role)) throw new HttpError(403, 'Status ulasan dicatat oleh CS');
     const { id } = req.params as { id: string };
     const t = await txForStaff(s, id);
-    const status = String((req.body as any)?.status ?? '') as GoogleReview;
+    const b = (req.body ?? {}) as { status?: string; bukti?: string };
+    const status = String(b.status ?? '') as GoogleReview;
     if (!(status in GOOGLE_REVIEW_LABEL)) throw bad('Status ulasan tidak dikenal');
+    // "Sudah mengulas" needs a photo of the posted review (CS photographs the customer's screen); the photo alone
+    // is enough, and a new one replaces the old one.
+    const f = b.bukti ? decodeUpload(b.bukti, false) : null;
+    if (status === 'sudah' && !f && !t.google_review_bukti_path) throw bad('Foto ulasan Google pelanggan dulu sebagai bukti');
+    const bukti = f ? await saveFile('ulasan', f.buf, f.ext) : null;
     await q(
       `UPDATE transactions SET google_review = $1,
               google_review_requested_at = CASE WHEN $1 = 'belum' THEN NULL ELSE COALESCE(google_review_requested_at, now()) END,
-              google_reviewed_at = CASE WHEN $1 = 'sudah' THEN COALESCE(google_reviewed_at, now()) ELSE NULL END
+              google_reviewed_at = CASE WHEN $1 = 'sudah' THEN COALESCE(google_reviewed_at, now()) ELSE NULL END,
+              google_review_bukti_path = CASE WHEN $1 = 'belum' THEN NULL ELSE COALESCE($3, google_review_bukti_path) END
         WHERE id = $2`,
-      [status, id],
+      [status, id, bukti],
     );
-    await audit(id, s.nama, 'review.google', { from: t.google_review, to: status });
+    // the person has reviewed the shop: their next transactions start as "sudah"
+    if (status === 'sudah') await q(`UPDATE customers SET google_review_sudah = true WHERE nik = $1`, [t.customer?.nik ?? '']);
+    await audit(id, s.nama, 'review.google', { from: t.google_review, to: status, ...(bukti ? { bukti } : {}) });
     await publishTx(t.counter_id);
     return { ok: true };
   });

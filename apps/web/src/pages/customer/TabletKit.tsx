@@ -3,6 +3,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   XRF_POINTS,
+  XRF_SETELAH_BONGKAR,
+  airSetelahBongkar,
+  bongkarSetuju,
+  perluBongkar,
+  xrfSebelumBongkar,
+  xrfSetelahBongkar,
   beratBersih,
   gram,
   hargaItem,
@@ -165,26 +171,52 @@ function BeratLangsung({ live }: { live: Live }) {
     </div>
   );
 }
-type Tahap = 'foto' | 'timbang' | 'air' | 'xrf';
+type Tahap = 'foto' | 'timbang' | 'air' | 'xrf' | 'bongkar' | 'xrf2';
 
 /** "Tahapan pemeriksaan" (photo, scale, XRF, water scale) of the item being checked + the panel of one stage. */
-export function TahapanPemeriksaan({ tx, live, phase, item }: { tx: Transaction; live: Live; phase: Phase; item: Item }) {
+export function TahapanPemeriksaan({
+  tx,
+  live,
+  phase,
+  item,
+  onBongkar,
+}: {
+  tx: Transaction;
+  live: Live;
+  phase: Phase;
+  item: Item;
+  /** Jewellery after XRF 1: the customer's answer to taking the piece apart (false ends the transaction). */
+  onBongkar?: (itemId: string, setuju: boolean) => void;
+}) {
   const p = item[phase];
   const proc = live.xrfProcessing;
   const airJalan = live.airRun?.itemId === item.id && live.airRun.phase === phase;
   const wajib = wajibAir(item.jenis);
-  const xrfSelesai = p.xrf.length >= XRF_POINTS[phase];
+  // jewellery, first check: XRF 1 → the customer agrees here to take it apart → XRF 2 → water scale
+  const bongkar = perluBongkar(item.jenis, phase);
+  const xrfJalan = !!proc && proc.itemId === item.id;
+  const xrfSelesai = (bongkar ? xrfSebelumBongkar(p).length : p.xrf.length) >= XRF_POINTS[phase];
+  const airs = bongkar ? airSetelahBongkar(p) : (p.airs ?? []);
   // same order as before the redesign: the water scale always shows, after the XRF test
   const tahap: { key: Tahap; label: string; selesai: boolean; jalan: boolean; opsional?: boolean }[] = [
     { key: 'foto', label: 'Foto emas', selesai: !!p.foto, jalan: false },
     { key: 'timbang', label: 'Timbangan digital', selesai: p.berat != null && !live.weighing, jalan: live.weighing },
-    { key: 'xrf', label: 'Uji kadar XRF', selesai: xrfSelesai && !(proc?.itemId === item.id), jalan: !!proc && proc.itemId === item.id },
-    { key: 'air', label: 'Timbangan air', selesai: !!p.airs?.length && !airJalan, jalan: airJalan, opsional: !wajib },
+    { key: 'xrf', label: bongkar ? 'Uji XRF 1' : 'Uji kadar XRF', selesai: xrfSelesai && !(xrfJalan && !bongkarSetuju(p)), jalan: xrfJalan && !bongkarSetuju(p) },
+    ...(bongkar
+      ? [
+          { key: 'bongkar' as const, label: 'Persetujuan bongkar', selesai: bongkarSetuju(p), jalan: false },
+          { key: 'xrf2' as const, label: 'Uji XRF 2', selesai: xrfSetelahBongkar(p).length >= XRF_SETELAH_BONGKAR && !xrfJalan, jalan: xrfJalan && bongkarSetuju(p) },
+        ]
+      : []),
+    { key: 'air', label: 'Timbangan air', selesai: airs.length > 0 && !airJalan, jalan: airJalan, opsional: !wajib && !bongkar },
   ];
+  const cari = (k: Tahap) => tahap.find((t) => t.key === k);
   // the stage running now, else the first one not finished (an optional water test does not hold it), else the last one
   // a water-scale result CS just saved shows right away
-  const airBaru = !airJalan && !!p.airs?.some((a) => Date.now() - new Date(a.at).getTime() < 120_000);
-  const otomatis = (tahap.find((t) => t.jalan) ?? (airBaru ? tahap[3] : undefined) ?? tahap.find((t) => !t.selesai && !t.opsional) ?? tahap.find((t) => t.selesai && t.key === 'air') ?? tahap[2]).key;
+  const airBaru = !airJalan && airs.some((a) => Date.now() - new Date(a.at).getTime() < 120_000);
+  // XRF 1 done and the customer has not answered yet: the question stays in front until they do
+  const tanya = bongkar && xrfSelesai && !p.bongkar && !xrfJalan ? cari('bongkar') : undefined;
+  const otomatis = (tanya ?? tahap.find((t) => t.jalan) ?? (airBaru ? cari('air') : undefined) ?? tahap.find((t) => !t.selesai && !t.opsional) ?? tahap.find((t) => t.selesai && t.key === 'air') ?? cari('xrf')!).key;
   const [pilih, setPilih] = useState<Tahap | null>(null);
   useEffect(() => setPilih(null), [otomatis, item.id]); // a new stage starts: follow it again
   const aktif = pilih ?? otomatis;
@@ -219,10 +251,12 @@ export function TahapanPemeriksaan({ tx, live, phase, item }: { tx: Transaction;
       </section>
       <section className="card tb-kamera">
         <div className="tb-kamera-isi">
-          <span className="tb-langsung">
-            <i />
-            Langsung · {label}
-          </span>
+          {aktif !== 'bongkar' && (
+            <span className="tb-langsung">
+              <i />
+              Langsung · {label}
+            </span>
+          )}
           {aktif === 'foto' && <CamPanel src={p.foto ?? live.frames.baki} live={p.foto ? undefined : { feed: live.feed, cam: 'baki' }} empty="Menunggu foto emas" />}
           {/* the scale is shown live from its camera, as on the CS console; only the water scale is an animation */}
           {aktif === 'timbang' &&
@@ -240,9 +274,44 @@ export function TahapanPemeriksaan({ tx, live, phase, item }: { tx: Transaction;
           {aktif === 'air' && (
             <AirReveal cek={tx.jenis === 'cek'} item={item} phase={phase} live={live.airLive} feed={live.frames.air ? live.feed : undefined} running={airJalan} since={live.airRun?.startedAt} />
           )}
-          {aktif === 'xrf' && <XrfReveal cek={tx.jenis === 'cek'} item={item} phase={phase} processing={!!proc && proc.itemId === item.id} since={proc?.itemId === item.id ? proc.startedAt : undefined} />}
+          {aktif === 'bongkar' && <TanyaBongkar item={item} siap={xrfSelesai} onJawab={onBongkar} />}
+          {(aktif === 'xrf' || aktif === 'xrf2') && <XrfReveal cek={tx.jenis === 'cek'} item={item} phase={phase} processing={!!proc && proc.itemId === item.id} since={proc?.itemId === item.id ? proc.startedAt : undefined} />}
         </div>
       </section>
+    </div>
+  );
+}
+
+/**
+ * Jewellery after XRF 1: may the piece be taken apart for the second XRF test and the water scale? "Tidak" ends the
+ * transaction (it is recorded as tidak jadi), so the customer confirms that first.
+ */
+function TanyaBongkar({ item, siap, onJawab }: { item: Item; siap: boolean; onJawab?: (itemId: string, setuju: boolean) => void }) {
+  const [tanyaTolak, setTanyaTolak] = useState(false);
+  const b = item.awal.bongkar;
+  if (b?.status === 'setuju') return <div className="tb-bongkar"><p><b>✓ Anda menyetujui perhiasan ini dibongkar.</b> Petugas melanjutkan uji XRF kedua dan timbangan air.</p></div>;
+  if (!siap) return <div className="tb-bongkar"><p>Setelah uji XRF pertama selesai, kami akan meminta persetujuan Anda untuk membongkar perhiasan ini.</p></div>;
+  return (
+    <div className="tb-bongkar">
+      <h3>Persetujuan bongkar perhiasan</h3>
+      <p>
+        Agar kadar emas <b>Barang {item.no}{item.nama ? ` · ${item.nama}` : ''}</b> terukur akurat, perhiasan perlu dibongkar untuk uji XRF kedua lalu
+        ditimbang dengan timbangan air. Apakah Anda bersedia?
+      </p>
+      {tanyaTolak ? (
+        <>
+          <p className="tb-bongkar-peringatan">Tanpa dibongkar, pemeriksaan tidak dapat dilanjutkan dan transaksi ini dibatalkan (tidak jadi). Yakin tidak bersedia?</p>
+          <div className="tb-bongkar-tombol">
+            <button type="button" className="btn ghost" onClick={() => setTanyaTolak(false)}>Kembali</button>
+            <button type="button" className="btn danger" onClick={() => onJawab?.(item.id, false)}>Ya, batalkan transaksi</button>
+          </div>
+        </>
+      ) : (
+        <div className="tb-bongkar-tombol">
+          <button type="button" className="btn ghost" onClick={() => setTanyaTolak(true)}>Tidak bersedia</button>
+          <button type="button" className="btn gold" onClick={() => onJawab?.(item.id, true)}>Setuju dibongkar</button>
+        </div>
+      )}
     </div>
   );
 }
