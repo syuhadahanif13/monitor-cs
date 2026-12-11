@@ -1482,6 +1482,7 @@ body.has-appnav .grid3.grid4 { grid-template-columns: repeat(4, minmax(0, 1fr)) 
 .xrf-run { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: var(--s3, 12px); }
 .xrf-run > .btn.gold { width: 100%; }
 .xrf-run.on { padding: 8px 8px 8px 14px; border-radius: 12px; background: #FEFCE8; border: 1px solid var(--gold, #D4AF37); }
+.xrf-run-busy { flex: 1; padding: 10px 12px; border-radius: 10px; background: #FFF4D6; color: #6B4E00; font-size: 14px; line-height: 1.4; }
 .xrf-run-state { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; color: #966E0E; }
 .xrf-run-state .dot { width: 10px; height: 10px; border-radius: 50%; background: #e0a100; animation: pulse 1s infinite; }
 .xrf-run-clock { font-variant-numeric: tabular-nums; font-weight: 600; opacity: .8; }

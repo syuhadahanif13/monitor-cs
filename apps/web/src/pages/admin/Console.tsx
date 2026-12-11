@@ -2276,6 +2276,7 @@ function XrfUpload({
   const proc = live.xrfProcessing;
   const running = proc?.mode === 'device' && proc.itemId === item.id && proc.phase === phase;
   const otherItem = proc?.mode === 'device' && !running;
+  const lock = live.xrfLock; // another counter of the branch is using the analyzer
   const setRun = (on: boolean) =>
     run(() => api(`/api/items/${item.id}/xrf-run`, { body: { phase, on } }), on ? `Uji XRF item ${item.no} dimulai — tablet pelanggan menampilkan analisis` : 'Uji XRF selesai');
 
@@ -2301,6 +2302,11 @@ function XrfUpload({
               ■ Selesai
             </button>
           </>
+        ) : lock ? (
+          <span className="xrf-run-busy">
+            Alat XRF sedang dipakai <b>{lock.counterNama}</b>
+            {lock.oleh ? ` (${lock.oleh})` : ''} <RunClock since={lock.startedAt} /> · tunggu sampai ujinya selesai
+          </span>
         ) : (
           <button type="button" className="btn gold" onClick={() => setRun(true)}>
             ▶ Mulai uji XRF{otherItem ? ` item ${item.no}` : ''}

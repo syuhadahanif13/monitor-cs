@@ -25,6 +25,7 @@ import {
   unassignedXrf,
   room,
   setXrfRun,
+  xrfInUse,
   publishXrfRun,
   setAirRun,
   endAirRun,
@@ -247,7 +248,14 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     const body = (req.body ?? {}) as { phase?: Phase; on?: boolean };
     const phase = parsePhase(body.phase);
     const on = body.on !== false;
-    setXrfRun(it.counter_id, on ? { itemId: id, phase } : null);
+    if (on) {
+      // One analyzer per branch: another counter's test must finish first.
+      const c = await one<{ branch_id: string; nama: string }>('SELECT branch_id, nama FROM counters WHERE id = $1', [it.counter_id]);
+      const lain = xrfInUse(c!.branch_id, it.counter_id);
+      if (lain)
+        throw new HttpError(409, `Alat XRF sedang dipakai ${lain.counterNama ?? 'counter lain'}${lain.oleh ? ` (${lain.oleh})` : ''}: tunggu sampai ujinya selesai`);
+      setXrfRun(it.counter_id, { itemId: id, phase, branchId: c!.branch_id, counterNama: c!.nama, oleh: s.nama, txId: it.tx_id });
+    } else setXrfRun(it.counter_id, null);
     await audit(it.tx_id, s.nama, on ? 'xrf.start' : 'xrf.stop', { itemId: id, phase });
     return { ok: true, on };
   });

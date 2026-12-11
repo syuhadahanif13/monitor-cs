@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { audit, one, q } from '../db.ts';
 import { checkPin, loginFailed, loginOk, randomToken, readStaffToken } from '../auth.ts';
 import { checkReading, saveReading, type TruexReading } from '../xrfdevice.ts';
-import { publishUnassigned, joinAgent, joinClient, joinDeviceCam, parseCams, touchXrfRun } from '../realtime.ts';
+import { publishUnassigned, joinAgent, joinClient, joinDeviceCam, parseCams, touchXrfRun, xrfReadingCounter } from '../realtime.ts';
 import { HttpError, bad, counterForDisplay, edgeSockets, edgeTarget, isEdgeLogin, loginCheck } from './bersama.ts';
 
 export async function websocketRoutes(app: FastifyInstance) {
@@ -86,7 +86,9 @@ export async function websocketRoutes(app: FastifyInstance) {
     const tgt = await edgeTarget(String(req.headers['x-agent-token'] ?? ''));
     if (!tgt) throw new HttpError(401, 'Token agent tidak valid');
     if (!tgt.counterId) throw new HttpError(409, 'Akun edge ini belum memasang tablet pelanggan di counter mana pun');
-    const c = { id: tgt.counterId };
+    // The branch shares the analyzer: a reading belongs to the counter whose XRF test runs now, wherever the edge sits.
+    const cb = await one<{ branch_id: string }>('SELECT branch_id FROM counters WHERE id = $1', [tgt.counterId]);
+    const c = { id: (cb && xrfReadingCounter(cb.branch_id)) || tgt.counterId };
     const b = (req.body ?? {}) as { reading?: unknown; photo?: string; photoType?: string };
     const why = checkReading(b.reading);
     if (why) throw bad(`Pembacaan XRF ditolak: ${why}`);

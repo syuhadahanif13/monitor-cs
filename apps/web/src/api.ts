@@ -110,6 +110,8 @@ export interface CounterLive {
   /** XRF analysis in progress: CS pressed "Mulai uji XRF" (mode device) or a PEDX PDF is being read. */
   xrfProcessing: { itemId: string; phase: string; startedAt?: string; mode?: 'device' | 'pdf' } | null;
   antrianCall: AntrianCall | null;
+  /** Another counter of the branch is using the shared XRF analyzer (CS console only); null = free. */
+  xrfLock: { counterId: string; counterNama: string; oleh: string | null; startedAt: string } | null;
   /** Water-scale test in progress: CS pressed "Mulai uji timbangan air". */
   airRun: { itemId: string; phase: string; startedAt: string } | null;
   /** Customer tablet (opts.kamera): the cameras shown now; the server sends only their pictures. */
@@ -149,6 +151,7 @@ export function useCounterLive(path: string | null, opts: { kamera?: boolean } =
     unassigned: [],
     xrfProcessing: null,
     antrianCall: null,
+    xrfLock: null,
     airRun: null,
   });
   const kamera = !!opts.kamera;
@@ -232,6 +235,8 @@ export function useCounterLive(path: string | null, opts: { kamera?: boolean } =
               return { ...p, agentOnline: m.online, frames: m.online ? p.frames : {} };
             case 'xrf_processing':
               return { ...p, xrfProcessing: m.on ? { itemId: m.itemId, phase: m.phase, startedAt: m.startedAt, mode: m.mode ?? 'pdf' } : null };
+            case 'xrf_lock':
+              return { ...p, xrfLock: m.lock ?? null };
             case 'air_run':
               return { ...p, airRun: m.on ? { itemId: m.itemId, phase: m.phase, startedAt: m.startedAt } : null };
             case 'xrf_unassigned':

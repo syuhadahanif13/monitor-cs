@@ -123,6 +123,20 @@ class Frame {
   }
 }
 
+/**
+ * An XRF test in progress. The branch shares one analyzer: while one counter tests, the others wait, and readings
+ * the edge pulls from the analyzer go to that counter.
+ */
+export interface XrfRun {
+  itemId: string;
+  phase: string;
+  startedAt: number;
+  branchId?: string;
+  counterNama?: string;
+  oleh?: string;
+  txId?: string;
+}
+
 interface Room {
   clients: Set<Client>;
   agent: WebSocket | null;
@@ -151,7 +165,7 @@ interface Room {
   /** Water-scale display read from its camera on the edge (latest number). */
   airCam: { value: number | null; stable: boolean; note: string | null; at: string } | null;
   /** XRF test started by CS ("Mulai uji XRF"): the customer tablet animates until it stops. */
-  xrfRun: { itemId: string; phase: string; startedAt: number } | null;
+  xrfRun: XrfRun | null;
   xrfRunTimer?: NodeJS.Timeout;
   /** Process that started the XRF run: it owns the idle-stop broadcast. */
   xrfRunOrigin: string | null;
@@ -316,6 +330,9 @@ export function sendTx(counterId: string, tx: Transaction | null) {
   // Cameras only stream while a customer is being served or CS asked for a short
   // preview (KTP photo before the transaction exists). Saves branch bandwidth.
   const r = room(counterId);
+  // The transaction whose XRF test runs has ended or left the counter: the analyzer is free for the branch again.
+  const run = r.xrfRun;
+  if (run?.txId && (!tx || tx.status !== 'aktif' || tx.id !== run.txId)) setXrfRun(counterId, null);
   const on = (!!tx && tx.status === 'aktif') || r.previewUntil > Date.now();
   agentCommand(counterId, { type: 'active', on });
 }
@@ -353,6 +370,8 @@ export async function joinClient(counterId: string, ws: WebSocket, kind: Kind, o
   send(ws, xrfRunMsg(r));
   send(ws, airRunMsg(r));
   if (kind === 'staff') {
+    const c = await one<{ branch_id: string }>('SELECT branch_id FROM counters WHERE id = $1', [counterId]);
+    if (c) send(ws, xrfLockMsg(counterId, c.branch_id));
     send(ws, { type: 'xrf_unassigned', list: await unassignedXrf(counterId) });
     send(ws, { type: 'antrian_call', call: await panggilanCounter(counterId) });
     startXrfWatch();
@@ -381,22 +400,59 @@ function armXrfTimer(counterId: string) {
       r.xrfRunOrigin = null;
     }
   }, XRF_RUN_IDLE_MS);
+  r.xrfRunTimer.unref?.();
 }
 
 /** Apply an XRF run state (own or replicated) without broadcasting: the origin already did. */
-function applyXrfRun(counterId: string, run: { itemId: string; phase: string; startedAt: number } | null, from: string) {
+function applyXrfRun(counterId: string, run: XrfRun | null, from: string) {
   const r = room(counterId);
   clearTimeout(r.xrfRunTimer);
+  if (!run && r.xrfRun?.branchId) xrfLastRun.set(r.xrfRun.branchId, { counterId, until: Date.now() + XRF_LATE_MS });
   r.xrfRun = run;
   r.xrfRunOrigin = run ? from : null;
   if (run) armXrfTimer(counterId);
 }
 
-export function setXrfRun(counterId: string, run: { itemId: string; phase: string } | null) {
+export function setXrfRun(counterId: string, run: Omit<XrfRun, 'startedAt'> | null) {
+  const before = room(counterId).xrfRun;
   const full = run ? { ...run, startedAt: Date.now() } : null;
   applyXrfRun(counterId, full, originId);
   publish({ t: 'xrf_run', counterId, run: full });
   broadcast(counterId, xrfRunMsg(room(counterId)));
+  const branchId = full?.branchId ?? before?.branchId;
+  if (branchId && (full?.branchId !== before?.branchId || !full !== !before)) void tellBranchXrf(branchId).catch(() => {});
+}
+
+/** Readings the edge pulls this long after CS pressed "Selesai" still belong to that counter. */
+const XRF_LATE_MS = 2 * 60_000;
+const xrfLastRun = new Map<string, { counterId: string; until: number }>();
+
+/** Counter a reading from the branch's analyzer belongs to: the running test, else the one just finished. */
+export function xrfReadingCounter(branchId: string): string | null {
+  const now = xrfInUse(branchId);
+  if (now) return now.counterId;
+  const last = xrfLastRun.get(branchId);
+  return last && last.until > Date.now() ? last.counterId : null;
+}
+
+/** The counter of the branch whose XRF test runs now (other than `except`); null = the analyzer is free. */
+export function xrfInUse(branchId: string, except?: string): (XrfRun & { counterId: string }) | null {
+  for (const [id, r] of rooms) if (id !== except && r.xrfRun?.branchId === branchId) return { ...r.xrfRun, counterId: id };
+  return null;
+}
+
+function xrfLockMsg(counterId: string, branchId: string) {
+  const l = xrfInUse(branchId, counterId);
+  return {
+    type: 'xrf_lock',
+    lock: l && { counterId: l.counterId, counterNama: l.counterNama ?? 'counter lain', oleh: l.oleh ?? null, startedAt: new Date(l.startedAt).toISOString() },
+  };
+}
+
+/** Every CS console of the branch learns whether another counter is using the analyzer. */
+async function tellBranchXrf(branchId: string) {
+  const list = await q<{ id: string }>('SELECT id FROM counters WHERE branch_id = $1', [branchId]);
+  for (const c of list) broadcast(c.id, xrfLockMsg(c.id, branchId), 'staff');
 }
 
 /** Back to the CS-started state (after a PDF was read): running test → keep animating, else off. */
