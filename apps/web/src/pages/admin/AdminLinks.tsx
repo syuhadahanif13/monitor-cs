@@ -64,8 +64,8 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
     setToken(null);
     nav('/admin/login');
   };
-  // CS bottom menu folds to the Beranda button at the bottom left while the page is scrolled (down, or any inner
-  // area sideways), so it covers less of the work; it opens again on scrolling up, at the top, or with a tap on it.
+  // CS bottom menu folds to the Beranda button at the bottom left once the page is scrolled down (or any inner area
+  // sideways), so it covers less of the work. It stays folded on scrolling back up: only a tap on it opens it.
   const [lipat, setLipat] = useState(false);
   useEffect(() => {
     if (!cs) return;
@@ -73,9 +73,7 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
     const geser = (e: Event) => {
       if (e.target === document || e.target === document.documentElement) {
         const ny = window.scrollY;
-        if (ny < 40) setLipat(false);
-        else if (ny > y + 6) setLipat(true);
-        else if (ny < y - 6) setLipat(false);
+        if (ny > y + 6) setLipat(true);
         y = ny;
       } else if (e.target instanceof HTMLElement && !e.target.closest('.cs-nav, .cs-akun-menu')) setLipat(true);
     };
