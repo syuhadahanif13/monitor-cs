@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { WebSocket } from 'ws';
-import type { ScaleReading, ScaleSource } from '@rajaemas/shared';
+import type { ScaleReading, ScaleSource, Transaction } from '@rajaemas/shared';
 import { one, q } from './db.ts';
 import { forDisplay, loadActiveTx } from './txview.ts';
 import { fileUrl } from './storage.ts';
@@ -275,7 +275,15 @@ onPanggilan((counterId, call) => broadcast(counterId, { type: 'antrian_call', ca
 
 export async function publishTx(counterId: string) {
   // One database round trip (remote database): the counter's active transaction is looked up inside the queries.
-  const tx = await loadActiveTx(counterId);
+  sendTx(counterId, await loadActiveTx(counterId));
+}
+
+/**
+ * The counter's screens get this transaction now, without reading it back from the database. For a change whose
+ * result the caller already knows (a step change): the screens move one round trip sooner. Follow it with
+ * publishTx, which sends the full stored state (timeline included).
+ */
+export function sendTx(counterId: string, tx: Transaction | null) {
   broadcast(counterId, { type: 'tx', tx }, 'staff');
   broadcast(counterId, { type: 'tx', tx: tx && forDisplay(tx) }, 'display');
   // Cameras only stream while a customer is being served or CS asked for a short

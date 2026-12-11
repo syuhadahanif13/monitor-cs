@@ -125,11 +125,15 @@ export async function pengukuranRoutes(app: FastifyInstance) {
       ...(src.deviceAt ? { deviceAt: src.deviceAt } : {}),
       ...(foto ? { foto } : {}),
     };
-    await q(`UPDATE items SET ${col}_air = $1 WHERE id = $2`, [JSON.stringify([...list, air]), id]);
-    if (src.sumber === 'kamera') await cocokkanLatih(it.counter_id, src);
+    // Reading and audit entry in one statement (one round trip to the remote database)
+    await q(
+      `WITH u AS (UPDATE items SET ${col}_air = $1 WHERE id = $2)
+       INSERT INTO audit_log (tx_id, actor, action, data) VALUES ($3, $4, 'item.air', $5)`,
+      [JSON.stringify([...list, air]), id, it.tx_id, s.nama, JSON.stringify({ itemId: id, phase, no: list.length + 1, densitas: air.densitas, kadar: air.kadar, sumber: air.sumber, alat: air.alat })],
+    );
     endAirRun(it.counter_id, id);
-    await audit(it.tx_id, s.nama, 'item.air', { itemId: id, phase, no: list.length + 1, densitas: air.densitas, kadar: air.kadar, sumber: air.sumber, alat: air.alat });
-    await publishTx(it.counter_id);
+    // screens and the training-picture labels in parallel
+    await Promise.all([publishTx(it.counter_id), src.sumber === 'kamera' ? cocokkanLatih(it.counter_id, src) : null]);
     return { ok: true, air };
   });
 
@@ -356,60 +360,52 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     const ids = Array.isArray(body.readingIds) ? body.readingIds.filter((x) => typeof x === 'string') : [];
     if (!ids.length) throw bad('Pilih minimal satu pembacaan alat');
 
-    const attached: { readingNo: number; au: number }[] = [];
-    for (const rid of ids) {
-      // Pembacaan harus terlihat dari counter item ini (milik counter itu atau belum di-stamp), belum tertaut,
-      // dan masuk selama transaksi yang sedang aktif (hasil pelanggan sebelumnya tidak bisa ditautkan).
-      const r = await one<any>(
-        `SELECT * FROM xrf_device_readings WHERE id = $2 AND ${XRF_SESI_SQL}`,
-        [it.counter_id, rid],
-      );
-      if (!r) throw bad('Pembacaan alat tidak ditemukan atau sudah ditautkan');
-      // No gold found (e.g. a shot at steel or plating): still attached, as Au 0 % — CS decides which XRF
-      // point counts for the price (acuan), so the reading is kept with its elements as evidence.
-      const au = r.au ?? 0;
-
-      // Buat / pakai ulang titik xrf_measurements. row_hash menandai asal device agar tak bentrok
-      // dengan dedup PDF PEDX (yang berpola "<sha1>:<i>").
-      const rowHash = `truex:${r.serial_number}:${r.reading_no}`;
-      const m = await one<{ id: string }>(
-        `INSERT INTO xrf_measurements
+    // One statement for every chosen reading (remote database: one round trip instead of three per reading plus
+    // the audit entry). All or nothing: if one reading is gone or already attached, none is.
+    // A reading must be visible from this item's counter (its own or not stamped yet), not attached yet, and taken
+    // during the transaction now active (a previous customer's result cannot be attached).
+    // No gold found (e.g. a shot at steel or plating): still attached, as Au 0 % — CS decides which XRF point counts
+    // for the price (acuan), so the reading is kept with its elements as evidence.
+    // row_hash "truex:<SN>:<no>" marks the device origin, apart from the PEDX PDF dedup ("<sha1>:<i>").
+    const rows = await q<{ reading_no: number; au: number }>(
+      `WITH r AS (
+         SELECT *, 'truex:' || serial_number || ':' || reading_no AS hash
+           FROM xrf_device_readings WHERE id = ANY($2::uuid[]) AND ${XRF_SESI_SQL}
+       ), ok AS (SELECT (SELECT count(*) FROM r) = $5 AS semua),
+       m AS (
+         INSERT INTO xrf_measurements
            (counter_id, item_id, phase, au, elements, method, sample_name, measured_at, source_file, row_hash)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         SELECT $1, $3, $4, COALESCE(r.au, 0), r.elements, COALESCE(r.method, r.mode), r.name, r.measured_at, r.source_file, r.hash
+           FROM r WHERE (SELECT semua FROM ok)
          ON CONFLICT (counter_id, row_hash) DO UPDATE SET
            item_id = EXCLUDED.item_id, phase = EXCLUDED.phase, au = EXCLUDED.au,
            elements = EXCLUDED.elements, method = EXCLUDED.method, sample_name = EXCLUDED.sample_name,
            measured_at = EXCLUDED.measured_at, excluded = false
-         RETURNING id`,
-        [
-          it.counter_id,
-          id,
-          phase,
-          au,
-          JSON.stringify(r.elements),
-          r.method ?? r.mode ?? null,
-          r.name ?? null,
-          r.measured_at,
-          r.source_file ?? null,
-          rowHash,
-        ],
-      );
-      await q(
-        `UPDATE xrf_device_readings SET item_id = $1, phase = $2, attached_at = now(), measurement_id = $3,
-                counter_id = COALESCE(counter_id, $4)
-          WHERE id = $5`,
-        [id, phase, m!.id, it.counter_id, rid],
-      );
-      attached.push({ readingNo: r.reading_no, au });
-    }
-
-    await audit(it.tx_id, s.nama, 'xrfdev.attach', { itemId: id, phase, readings: attached });
-    const existing = await one<{ n: number }>(
-      'SELECT count(*)::int AS n FROM xrf_measurements WHERE item_id = $1 AND phase = $2 AND NOT excluded',
-      [id, phase],
+         RETURNING id, row_hash
+       ), u AS (
+         UPDATE xrf_device_readings d SET item_id = $3, phase = $4, attached_at = now(), measurement_id = m.id,
+                counter_id = COALESCE(d.counter_id, $1)
+           FROM r JOIN m ON m.row_hash = r.hash
+          WHERE d.id = r.id
+         RETURNING d.id, d.reading_no, COALESCE(d.au, 0)::float8 AS au
+       ), a AS (
+         INSERT INTO audit_log (tx_id, actor, action, data)
+         SELECT $6, $7, 'xrfdev.attach', jsonb_build_object('itemId', $3::uuid, 'phase', $4::text,
+                'readings', jsonb_agg(jsonb_build_object('readingNo', u.reading_no, 'au', u.au) ORDER BY array_position($2::uuid[], u.id)))
+           FROM u HAVING count(*) > 0
+       )
+       SELECT reading_no, au FROM u ORDER BY array_position($2::uuid[], id)`,
+      [it.counter_id, ids, id, phase, ids.length, it.tx_id, s.nama],
     );
-    await publishTx(it.counter_id);
-    await publishUnassigned(it.counter_id);
+    if (rows.length !== ids.length) throw bad('Pembacaan alat tidak ditemukan atau sudah ditautkan');
+    const attached = rows.map((r) => ({ readingNo: r.reading_no, au: r.au }));
+
+    // count, screens and the device list in parallel (one round trip instead of three)
+    const [existing] = await Promise.all([
+      one<{ n: number }>('SELECT count(*)::int AS n FROM xrf_measurements WHERE item_id = $1 AND phase = $2 AND NOT excluded', [id, phase]),
+      publishTx(it.counter_id),
+      publishUnassigned(it.counter_id),
+    ]);
     const warnings: string[] = [];
     if (existing!.n > XRF_POINTS[phase])
       warnings.push(`Item ini sekarang punya ${existing!.n} titik uji (standar ${XRF_POINTS[phase]}). Hapus titik yang tidak dipakai.`);

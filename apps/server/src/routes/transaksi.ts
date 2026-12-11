@@ -21,7 +21,7 @@ import { audit, one, q } from '../db.ts';
 import { reportSlug, type StaffSession } from '../auth.ts';
 import { loadTx, notaUrlOf, hasilUrlOf } from '../txview.ts';
 import { saveFile, readStored, kompres } from '../storage.ts';
-import { latestFrame, publishTx, sendScaleRoi, sendAirRoi, publishUnassigned, setPreview } from '../realtime.ts';
+import { latestFrame, publishTx, sendTx, sendScaleRoi, sendAirRoi, publishUnassigned, setPreview } from '../realtime.ts';
 import { prepareFrame, stopWeighing } from '../scale.ts';
 import { batalPanggil, catatLayanan, layaniPanggilan, panggil, rapikanTiket, tiketBelumDimulai } from '../antrian.ts';
 import { labelDariJawaban, simpanLatih } from '../airlatih.ts';
@@ -562,6 +562,8 @@ export async function transaksiRoutes(app: FastifyInstance) {
        INSERT INTO audit_log (tx_id, actor, action, data) VALUES ($2, $3, 'tx.step', $4)`,
       [step, id, s.nama, JSON.stringify({ from: tx.step, to: step })],
     );
+    // the screens move to the new step right away; the full state (timeline) follows one round trip later
+    sendTx(t.counter_id, { ...tx, step });
     await publishTx(t.counter_id);
     return { ok: true };
   });
