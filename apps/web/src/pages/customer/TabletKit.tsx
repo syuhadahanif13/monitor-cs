@@ -136,7 +136,7 @@ export function RincianTabel({ tx, phase, aktifId }: { tx: Transaction; phase: P
             <th className="num">Kadar</th>
             <th>Kelas</th>
             {!cek && <th className="num">Harga/gr</th>}
-            {!cek && <th className="num">Estimasi</th>}
+            {!cek && <th className="num">Jumlah harga</th>}
           </tr>
         </thead>
         <tbody>{rows}</tbody>
