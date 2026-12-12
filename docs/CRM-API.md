@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| **Versi** | 1.8.0 |
+| **Versi** | 1.9.0 |
 | **Alamat dasar** | `https://monitor-cs.rajaemas.cloud/api/crm/v1` |
 | **Spesifikasi mesin** | [`/api/crm/v1/openapi.yaml`](https://monitor-cs.rajaemas.cloud/api/crm/v1/openapi.yaml) (OpenAPI 3.0). Bisa diimpor ke Postman, Insomnia, atau generator klien. |
 | **Sifat** | Hanya baca (GET). API ini tidak bisa mengubah data toko. |
@@ -72,7 +72,7 @@ curl -s https://monitor-cs.rajaemas.cloud/api/crm/v1/me \
 {
   "key": { "id": "2f89efd3-…", "name": "CRM — Tim Marketing" },
   "scope": { "branch": null, "all_branches": true },
-  "api_version": "1.8.0",
+  "api_version": "1.9.0",
   "server_time": "2026-11-27T16:58:08.154Z",
   "rate_limit_per_minute": 300
 }
@@ -309,6 +309,7 @@ Bila hasilnya salah, kembalikan `CRM_API_URL` dan `CRM_API_KEY` yang lama lalu d
 | Alasan terakhir pelanggan tidak jadi bertransaksi | `/customers` saja. Lihat `last_cancellation`. |
 | Transaksi jadi dan tidak jadi per toko, beserta alasannya | `/visits` saja. Lihat `deal`, `outcome`, dan `cancellation`. |
 | Satu pelanggan (misalnya saat CS CRM membuka profil) | `GET /customers/{nik}?include=visits` |
+| Siapa yang sudah / belum mengulas di Google Maps, beserta foto buktinya | `/google-reviews` saja |
 
 ---
 
@@ -445,6 +446,71 @@ Contoh: `GET /customers?updated_since=2026-11-01T00:00:00%2B07:00&limit=200`
 
 Satu pelanggan. Tambahkan `?include=visits` untuk menyertakan semua kunjungannya secara lengkap (format sama dengan 6.5, tanpa transaksi demo) di field `visits`. Untuk SIM atau paspor, pakai nilai `nik` apa adanya, misalnya `/customers/PASPOR-X1234567`. Respons `404` bila NIK tidak ada, atau bila pelanggan tidak pernah datang ke cabang yang diizinkan kunci.
 
+### 6.4a `GET /google-reviews`
+
+Status ulasan Google Maps per pelanggan, untuk kampanye ulasan (misalnya mengirim permintaan ulasan hanya ke yang
+belum). Satu baris per pelanggan, diurutkan `updated_at` naik lalu `nik`, dengan pola sinkronisasi yang sama seperti
+`/customers` (`updated_since`, `cursor`, `next_updated_since`). Pelanggan muncul lagi saat status ulasannya berubah.
+
+Pelanggan dianggap **sudah mengulas** bila CS menandai salah satu kunjungannya *Sudah mengulas* (wajib dengan foto
+ulasan yang sudah diposting), atau ia sudah dikenal sebagai pengulas: dari CRM IONBIT atau dari kunjungan sebelumnya.
+Google tidak memberi tahu siapa yang mengulas, jadi status ini selalu dari konfirmasi petugas.
+
+| Parameter | Keterangan |
+|---|---|
+| `updated_since`, `cursor`, `limit` | Sama dengan `/customers` (maks. 200) |
+| `reviewed` | `true` = hanya yang sudah mengulas, `false` = hanya yang belum |
+| `branch` | Kode atau id cabang: hanya pelanggan yang pernah datang ke cabang itu (kunci per cabang selalu dibatasi ke cabangnya) |
+| `nik`, `phone` | Cari satu pelanggan |
+
+```json
+{
+  "data": [
+    {
+      "nik": "3171012345678901",
+      "id_type": "ktp",
+      "name": "SITI RAHAYU",
+      "phone": "081234567890",
+      "phone_e164": "+6281234567890",
+      "ionbit_customer_id": 5521,
+      "google_reviewed": true,
+      "status": "sudah",
+      "status_label": "Sudah mengulas",
+      "known_from": "monitoring_cs",
+      "reviewed_at": "2026-12-12T05:10:00.000Z",
+      "reviewed_visit": {
+        "id": "7f0c…",
+        "number": "RE/2026/00077",
+        "branch": { "crm_outlet_id": 12, "code": "PTJ", "name": "RAJA EMAS - PETOJO" }
+      },
+      "proof_url": "https://monitor-cs.rajaemas.cloud/files/ulasan/2026-12-12/1797036347784-e90e5297.jpg",
+      "last_requested_at": "2026-12-12T04:58:00.000Z",
+      "visit_count": 3,
+      "last_visit_at": "2026-12-12T04:20:00.000Z",
+      "last_branch": { "crm_outlet_id": 12, "code": "PTJ", "name": "RAJA EMAS - PETOJO" },
+      "updated_at": "2026-12-12T05:10:00.412Z"
+    }
+  ],
+  "has_more": false,
+  "next_cursor": null,
+  "next_updated_since": "2026-12-12T05:30:00.000Z"
+}
+```
+
+| Field | Arti |
+|---|---|
+| `google_reviewed` | `true` = sudah mengulas di Google Maps |
+| `status` | `sudah`, `diminta` (pernah dikirimi permintaan ulasan, belum dikonfirmasi), atau `belum` |
+| `known_from` | `monitoring_cs` = CS menandainya di kunjungan `reviewed_visit`; `history` = sudah dikenal sebelumnya (CRM IONBIT / catatan lama) tanpa kunjungan yang menandai di sini; `null` bila belum mengulas |
+| `reviewed_at`, `reviewed_visit` | Kapan dan di kunjungan mana (cabangnya = Google Maps cabang yang diulas) CS menandai terakhir kali |
+| `proof_url` | **Foto bukti ulasan** yang diambil CS. Link langsung ke gambar (tanpa kunci API), tidak bisa ditebak. `null` untuk tanda sebelum fitur foto ada dan untuk riwayat IONBIT |
+| `ionbit_customer_id` | ID pelanggan di CRM IONBIT bila dikenali saat datang |
+
+Kunci yang dibatasi ke satu cabang hanya melihat kunjungan di cabangnya. Pelanggan yang mengulas di cabang lain
+tetap `google_reviewed: true`, tetapi `reviewed_visit` dan `proof_url` kosong.
+
+Foto bukti per kunjungan juga ada di `/visits` (`google_review.proof_url`).
+
 ### 6.5 `GET /visits`
 
 Daftar kunjungan (transaksi), diurutkan `updated_at` naik lalu `id`.
@@ -564,7 +630,7 @@ Contoh satu kunjungan (dipotong pada item kedua):
   "purchased_bars": [],
   "rating": 5,
   "rating_comment": "Pelayanan cepat",
-  "google_review": { "status": "sudah", "status_label": "Sudah mengulas", "requested_at": "2026-11-24T03:46:00.000Z", "reviewed_at": "2026-11-24T05:10:00.000Z" },
+  "google_review": { "status": "sudah", "status_label": "Sudah mengulas", "requested_at": "2026-11-24T03:46:00.000Z", "reviewed_at": "2026-11-24T05:10:00.000Z", "proof_url": "https://monitor-cs.rajaemas.cloud/files/ulasan/2026-11-24/1764000000000-abcd1234.jpg" },
   "nota_url": "https://monitor-cs.rajaemas.cloud/nota/6da4b0c2-….xxxx",
   "check_result_url": null,
   "created_at": "2026-11-24T03:10:00.000Z",
@@ -621,7 +687,7 @@ Satu kunjungan. `{id}` boleh berupa salah satu:
 | `stats.average_rating` | Rata-rata bintang 1–5 yang diberikan pelanggan di tablet |
 | `stats.visit_count_by_type` | Jumlah kunjungan per jenis transaksi (`jual`, `cek`, `beli`, `tukar`) |
 | `review.rated_on_tablet` | Pernah memberi bintang di tablet |
-| `review.google_reviewed` | Petugas sudah mengonfirmasi pelanggan mengulas di Google Maps |
+| `review.google_reviewed` | Petugas sudah mengonfirmasi pelanggan mengulas di Google Maps, atau pelanggan sudah dikenal sebagai pengulas (CRM IONBIT / kunjungan sebelumnya). Rincian dan foto bukti: `/google-reviews` |
 | `review.google_review_requested` | Pelanggan sudah pernah diminta mengulas (link WA atau QR) |
 
 > Jangan menjumlahkan `sold_value` dengan `bought_value` sebagai satu omzet: arah uangnya berlawanan.
@@ -941,6 +1007,7 @@ Belum ada. Tarik berkala dengan `updated_since`. Bila dibutuhkan, hubungi tim Ra
 
 | Versi | Tanggal | Perubahan |
 |---|---|---|
+| 1.9.0 | 2026-12-13 | `GET /google-reviews`: status ulasan Google Maps per pelanggan (cabang, waktu, foto bukti, filter `reviewed`). `google_review.proof_url` di `/visits`. `review.google_reviewed` di `/customers` ikut menghitung pengulas yang dikenal dari CRM IONBIT |
 | 1.8.0 | 2026-12-07 | `invalidation` di `/visits`: transaksi yang sudah dibayar lalu dinyatakan tidak berlaku (alasan, siapa, kapan) |
 | 1.7.0 | 2026-12-05 | Data cabang dari API-REI: `rei_branch_id`, `opening_hours`, `opening_note`, `maps_url` di `/branches`. Nama, alamat, dan telepon cabang yang tertaut ke REI kini berasal dari REI. |
 | 1.6.0 | 2026-12-04 | ID dari CRM IONBIT: `crm_outlet_id` di setiap `branch`, `crm_cs_id` di setiap `staff`; `city` dan `phone` di `/branches`. **Arti berubah:** `stats.sold_*`, `paid_value`, dan `last_sold_at` hanya untuk pelanggan yang menjual; pembelian pindah ke `stats.bought_*` dan `last_bought_at`. `/customers` tidak lagi menghitung transaksi demo. `water_scale[].source` bisa `kamera`. Diubah tanpa `/v2` karena belum ada sistem yang memakai API ini. |

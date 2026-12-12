@@ -35,9 +35,10 @@ import {
 import { one, q } from './db.ts';
 import { loadTxMany } from './txview.ts';
 import { randomToken } from './auth.ts';
+import { fileUrl } from './storage.ts';
 import { env } from './env.ts';
 
-export const API_VERSION = '1.8.0';
+export const API_VERSION = '1.9.0';
 
 class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -373,6 +374,8 @@ function visitOut(tx: Transaction, row: VisitRow, meta: Meta) {
       status_label: GOOGLE_REVIEW_LABEL[tx.googleReview.status],
       requested_at: tx.googleReview.requestedAt,
       reviewed_at: tx.googleReview.reviewedAt,
+      // photo of the posted review, taken by CS when marking "sudah" (null for older marks and history from IONBIT)
+      proof_url: abs(tx.googleReview.buktiUrl),
     },
     nota_url: abs(tx.notaUrl),
     check_result_url: abs(tx.hasilUrl), // Cek Emas only
@@ -476,7 +479,8 @@ function customerOut(c: any, vs: VisitOut[], updatedAt: Date) {
     },
     review: {
       rated_on_tablet: rated.length > 0,
-      google_reviewed: sorted.some((v) => v.google_review.status === 'sudah'),
+      // also known reviewers (CRM IONBIT / an earlier visit), same as /google-reviews
+      google_reviewed: !!c.google_review_sudah || sorted.some((v) => v.google_review.status === 'sudah'),
       google_review_requested: sorted.some((v) => v.google_review.status !== 'belum'),
       last_google_reviewed_at:
         sorted
@@ -639,6 +643,90 @@ export async function crmRoutes(app: FastifyInstance) {
         ...customerOut(c, vs, c.updated_at),
         ...(include.includes('visits') ? { visits: vs } : {}),
       },
+    };
+  });
+
+  // ----- Google Maps reviews: per customer, whether they already reviewed us (for review campaigns) -----
+  // reviewed = CS marked a visit "sudah mengulas" (with a photo of the review), or the customer was already known as a
+  // reviewer (CRM IONBIT, or an earlier visit): customers.google_review_sudah. The latest marked visit tells where/when.
+  app.get('/google-reviews', async (req, reply) => {
+    const started = Date.now();
+    const k = keyFor(req);
+    const qs = req.query as Record<string, string | undefined>;
+    const limit = parseLimit(qs.limit);
+    const since = parseTime(qs.updated_since, 'updated_since');
+    const cur = decCursor(qs.cursor);
+    const nik = qs.nik ? normNik(qs.nik) : null;
+    const phone = qs.phone ? waNumber(qs.phone) : null;
+    if (qs.phone && !phone) throw new ApiError(400, 'invalid_parameter', 'phone tidak valid, mis. 081234567890 atau +6281234567890');
+    if (qs.reviewed != null && !['true', 'false'].includes(qs.reviewed)) throw new ApiError(400, 'invalid_parameter', 'reviewed harus true atau false');
+    const reviewed = qs.reviewed == null ? null : qs.reviewed === 'true';
+    let branch: string | null = k.branch_id;
+    if (qs.branch) {
+      const b = await one('SELECT id FROM branches WHERE upper(kode) = upper($1) OR id::text = $1', [qs.branch]);
+      if (!b || (k.branch_id && b.id !== k.branch_id)) throw new ApiError(404, 'not_found', `Cabang ${qs.branch} tidak ditemukan`);
+      branch = b.id;
+    }
+    // visits that count: real ones (no demo accounts), in the key's / requested branch
+    const tx = `FROM transactions t JOIN branches b ON b.id = t.branch_id
+                WHERE t.customer->>'nik' = c.nik AND NOT t.demo AND ($6::uuid IS NULL OR t.branch_id = $6)`;
+    const rows = await q(
+      `SELECT c.nik, c.id_jenis, c.nama, c.hp, c.ionbit_id, c.google_review_sudah, c.updated_at,
+              ${TS_US.replace('%s', 'c.updated_at')} AS cur_ts,
+              r.id AS r_id, r.no AS r_no, r.google_reviewed_at AS r_at, r.google_review_bukti_path AS r_bukti,
+              r.b_kode AS r_kode, r.b_nama AS r_nama, r.b_outlet AS r_outlet,
+              (SELECT max(t.google_review_requested_at) ${tx}) AS requested_at,
+              v.n AS visit_count, v.last_at AS last_visit_at, lv.b_kode AS lv_kode, lv.b_nama AS lv_nama, lv.b_outlet AS lv_outlet
+         FROM customers c
+         LEFT JOIN LATERAL (SELECT t.id, t.no, t.google_reviewed_at, t.google_review_bukti_path, b.kode AS b_kode, b.nama AS b_nama, b.crm_outlet_id AS b_outlet
+                              ${tx} AND t.google_review = 'sudah'
+                             ORDER BY t.google_reviewed_at DESC NULLS LAST, t.created_at DESC LIMIT 1) r ON true
+         LEFT JOIN LATERAL (SELECT count(*)::int AS n, max(t.created_at) AS last_at ${tx}) v ON true
+         LEFT JOIN LATERAL (SELECT b.kode AS b_kode, b.nama AS b_nama, b.crm_outlet_id AS b_outlet ${tx} ORDER BY t.created_at DESC LIMIT 1) lv ON true
+        WHERE ($1::timestamptz IS NULL OR c.updated_at >= $1)
+          AND ($2::timestamptz IS NULL OR (c.updated_at, c.nik) > ($2::timestamptz, $3::text))
+          AND ($4::text IS NULL OR c.nik = $4)
+          AND ($5::text IS NULL OR regexp_replace(regexp_replace(regexp_replace(COALESCE(c.hp,''), '\\D', '', 'g'), '^0', '62'), '^8', '628') = $5)
+          AND v.n > 0
+          AND ($7::boolean IS NULL OR (c.google_review_sudah OR r.id IS NOT NULL) = $7)
+        ORDER BY c.updated_at, c.nik
+        LIMIT $8`,
+      [since, cur?.[0] ?? null, cur?.[1] ?? '', nik, phone, branch, reviewed, limit + 1],
+    );
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    const hasMore = rows.length > limit;
+    const cabang = (kode: string | null, nama: string | null, outlet: number | null) => (kode ? { crm_outlet_id: outlet, code: kode, name: nama } : null);
+    count(reply, page.length);
+    return {
+      data: page.map((c) => {
+        const sudah = !!c.google_review_sudah || !!c.r_id;
+        return {
+          nik: c.nik,
+          id_type: c.id_jenis ?? 'ktp',
+          name: c.nama,
+          phone: c.hp || null,
+          phone_e164: e164(c.hp),
+          ionbit_customer_id: c.ionbit_id ?? null,
+          google_reviewed: sudah,
+          status: sudah ? 'sudah' : c.requested_at ? 'diminta' : 'belum',
+          status_label: GOOGLE_REVIEW_LABEL[sudah ? 'sudah' : c.requested_at ? 'diminta' : 'belum'],
+          // monitoring_cs: a CS marked it at a visit (proof photo when marked since Dec 2026);
+          // history: known before (CRM IONBIT or an earlier record), no visit marked it here
+          known_from: !sudah ? null : c.r_at || c.r_bukti ? 'monitoring_cs' : 'history',
+          reviewed_at: iso(c.r_at),
+          reviewed_visit: c.r_id ? { id: c.r_id, number: c.r_no, branch: cabang(c.r_kode, c.r_nama, c.r_outlet) } : null,
+          proof_url: abs(fileUrl(c.r_bukti)),
+          last_requested_at: iso(c.requested_at),
+          visit_count: c.visit_count,
+          last_visit_at: iso(c.last_visit_at),
+          last_branch: cabang(c.lv_kode, c.lv_nama, c.lv_outlet),
+          updated_at: iso(c.updated_at),
+        };
+      }),
+      has_more: hasMore,
+      next_cursor: hasMore && last ? encCursor(last.cur_ts, last.nik) : null,
+      next_updated_since: hasMore ? null : nextSince(started, since),
     };
   });
 
