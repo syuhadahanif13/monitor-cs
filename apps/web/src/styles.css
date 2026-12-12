@@ -2254,7 +2254,9 @@ a { color: var(--primary-600); }
 .pdf-dokumen { max-width: 820px; margin: 16px auto 24px; padding: 0 12px; display: grid; gap: 16px; }
 .pdf-dokumen > div { display: grid; gap: 16px; }
 .pdf-halaman { width: 100%; height: auto; display: block; background: #fff; border-radius: 8px; box-shadow: var(--card-3d-shadow); }
-@media print { .pdf-dokumen { margin: 0; padding: 0; max-width: none; } .pdf-halaman { box-shadow: none; border-radius: 0; break-after: page; } }
+.pdf-hal { position: relative; }
+.pdf-saksi { position: absolute; object-fit: contain; pointer-events: none; }
+@media print { .pdf-dokumen { margin: 0; padding: 0; max-width: none; } .pdf-halaman { box-shadow: none; border-radius: 0; } .pdf-hal { break-after: page; } }
 /* halaman masuk (petugas dan tablet): latar putih, kartu 3D di atasnya */
 .idle.login-putih, .display .idle.login-putih { background: #ffffff; color: var(--text-primary); }
 .idle.login-putih > h1, .idle.login-putih > h2, .idle.login-putih > p, .idle.login-putih > .muted { color: var(--text-primary); }

@@ -65,6 +65,8 @@ export default function Dokumen() {
   const [d, setD] = useState<Doc | null>(null);
   const [err, setErr] = useState('');
   const [pdfGagal, setPdfGagal] = useState(false);
+  /** Whether the officer signature could be laid over the stamped PDF (else it is shown below the letter). */
+  const [saksiDiPdf, setSaksiDiPdf] = useState<boolean | null>(null);
   useEffect(() => {
     api<Doc>(`/api/public/dokumen/${slug}`, { auth: false }).then(setD, (e) => setErr(e.message));
   }, [slug]);
@@ -116,8 +118,8 @@ export default function Dokumen() {
       )}
       {bermeterai ? (
         <>
-          <PdfHalaman url={d.meterai!.pdfUrl!} gagal={() => setPdfGagal(true)} />
-          {d.saksi && (
+          <PdfHalaman url={d.meterai!.pdfUrl!} gagal={() => setPdfGagal(true)} saksi={d.saksi?.url} ditempel={(ok) => setSaksiDiPdf(ok)} />
+          {d.saksi && saksiDiPdf === false && (
             <div className="doc-saksi">
               <div>Disaksikan petugas</div>
               <img src={d.saksi.url} alt="Tanda tangan petugas" />
