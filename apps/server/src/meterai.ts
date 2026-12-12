@@ -66,15 +66,27 @@ export const bboxOf = (b: MeteraiBox) => ({
 });
 
 const pdfOf = async (docId: string) => {
-  const d = await one('SELECT content, signature_path, signed_at, content_hash FROM documents WHERE id = $1', [docId]);
+  const d = await one(
+    `SELECT d.content, d.signature_path, d.signed_at, d.content_hash, t.cs_ttd_path, t.cs_ttd_nama
+       FROM documents d JOIN transactions t ON t.id = d.tx_id WHERE d.id = $1`,
+    [docId],
+  );
   if (!d) throw new Error('Surat tidak ditemukan');
-  const sig = await readStored(d.signature_path).catch((e) => {
-    throw e.code === 'ENOENT' ? new SuratTidakLengkap('Gambar tanda tangan surat ini sudah tidak ada di penyimpanan, jadi e-meterai tidak bisa dibubuhkan') : e;
-  });
-  return suratKepemilikanPdf(d.content, sig, d.signed_at, d.content_hash);
+  if (!d.cs_ttd_path) throw new Error('CS belum menandatangani nota');
+  const baca = (path: string, apa: string) =>
+    readStored(path).catch((e) => {
+      throw e.code === 'ENOENT' ? new SuratTidakLengkap(`Gambar ${apa} sudah tidak ada di penyimpanan, jadi e-meterai tidak bisa dibubuhkan`) : e;
+    });
+  const sig = await baca(d.signature_path, 'tanda tangan surat ini');
+  const ttdCs = await baca(d.cs_ttd_path, 'tanda tangan petugas di nota');
+  return suratKepemilikanPdf(d.content, sig, d.signed_at, d.content_hash, { ttd: ttdCs, nama: d.cs_ttd_nama ?? null });
 };
 
-/** Called right after the customer signed. Does nothing for demo transactions or without an API key. */
+/**
+ * Called right after the customer signed. Does nothing for demo transactions or without an API key. The letter is
+ * stamped once the CS has signed the nota too (the officer's signature is part of the stamped PDF): see `kerjakan`
+ * and `notaDitandatangani`.
+ */
 export async function antreMeterai(tx: Pick<Transaction, 'demo'>, doc: { id: string; no: string }) {
   if (!meteraiEnabled() || tx.demo) return;
   await q('INSERT INTO meterai (doc_id, external_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [doc.id, externalId(doc)]);
@@ -90,8 +102,10 @@ export async function ulangiMeterai(tx: Transaction): Promise<void> {
   const d = await one(`SELECT id, no FROM documents WHERE tx_id = $1 AND kind = 'kepemilikan'`, [tx.id]);
   if (!d) throw new Error('Surat kepemilikan belum ditandatangani');
   const m = await one('SELECT * FROM meterai WHERE doc_id = $1', [d.id]);
+  if (m?.status === 'selesai') throw new Error('Surat sudah bermeterai');
+  if (!(await one('SELECT 1 FROM transactions WHERE id = $1 AND cs_ttd_path IS NOT NULL', [tx.id])))
+    throw new Error('CS belum menandatangani nota: e-meterai dibubuhkan otomatis setelah nota ditandatangani');
   if (!m) return antreMeterai(tx, { id: d.id, no: d.no });
-  if (m.status === 'selesai') throw new Error('Surat sudah bermeterai');
   if (m.status === 'proses') {
     await q('UPDATE meterai SET next_at = now() WHERE doc_id = $1', [d.id]);
   } else {
@@ -103,6 +117,13 @@ export async function ulangiMeterai(tx: Transaction): Promise<void> {
       [d.id, m.ditolak ? externalId(d, n) : m.external_id],
     );
   }
+  void kerjakan();
+}
+
+/** The CS signed the nota: the ownership letter waiting for that signature can be stamped now. */
+export async function notaDitandatangani(txId: string) {
+  if (!meteraiEnabled()) return;
+  await q(`UPDATE meterai SET next_at = now() WHERE status = 'antre' AND doc_id IN (SELECT id FROM documents WHERE tx_id = $1)`, [txId]);
   void kerjakan();
 }
 
@@ -142,10 +163,15 @@ export async function kerjakan(): Promise<void> {
       lagi = false;
       for (;;) {
         // Claim for 5 minutes: longer than one step can take, so nobody else works on the same letter.
+        // A letter not sent yet waits for the CS signature on the nota (it goes into the stamped PDF).
         const row = await one(
           `UPDATE meterai SET next_at = now() + interval '5 minutes', percobaan = percobaan + 1
-            WHERE doc_id = (SELECT doc_id FROM meterai WHERE status IN ('antre', 'proses') AND next_at <= now()
-                             ORDER BY next_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`,
+            WHERE doc_id = (SELECT m.doc_id FROM meterai m
+                             WHERE m.next_at <= now()
+                               AND (m.status = 'proses'
+                                    OR m.status = 'antre' AND EXISTS (SELECT 1 FROM documents d JOIN transactions t ON t.id = d.tx_id
+                                                                      WHERE d.id = m.doc_id AND t.cs_ttd_path IS NOT NULL))
+                             ORDER BY m.next_at LIMIT 1 FOR UPDATE OF m SKIP LOCKED) RETURNING *`,
         );
         if (!row) break;
         await satu(row);
@@ -208,7 +234,7 @@ async function bubuhkan(m: any) {
     });
     key = ((await up.json()) as any).file_key;
     if (!key) throw new Error('ezMeterai tidak mengembalikan file_key');
-    await q('UPDATE meterai SET file_key = $2 WHERE doc_id = $1', [m.doc_id, key]);
+    await q('UPDATE meterai SET file_key = $2, saksi_di_pdf = true WHERE doc_id = $1', [m.doc_id, key]);
   }
   let ref: string | null = null;
   try {

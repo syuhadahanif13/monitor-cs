@@ -18,7 +18,7 @@ interface Doc {
   /** The transaction was voided after payment (at set) or cancelled. */
   tidakBerlaku?: { at: string | null; alasan: string } | null;
   /** CS signature from the nota, shown as the witness (ownership letter only). */
-  saksi?: { url: string; nama: string | null; at: string | null } | null;
+  saksi?: { url: string; nama: string | null; at: string | null; diPdf?: boolean } | null;
   content: {
     title: string;
     no: string;
@@ -118,8 +118,8 @@ export default function Dokumen() {
       )}
       {bermeterai ? (
         <>
-          <PdfHalaman url={d.meterai!.pdfUrl!} gagal={() => setPdfGagal(true)} saksi={d.saksi?.url} ditempel={(ok) => setSaksiDiPdf(ok)} />
-          {d.saksi && saksiDiPdf === false && (
+          <PdfHalaman url={d.meterai!.pdfUrl!} gagal={() => setPdfGagal(true)} saksi={d.saksi?.diPdf ? null : d.saksi?.url} ditempel={(ok) => setSaksiDiPdf(ok)} />
+          {d.saksi && !d.saksi.diPdf && saksiDiPdf === false && (
             <div className="doc-saksi">
               <div>Disaksikan petugas</div>
               <img src={d.saksi.url} alt="Tanda tangan petugas" />

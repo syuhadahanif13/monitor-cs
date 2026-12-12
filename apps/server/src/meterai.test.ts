@@ -103,11 +103,13 @@ test('antrean e-meterai', { skip: !DB }, async (t) => {
   const co = await one<{ id: string }>(`INSERT INTO counters (branch_id, nama, display_token, agent_token) VALUES ($1, 'C', $2, $3) RETURNING id`, [br!.id, 'tok-' + suf, 'agen-' + suf]);
   const st = await one<{ id: string }>(`INSERT INTO staff (branch_id, nama, username, pin_hash, role) VALUES ($1, 'CS', $2, 'x', 'cs') RETURNING id`, [br!.id, 'met-' + suf]);
   let no = 0;
-  const surat = async (demo = false) => {
+  /** ttdCs: the CS already signed the nota (the stamped letter carries that signature). */
+  const surat = async (demo = false, ttdCs = true) => {
     no++;
     const tx = await one<{ id: string }>(
-      `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, jenis, demo) VALUES ($1,$2,$3,$4,$5,2000000,'jual',$6) RETURNING id`,
-      [`RE/${suf}/${no}`, br!.id, co!.id, st!.id, JSON.stringify({ nama: 'PELANGGAN UJI', nik: '3201010101010001' }), demo],
+      `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, jenis, demo, cs_ttd_path, cs_ttd_nama, cs_ttd_at)
+       VALUES ($1,$2,$3,$4,$5,2000000,'jual',$6,$7,$8,CASE WHEN $7::text IS NULL THEN NULL ELSE now() END) RETURNING id`,
+      [`RE/${suf}/${no}`, br!.id, co!.id, st!.id, JSON.stringify({ nama: 'PELANGGAN UJI', nik: '3201010101010001' }), demo, ttdCs ? 'ttd/uji.png' : null, ttdCs ? 'CS SAKSI' : null],
     );
     const c = content(`SKK/${suf}/${no}`);
     const d = await one<{ id: string }>(
@@ -145,6 +147,33 @@ test('antrean e-meterai', { skip: !DB }, async (t) => {
     const tx = (await loadTx(s.txId))!;
     assert.ok(tx.timeline.some((e) => /E-meterai dibubuhkan/.test(e.text)));
     await assert.rejects(ulangiMeterai(tx), /sudah bermeterai/);
+  });
+
+  await t.test('menunggu tanda tangan CS di nota, lalu PDF bermeterai memuatnya', async () => {
+    const { notaDitandatangani } = await import('./meterai.ts');
+    const s = await surat(false, false);
+    await antreMeterai({ demo: false }, s.doc);
+    for (let i = 0; i < 3; i++) await kerjakan();
+    let m = await row(s.doc.id);
+    assert.equal(m.status, 'antre', 'belum dikirim sebelum CS menandatangani nota');
+    assert.equal(m.percobaan, 0);
+    await assert.rejects(ulangiMeterai((await loadTx(s.txId))!), /CS belum menandatangani nota/);
+    const n = uploads.length;
+    await q(`UPDATE transactions SET cs_ttd_path = 'ttd/uji.png', cs_ttd_nama = 'CS SAKSI', cs_ttd_at = now() WHERE id = $1`, [s.txId]);
+    await notaDitandatangani(s.txId);
+    m = await tunggu(s.doc.id, (x) => x.status === 'proses');
+    assert.equal(m.saksi_di_pdf, true);
+    assert.equal(uploads.length, n + 1);
+    // the officer slot names the CS who signed the nota, and holds an image beside the customer's signature
+    const pdfjs: any = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const hal = await (await pdfjs.getDocument({ data: new Uint8Array(uploads.at(-1)!) }).promise).getPage(1);
+    assert.ok((await hal.getTextContent()).items.some((i: any) => i.str === 'CS SAKSI'));
+    const ops = await hal.getOperatorList();
+    assert.equal(ops.fnArray.filter((f: number) => f === pdfjs.OPS.paintImageXObject).length, 3, 'logo + ttd pelanggan + ttd petugas');
+    stamped.get(m.external_id)!.status = 'success';
+    await webhookMeterai(m.external_id);
+    await tunggu(s.doc.id, (x) => x.status === 'selesai');
+    assert.equal((await loadDocument(s.doc.id))!.saksi!.diPdf, true);
   });
 
   await t.test('jawaban hilang: tidak pernah membayar dua kali', async () => {

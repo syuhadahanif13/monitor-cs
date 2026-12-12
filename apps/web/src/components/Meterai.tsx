@@ -10,6 +10,8 @@ export default function MeteraiInfo({ tx, run }: { tx: Transaction; run: (fn: ()
   const m = tx.documents.find((d) => d.kind === 'kepemilikan')?.meterai;
   if (!m) return null;
   if (m.status === 'selesai') return <span className="pill ok">✓ {LABEL.selesai}</span>;
+  // the stamped letter carries the CS signature from the nota: stamping starts once the nota is signed
+  if (m.status === 'antre' && !tx.ttdCs && !m.error) return <span className="pill wait">E-meterai: menunggu tanda tangan CS di nota</span>;
   const masalah = m.status === 'gagal' || !!m.error;
   return (
     <>

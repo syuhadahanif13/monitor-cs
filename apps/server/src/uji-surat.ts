@@ -32,8 +32,9 @@ const sig = await sharp(
 ).png().toBuffer();
 const sigPath = await saveFile('ttd', sig, 'png');
 const tx = await one<{ id: string }>(
-  `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, jenis, demo) VALUES ($1,$2,$3,$4,$5,2000000,'jual',false) RETURNING id`,
-  [content.tx_no, c.branch_id, c.id, c.staff_id, JSON.stringify({ nama: 'PELANGGAN UJI', nik: '3201010101010001' })],
+  `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, jenis, demo, cs_ttd_path, cs_ttd_nama, cs_ttd_at)
+   VALUES ($1,$2,$3,$4,$5,2000000,'jual',false,$6,'CS UJI',now()) RETURNING id`,
+  [content.tx_no, c.branch_id, c.id, c.staff_id, JSON.stringify({ nama: 'PELANGGAN UJI', nik: '3201010101010001' }), sigPath],
 );
 const d = await one<{ id: string }>(
   `INSERT INTO documents (tx_id, kind, no, content, signature_path, content_hash) VALUES ($1,'kepemilikan',$2,$3,$4,$5) RETURNING id`,

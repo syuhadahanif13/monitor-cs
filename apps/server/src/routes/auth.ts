@@ -6,6 +6,7 @@ import { audit, one, q, urutCounter } from '../db.ts';
 import { checkPin, loginFailed, loginOk, hashPin, issueStaffToken } from '../auth.ts';
 import { saveFile, fileUrl } from '../storage.ts';
 import { publishTx, room } from '../realtime.ts';
+import { notaDitandatangani } from '../meterai.ts';
 import { env } from '../env.ts';
 import { branchTable, hargaApiEnabled, hargaStatus } from '../harga.ts';
 import { hargaJualStatus } from '../hargajual.ts';
@@ -148,6 +149,7 @@ export async function authRoutes(app: FastifyInstance) {
     );
     if (!r.length) throw bad('Nota sudah ditandatangani atau tahapnya berubah');
     await audit(t.id, s.nama, 'cs.ttd', { path });
+    await notaDitandatangani(t.id); // the ownership letter is stamped with this signature on it
     await publishTx(t.counter_id);
     return { ok: true };
   });

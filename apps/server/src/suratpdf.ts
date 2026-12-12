@@ -37,6 +37,8 @@ export async function suratKepemilikanPdf(
   signature: Buffer,
   signedAt: Date,
   contentHash: string,
+  /** The officer's signature from the nota ("Disaksikan petugas"); without it the officer's slot stays empty. */
+  saksi?: { ttd: Buffer; nama: string | null } | null,
 ): Promise<{ pdf: Buffer; box: MeteraiBox }> {
   const doc = new PDFDocument({
     size: 'A4',
@@ -174,12 +176,13 @@ export async function suratKepemilikanPdf(
     pageHeight: doc.page.height,
   };
   doc.image(signature, kananX + METERAI + 14, boxY, { fit: [kananW - METERAI - 20, METERAI], align: 'center', valign: 'center' });
+  if (saksi) doc.image(saksi.ttd, M, boxY, { fit: [kiriW, METERAI], align: 'center', valign: 'center' });
   const yn = boxY + METERAI + 6;
   doc.lineWidth(0.8).strokeColor(TINTA);
   doc.moveTo(M, yn).lineTo(M + kiriW, yn).stroke();
   doc.moveTo(kananX, yn).lineTo(right, yn).stroke();
   doc.font('b').fontSize(10).fillColor(TINTA);
-  doc.text(c.petugas, M, yn + 4, { width: kiriW, align: 'center' });
+  doc.text(saksi?.nama || c.petugas, M, yn + 4, { width: kiriW, align: 'center' });
   doc.text(c.pihak.nama, kananX, yn + 4, { width: kananW, align: 'center' });
 
   // ---- Footer on every page

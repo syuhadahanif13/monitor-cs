@@ -220,7 +220,7 @@ export async function createDocument(
 /** Public view of a document + whether its content and signature still match the hash made at signing. */
 export async function loadDocument(id: string) {
   const d = await one(
-    `SELECT d.*, m.status AS m_status, m.selesai_at AS m_selesai, t.invalid_at, t.invalid_alasan, t.status AS t_status,
+    `SELECT d.*, m.status AS m_status, m.selesai_at AS m_selesai, m.saksi_di_pdf AS m_saksi, t.invalid_at, t.invalid_alasan, t.status AS t_status,
             t.cs_ttd_path, t.cs_ttd_nama, t.cs_ttd_at
        FROM documents d LEFT JOIN meterai m ON m.doc_id = d.id JOIN transactions t ON t.id = d.tx_id WHERE d.id = $1`,
     [id],
@@ -246,12 +246,12 @@ export async function loadDocument(id: string) {
     verified,
     meterai: meteraiRef(id, d.m_status, d.m_selesai),
     /**
-     * Witness of the ownership letter = the CS signature on the nota (signed later, kept outside the letter's hash
-     * and outside the stamped PDF, which is fixed once the customer signed).
+     * Witness of the ownership letter = the CS signature on the nota (signed later, kept outside the letter's hash).
+     * diPdf: the stamped PDF already carries it; older stamped letters were made before the CS signed.
      */
     saksi:
       d.kind === 'kepemilikan' && d.cs_ttd_path
-        ? { url: fileUrl(d.cs_ttd_path)!, nama: d.cs_ttd_nama ?? null, at: d.cs_ttd_at?.toISOString() ?? null }
+        ? { url: fileUrl(d.cs_ttd_path)!, nama: d.cs_ttd_nama ?? null, at: d.cs_ttd_at?.toISOString() ?? null, diPdf: d.m_status === 'selesai' && !!d.m_saksi }
         : null,
     /** The transaction was voided after payment, or cancelled: the letter no longer counts. */
     tidakBerlaku: d.invalid_at
