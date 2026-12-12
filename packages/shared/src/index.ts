@@ -887,9 +887,37 @@ export interface WaPesan {
 const isiTemplate = (body: string, params: string[]) => body.replace(/\{\{(\d+)\}\}/g, (_, i) => params[Number(i) - 1] ?? '');
 
 /** The message for one moment of a transaction (see WA_TEMPLATES). `origin` = public web URL. */
+/** Longest value of the links variable: the whole message stays well inside WhatsApp's 1024-character template body. */
+const WA_TAUTAN_MAKS = 640;
+
+/**
+ * Every document of the transaction as "label: link", for the template variable that holds the links (a variable
+ * may not hold line breaks, so they are joined with " · "). The first link (nota / hasil page) lists everything,
+ * so when there are too many to fit, the rest are left to that page.
+ */
+export function waTautan(tx: Transaction, origin: string): string {
+  const abs = (u: string) => (u.startsWith('/') ? origin + u : u);
+  const utama = tx.jenis === 'cek' ? `Hasil lengkap: ${origin}${tx.hasilUrl ?? ''}` : `Nota: ${tx.notaUrl ? origin + tx.notaUrl : origin}`;
+  const lain = [
+    ...tx.items.filter((it) => it.reportUrl).map((it) => `Laporan uji XRF item ${it.no}: ${abs(it.reportUrl!)}`),
+    ...(tx.documents ?? []).map((d) => `${DOC_SHORT[d.kind]} ${d.no}: ${abs(d.url)}`),
+  ];
+  const ada = [utama];
+  for (let i = 0; i < lain.length; i++) {
+    const sisa = lain.length - i - 1;
+    const ekor = sisa ? ` · ${sisa} dokumen lain ada di link ${tx.jenis === 'cek' ? 'hasil' : 'nota'}` : '';
+    if ([...ada, lain[i]].join(' · ').length + ekor.length > WA_TAUTAN_MAKS) {
+      ada.push(`${lain.length - i} dokumen lain ada di link ${tx.jenis === 'cek' ? 'hasil' : 'nota'}`);
+      break;
+    }
+    ada.push(lain[i]);
+  }
+  return ada.join(' · ');
+}
+
 export function waPesan(kind: WaKind, tx: Transaction, origin: string): WaPesan {
   const total = rupiah(totalTx(tx, 'final'));
-  const nota = tx.notaUrl ? `${origin}${tx.notaUrl}` : origin;
+  const nota = waTautan(tx, origin);
   const rekening = tx.bank ? `${tx.bank.bank} ${maskNorek(tx.bank.norek)} a.n. ${tx.bank.atasNama}` : '';
   let params: string[];
   if (kind === 'dana_diproses') params = [tx.customer.nama, tx.no, tx.branch.nama, total, rekening || 'Anda'];
@@ -901,7 +929,7 @@ export function waPesan(kind: WaKind, tx: Transaction, origin: string): WaPesan 
     // a template variable may not hold line breaks, and many items would make it too long: the link has the rest
     const one = tx.items.length === 1 ? kadarAcuan(finalPhase(tx.items[0])) : null;
     const ringkas = `${tx.items.length} item, berat bersih ${gram(totalBersih(tx, 'final'))}${one != null ? `, kadar emas ${persen(one)} (${karat(one)}K)` : ''}`;
-    params = [tx.customer.nama, tx.no, tx.branch.nama, ringkas, `${origin}${tx.hasilUrl ?? ''}`];
+    params = [tx.customer.nama, tx.no, tx.branch.nama, ringkas, nota];
   }
   else params = [tx.customer.nama, `Raja Emas Indonesia - ${tx.branch.nama.replace(/^RAJA EMAS\s*-\s*/i, '')}`, tx.branch.googleReviewUrl ?? ''];
   const final = kind === 'dana_terkirim' || kind === 'beli_selesai' || kind === 'hasil_cek';

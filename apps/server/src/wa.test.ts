@@ -76,6 +76,30 @@ test('Dial: kelima template terkirim dengan variabel lengkap dan bersih', async 
   }
 });
 
+test('pesan WhatsApp memuat link setiap dokumen, bukan hanya nota', async () => {
+  const { waTautan } = await import('@rajaemas/shared');
+  const item = (no: number) => ({ no, nama: 'Cincin', reportUrl: `/laporan/${no}`, awal: { berat: 5, batu: 0, xrf: [], air: [] }, validasi: { berat: 5, batu: 0, xrf: [], air: [] } });
+  const tx: any = {
+    no: 'RE/2026/00001', jenis: 'jual', status: 'lunas', hargaMurni: 2_000_000, items: [item(1), item(2)], beli: [], notaUrl: '/nota/a', hasilUrl: '/hasil/a',
+    customer: { nama: 'SITI' }, branch: { nama: 'PUSAT' }, bank: null,
+    documents: [
+      { kind: 'kepemilikan', no: 'SKK/2026/00001', url: '/dokumen/k' },
+      { kind: 'persetujuan', no: 'SPT/2026/00001', url: '/dokumen/p' },
+    ],
+  };
+  const v = waPesan('dana_terkirim', tx, 'https://contoh.id').params[4];
+  assert.equal(
+    v,
+    'Nota: https://contoh.id/nota/a · Laporan uji XRF item 1: https://contoh.id/laporan/1 · Laporan uji XRF item 2: https://contoh.id/laporan/2 · ' +
+      'Surat kepemilikan SKK/2026/00001: https://contoh.id/dokumen/k · Surat persetujuan SPT/2026/00001: https://contoh.id/dokumen/p',
+  );
+  assert.match(waPesan('hasil_cek', { ...tx, jenis: 'cek', documents: [] }, 'https://contoh.id').params[4], /^Hasil lengkap: https:\/\/contoh\.id\/hasil\/a · Laporan uji XRF item 1/);
+  // many items: stays short enough for the template, the nota link lists the rest
+  const banyak = waTautan({ ...tx, items: Array.from({ length: 30 }, (_, i) => item(i + 1)) }, 'https://contoh.id');
+  assert.ok(banyak.length <= 640, String(banyak.length));
+  assert.match(banyak, /^Nota: .* · \d+ dokumen lain ada di link nota$/);
+});
+
 test('Dial: hanya rc 1 yang dianggap diterima', async () => {
   for (const a of [{ status: 200, body: '{"rc":"4","rm":"template not found"}' }, { status: 200, body: '{}' }, { status: 502, body: 'x' }]) {
     answer = a;

@@ -19,6 +19,14 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 
 | Fitur | Ringkas | Bagian |
 |---|---|---|
+| WhatsApp semua dokumen | Pesan akhir memuat link setiap dokumen (nota, laporan XRF per item, surat-surat), bukan satu link nota | [5.11](#511-template-whatsapp) |
+| E-meterai dengan TTD petugas | Surat kepemilikan dibubuhi setelah CS menandatangani nota; PDF bermeterai memuat TTD petugas di samping TTD pelanggan | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
+| SIM ber-NIK | SIM yang nomornya NIK diverifikasi ke Dukcapil seperti KTP; SIM lama tanpa Dukcapil | [5.8](#58-identitas-pelanggan-ktp--verifikasi-dukcapil-atau-sim--paspor) |
+| XRF satu alat per cabang | Selama satu counter menguji, counter lain menunggu; hasil alat masuk ke counter yang sedang menguji | [5.5a](#55a-alat-xrf-truex-lanscientific--tablet-edge--xrf_device_readings) |
+| Edge akun Head Store | Edge yang login dengan akun Head Store terpasang di satu counter dan melayani semua CS di sana | [8](#edge-linux-orange-pi--mini-pc--laptop) |
+| Bongkar perhiasan | Setelah XRF 1, pelanggan menyetujui pembongkaran di tablet, lalu XRF 2 dan timbangan air; tolak = tidak jadi | [6](#6-alur-kerja-di-counter-8-tahap) |
+| Pelanggan lama IONBIT | Pelanggan dari CRM IONBIT dikenali; No. HP dan status ulasan Google terisi | [5.8](#58-identitas-pelanggan-ktp--verifikasi-dukcapil-atau-sim--paspor) |
+| Bukti tunai & ulasan | Foto serah terima uang tunai wajib dan tampil di Finance; ulasan Google ditandai dengan foto bukti | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | E-meterai | Surat Keterangan Kepemilikan dibubuhi e-meterai lewat ezMeterai setelah pelanggan tanda tangan | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
 | Mesin antrian | Status layanan per counter dikirim ke mesin antrian saat CS menutup counter; nomor yang dipanggil ke loket tampil di konsol CS (API, atau diketik CS) | [12](#12-referensi-api) · [panduan](docs/ANTRIAN-API.md) |
 | Cek Emas | Pemeriksaan berat & kadar seperti Jual tanpa harga; hasil dikirim ke WhatsApp | [6b](#6b-alur-cek-emas) |
@@ -502,6 +510,12 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
      sama (upsert) tanpa duplikat.
    - Endpoint: `GET /api/counters/:cid/xrf-device` (daftar), `POST /api/items/:id/xrf-device/attach`
      (`{ phase, readingIds }`), `POST /api/xrf-device/:rid/detach`.
+5. **Satu alat per cabang.** Cabang punya satu alat XRF untuk semua counter. Saat CS menekan *Mulai uji*
+   (`POST /api/items/:id/xrf-run`), alat dipegang counter itu; counter lain di cabang yang sama ditolak (409,
+   *Alat XRF sedang dipakai Counter N (nama CS)*) dan konsolnya menampilkan siapa yang sedang menguji
+   (pesan WebSocket `xrf_lock`). Pembacaan yang ditarik edge mana pun di cabang masuk ke counter yang sedang
+   menguji, termasuk sampai 2 menit setelah *Selesai*. Alat bebas lagi saat CS menekan *Selesai*, transaksinya
+   berakhir, atau 5 menit tanpa bacaan.
 
 ### 5.6 Persetujuan, validasi, BAST
 
@@ -535,7 +549,8 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
    - **Transfer** → transaksi masuk ke **Finance pusat** (`/finance`). Petugas finance melihat total dan
      rekening (tombol salin), mentransfer, lalu mengunggah **bukti transfer** (JPG/PNG/PDF). Konsol CS
      menampilkan *Diteruskan ke Finance pusat* (admin cabang tetap bisa mengunggah sebagai cadangan).
-   - **Tunai** → CS menyerahkan uang lalu menekan *Uang tunai sudah diserahkan* (foto serah terima opsional).
+   - **Tunai** → CS menyerahkan uang, memotret **bukti serah terima uang (wajib)**, lalu menekan *Uang tunai sudah
+     diserahkan*. Bukti itu tampil di halaman Finance bersama bukti transfer.
 
    Status langsung → `lunas` (selesai) dan **WhatsApp** otomatis terkirim ke pelanggan (bila gateway aktif) dengan
    nota, laporan, dan keterangan dana sudah ditransfer / dibayar tunai. Server mencatat **siapa yang membayar** (`transactions.paid_by`, `paid_by_nama`).
@@ -548,6 +563,10 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
    tanda terima (`dibayar`) otomatis dianggap selesai saat server versi ini pertama kali jalan.
 3. Jika `WA_DIAL_*` lengkap (atau `WA_WEBHOOK_URL`) diisi, pelanggan menerima WhatsApp di setiap momen penting
    (lihat [5.11](#511-template-whatsapp)). Konsol juga punya tombol **Buka di WhatsApp** (wa.me) yang bekerja tanpa gateway.
+4. **Ulasan Google.** CS menandai pelanggan sudah mengulas dengan **memotret ulasan itu** sebagai bukti
+   (`transactions.google_review_bukti_path`); tanpa foto, status *sudah* ditolak. Pelanggan yang pernah mengulas
+   (di Monitoring CS atau menurut CRM IONBIT) tercatat di `customers.google_review_sudah`, jadi transaksi barunya
+   langsung berstatus *sudah*.
 
 ### 5.8 Identitas pelanggan: KTP & verifikasi Dukcapil (atau SIM / paspor)
 
@@ -579,13 +598,20 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
   api.co.id belum dipublikasikan — nama kolom umum (`nomor_paspor`/`passport_number`, `nama` atau
   `given_names` + `surname`, `tanggal_lahir`/`date_of_birth`, `kewarganegaraan`/`nationality`) dicoba,
   dan **periksa sekali dengan paspor asli** setelah kunci aktif. Kewarganegaraan wajib diisi.
-- SIM dan paspor **tidak memuat NIK**, jadi **tidak diverifikasi ke Dukcapil**: transaksi tercatat
-  "Identitas SIM/Paspor — tanpa verifikasi Dukcapil" (tampil sebagai pil di konsol dan di audit).
-- Kunci pelanggan (`customers.nik`, `transactions.customer.nik`) menjadi `SIM-<nomor>` / `PASPOR-<nomor>`,
+- **SIM baru bernomor NIK** (16 angka, tanggal lahir di NIK cocok dengan tanggal lahir di SIM; `simBerNik` di
+  `packages/shared`) **diverifikasi ke Dukcapil seperti KTP**, dan pelanggan tercatat dengan NIK itu.
+- **SIM lama** (nomor bukan NIK) dan paspor tidak diverifikasi ke Dukcapil: transaksi tercatat
+  "Identitas SIM/Paspor — tanpa verifikasi Dukcapil" (alasan *nomor belum NIK* untuk SIM; tampil sebagai pil di konsol dan di audit).
+- Kunci pelanggan SIM lama dan paspor (`customers.nik`, `transactions.customer.nik`) menjadi `SIM-<nomor>` / `PASPOR-<nomor>`,
   dengan `customers.id_jenis` dan `kewarganegaraan`. Pelanggan yang kembali dengan dokumen yang sama
   dikenali dari nomornya. Nota, tablet, dan surat menampilkan "No. SIM" / "No. Paspor" (+ kewarganegaraan)
   menggantikan NIK. API CRM menambahkan `id_type`, `id_number`, `nationality`.
 
+
+**Pelanggan lama CRM IONBIT.** Saat CS mengisi data pelanggan, server mencari orang itu di CRM IONBIT (sumber yang
+sama dengan sinkron cabang, `apps/server/src/ionbitpelanggan.ts`): cocok bila NIK sama (dicari lewat nama) atau nomor HP
+persis sama. Bila ketemu, No. HP dan status ulasan Google-nya terisi, dan id IONBIT disimpan di `customers.ionbit_id`
+(audit `pelanggan.ionbit`). IONBIT tidak menyimpan tanggal lahir, jadi verifikasi identitas tetap seperti biasa.
 
 **Alamat pelanggan.** Formulir data pelanggan punya kolom **Alamat** (wajib, kecuali akun demo). Saat KTP atau SIM
 dipindai, alamat diisi otomatis dari OCR (jalan, RT/RW, kelurahan/desa, kecamatan, kota/kabupaten, provinsi digabung
@@ -600,6 +626,8 @@ surat kepemilikan, surat persetujuan/pembelian, dan di API CRM (`address`).
    **Cetak / simpan PDF**; konsol punya tombol *Cetak laporan XRF item N* dan *Cetak nota*
    (membuka `…?print=1` yang langsung memunculkan dialog cetak).
    Surat kepemilikan mencatat **No. HP** dan **umur** pelanggan (dari tanggal lahir saat menandatangani).
+   **Halaman nota memuat semua dokumen transaksi** (laporan XRF per item dan surat-surat), jadi satu link nota cukup
+   untuk membuka semuanya.
 2. Laporan XRF memuat kadar rata-rata, golongan karat, hasil per titik per unsur, metode,
    foto emas, foto timbangan saat berat ditetapkan, dan tautan PDF asli mesin XRF.
 3. Status *lunas*: jual — setelah dana dibayarkan (transfer/tunai); beli LM — setelah pembeli menandatangani serah terima.
@@ -613,11 +641,16 @@ Aktif bila `EZMETERAI_API_KEY` diisi. Kode: `apps/server/src/meterai.ts` (antrea
 
 1. Pelanggan menandatangani Surat Keterangan Kepemilikan di tablet → surat masuk antrean (tabel `meterai`). Transaksi
    langsung lanjut; gangguan ezMeterai tidak pernah menahan penjualan.
-2. Server membuat PDF surat dari isi yang dibekukan, mengunggahnya, lalu meminta e-meterai di kiri tanda tangan pelanggan.
-3. ezMeterai memanggil `POST /api/webhooks/ezmeterai` (header `webhook-token`). Webhook hanya pemicu: hasilnya selalu
+2. Surat **menunggu CS menandatangani nota** (setelah BAST, sebelum validasi Head Store, yang memang mewajibkannya).
+   Selama itu konsol menampilkan *E-meterai: menunggu tanda tangan CS di nota*, dan *Coba lagi* ditolak.
+3. Setelah nota ditandatangani, server membuat PDF surat dari isi yang dibekukan **ditambah tanda tangan CS dari nota di
+   kolom *Disaksikan petugas***, di samping tanda tangan pelanggan, mengunggahnya, lalu meminta e-meterai di kiri tanda
+   tangan pelanggan. PDF yang memuat tanda tangan petugas ditandai `meterai.saksi_di_pdf`.
+4. ezMeterai memanggil `POST /api/webhooks/ezmeterai` (header `webhook-token`). Webhook hanya pemicu: hasilnya selalu
    dibaca dari API. Tanpa webhook, status diperiksa berkala.
-4. PDF bermeterai disimpan di `storage/meterai/` dan dibuka lewat halaman surat (*Buka PDF bermeterai*), konsol CS, dan Head
-   Store. File itu sendiri yang sah; hasil cetak halaman web tidak memuat e-meterai.
+5. PDF bermeterai disimpan di `storage/meterai/` dan dibuka lewat halaman surat (*Buka PDF bermeterai*), konsol CS, dan Head
+   Store. File itu sendiri yang sah; hasil cetak halaman web tidak memuat e-meterai. Surat yang dibubuhi sebelum aturan ini
+   (PDF tanpa tanda tangan petugas) menampilkan tanda tangan CS dari nota ditempel di kolom petugas saat dilihat di web.
 
 Setiap surat memakai **1 kuota**. Satu surat memakai satu `external_id`, yang ditolak ezMeterai bila dikirim ulang, jadi
 putus koneksi atau restart tidak membayar dua kali. Akun demo tidak pernah dibubuhi. Kuota habis, kunci salah, atau IP belum
@@ -650,6 +683,12 @@ kategori, bahasa **Indonesian (`id`)**, dan isi persis seperti di bawah (isi con
 *Contoh*). Template yang belum disetujui ditolak gateway; kegagalannya tercatat di audit log dan CS bisa memakai
 *Buka di WhatsApp*. Nama bisa diganti per template lewat `WA_TEMPLATE_<KUNCI>`
 (mis. `WA_TEMPLATE_DANA_TERKIRIM=nama_lain`).
+
+**Link semua dokumen.** Variabel link di `re_dana_terkirim` (`{{5}}`), `re_beli_selesai` (`{{6}}`), dan `re_hasil_cek` (`{{5}}`)
+berisi **link setiap dokumen**, bukan satu link: nota (atau halaman hasil Cek Emas), laporan uji XRF per item, lalu
+surat-surat, masing-masing berlabel dan dipisah ` · ` (variabel WhatsApp tidak boleh berisi baris baru; `waTautan` di
+`packages/shared`). Isi template tidak berubah, jadi tidak perlu persetujuan ulang Meta. Bila dokumennya terlalu banyak
+(variabel dibatasi 640 karakter), sisanya ditulis *N dokumen lain ada di link nota*: halaman nota memuat semuanya.
 
 Format permintaan mengikuti dokumentasi **Dial WhatsApp Business API v1.6** (`POST {base_url}/waba/v2/message`,
 `apps/server/src/wa.ts`). `Authorization` =
@@ -690,7 +729,8 @@ Nota dan laporan uji kadar emas Anda: {{5}}
 Simpan pesan ini sebagai bukti transaksi. Terima kasih telah bertransaksi di Raja Emas Indonesia.
 ```
 Contoh: `{{1}}` Siti Rahayu · `{{2}}` RE/2026/00042 · `{{3}}` Rp 36.983.080 · `{{4}}` ditransfer ke rekening BCA ••••••7890 a.n. SITI RAHAYU
-(tunai: *dibayarkan tunai di RAJA EMAS - PUSAT*) · `{{5}}` https://monitor-cs.rajaemas.cloud/nota/abc123
+(tunai: *dibayarkan tunai di RAJA EMAS - PUSAT*) · `{{5}}` Nota: https://monitor-cs.rajaemas.cloud/nota/abc123 · Laporan uji XRF item 1:
+https://monitor-cs.rajaemas.cloud/laporan/def456 · Surat kepemilikan SKK/2026/00077: https://monitor-cs.rajaemas.cloud/dokumen/ghi789 · …
 
 **`re_beli_selesai`** (Utility)
 
@@ -747,12 +787,12 @@ Lebih dari satu item: kapan konsol pindah ke item berikutnya dijelaskan di [docs
 | Tahap | CS (konsol) | Pelanggan (tablet) |
 |---|---|---|
 | Sebelum mulai | Foto KTP (kamera baki / kamera perangkat / unggah) → nama, NIK, tgl lahir **terisi otomatis** → **verifikasi Dukcapil** | – |
-| 1 Selamat datang | Tambah item | Sapaan + nama CS yang melayani + survei (kepemilikan, jumlah barang, sumber) + *Mulai pemeriksaan* |
-| 2 Cek emas | Per item: foto, timbang, XRF (3 titik), timbangan air (opsional), **pilih pengukuran untuk harga** | 4 kartu: foto, timbangan, timbangan air, XRF; tabel *Rincian pemeriksaan* |
+| 1 Selamat datang | Tambah item | Sapaan + nama CS yang melayani + survei (kepemilikan, jumlah barang, sumber, termasuk *Sudah pernah* dan *BPRS*) + *Mulai pemeriksaan* |
+| 2 Cek emas | Per item: foto, timbang, XRF (3 titik), timbangan air (opsional), **pilih pengukuran untuk harga**. Perhiasan: XRF 1 → persetujuan bongkar di tablet → XRF 2 → timbangan air | 4 kartu: foto, timbangan, timbangan air, XRF; tabel *Rincian pemeriksaan*; perhiasan: *Setuju dibongkar* / *Tidak* |
 | 3 Persetujuan | Menunggu | Estimasi → *Setuju* / *Tidak jadi* → surat kepemilikan (TTD) |
 | 4 Validasi emas | CS memvalidasi hasil cek awal; timbang ulang + XRF / timbangan air opsional | Hasil pemeriksaan (atau perbandingan awal → validasi bila diukur ulang) |
 | 5 Tinjau | Menunggu | BAST, **transfer (bank + rekening) atau tunai**, **TTD BAST** |
-| 6 Validasi Head Store | Menunggu **Head Store** memvalidasi (atau menolak) | *Transaksi Anda sedang divalidasi* + rating ★1–5 |
+| 6 Validasi Head Store | **Tanda tangan CS di nota**, lalu menunggu **Head Store** memvalidasi (atau menolak) | *Transaksi Anda sedang divalidasi* + rating ★1–5; setelah 15 detik rincian, materi grafis Raja Emas tampil otomatis (tanpa tombol) |
 | 7 Pembayaran | Transfer → **Finance pusat**; tunai → CS menyerahkan uang → selesai | Transfer: *Dana sedang dalam proses pengiriman, silakan tunggu notifikasi via WhatsApp*; tunai: uang disiapkan |
 | 8 Selesai | Kirim WhatsApp (otomatis/manual), cetak nota/laporan, tutup counter | Dokumen transaksi (QR + *Lihat*) + ulasan Google |
 
@@ -767,6 +807,10 @@ dan kartu pemeriksaan disusun 2 × 2 dengan panel gelap sama tinggi.
 
 Status transaksi jual: `aktif` → `menunggu_validasi` (BAST) → `menunggu_pembayaran` (divalidasi Head Store) → `lunas` (dana dibayarkan), atau `batal` (termasuk ditolak Head Store).
 Tahap 6–8 berjalan otomatis; CS tidak bisa melompatinya.
+
+**Bongkar perhiasan.** Pada cek awal perhiasan, setelah XRF pertama tablet menanyakan apakah pelanggan setuju
+perhiasannya dibongkar (`items.awal_bongkar` = `{status: setuju | tolak, at}`). Setuju → XRF kedua (titik ditandai
+`xrf_measurements.setelah_bongkar`) lalu timbangan air. Tolak → transaksi tidak jadi.
 
 Server memeriksa syarat setiap perpindahan tahap; misalnya tidak bisa ke *Persetujuan* jika ada
 item tanpa berat, tanpa hasil XRF/timbangan air, atau pengukuran pilihannya sudah dihapus, dan tidak
@@ -894,6 +938,12 @@ pelanggan**. Edge lalu otomatis bekerja di **counter tablet pelanggan milik akun
 dipindah (pindai QR / login di tablet), edge ikut pindah dalam ±3 detik tanpa diatur ulang. Selama akun belum
 memasang tablet, edge menunggu (chip *Menunggu: akun belum memasang tablet pelanggan*). **Keluar dari akun**
 menghentikan edge. Cara lama (link / token per counter) tetap bisa dipakai.
+
+**Masuk dengan akun Head Store.** Edge yang login dengan akun Head Store **tidak mengikuti tablet**, tetapi terpasang
+di satu counter dan dipakai semua CS yang bertugas di counter itu. Bila cabang punya satu counter, edge langsung
+terpasang di sana. Bila lebih, edge menunggu sampai Head Store (atau admin) memilih counternya di panel **Edge**
+(`POST /api/edge/headstore/:id/counter`, `edge_logins.counter_id`). Satu counter hanya untuk satu edge, dan hanya
+counter di cabang yang sama. Head Store tidak melihat token agent counter.
 
 Server: `POST /api/edge/login {username, pin, host}` → token `edl_…` (tabel `edge_logins`); `POST /api/edge/logout`.
 Di WebSocket `/ws/agent` server mengirim `edge_assign {account, counter, reason}`; saat tablet akun dipasang ulang,
@@ -1383,8 +1433,19 @@ Skema dikelola dengan **migrasi bernomor** di `apps/server/sql/migrations/` (`ap
 Kolom tambahan di `transactions`: `ktp_path` (privat), `idv`, `rating`, `rating_comment`,
 `paid_proof_path` (bukti transfer), `receipt_signature_path` (TTD tanda terima), `received_at`, `wa_sent_at`,
 `jenis`, `harga_tabel`, `harga_jual` (beli), `pembayaran` (`{metode: tunai|transfer, diterima?}`), `demo`,
-`paid_by` / `paid_by_nama` (petugas yang mencatat pembayaran).
+`paid_by` / `paid_by_nama` (petugas yang mencatat pembayaran), `cs_ttd_path` / `cs_ttd_nama` / `cs_ttd_at` (TTD CS di nota),
+`google_review_bukti_path` (foto bukti ulasan Google).
 | `doc_sequences` | Penomoran transaksi per tahun |
+
+Migrasi sesudah baseline:
+
+| Berkas | Isi |
+|---|---|
+| `0002_bukti_ulasan.sql` | `transactions.google_review_bukti_path` |
+| `0003_bongkar_perhiasan.sql` | `items.awal_bongkar` (jawaban pelanggan soal bongkar), `xrf_measurements.setelah_bongkar` (titik XRF 2) |
+| `0004_pelanggan_ionbit.sql` | `customers.ionbit_id`, `customers.google_review_sudah` |
+| `0005_edge_headstore.sql` | `edge_logins.id`, `edge_logins.counter_id` (counter edge akun Head Store) |
+| `0006_meterai_saksi.sql` | `meterai.saksi_di_pdf` (PDF bermeterai memuat TTD petugas) |
 
 Status transaksi: `aktif` → `menunggu_pembayaran` → `dibayar` → `lunas`, atau `batal`.
 
@@ -1538,8 +1599,16 @@ fallback ke `index.html` — rute halaman bukan file sungguhan.
 
 ## 19. Pengujian
 
+> **`apps/server/.env` menunjuk ke database PRODUKSI.** Tes database hanya boleh jalan dengan `TEST_DATABASE_URL` ke
+> Postgres lokal sekali pakai. Dengan `TEST_DATABASE_URL`, `env.ts` memaksa `DATABASE_URL` ke database uji dan tidak
+> mengambil layanan luar dari `.env` (S3, CRM, mesin antrian, WhatsApp). Tes baru yang memanggil layanan luar wajib
+> mengosongkan variabelnya sendiri atau memakai server tiruan.
+
 ```bash
-cd apps/server && node --import tsx --test src/*.test.ts   # parser PDF XRF
+# Postgres uji lokal (Docker, container rei-local-pg, port 5433). Pakai database kosong: sisa data tes lama
+# (cabang, nomor telepon) bisa membuat tes sinkron REI gagal.
+psql postgres://rajaemas:rajaemas@127.0.0.1:5433/rajaemas_uji -c 'DROP DATABASE IF EXISTS rajaemas_tes' -c 'CREATE DATABASE rajaemas_tes'
+cd apps/server && TEST_DATABASE_URL=postgres://rajaemas:rajaemas@127.0.0.1:5433/rajaemas_tes npm test
 npm run typecheck                                            # server + web
 cd apps/edge-android && ./gradlew :app:assembleDebug         # build aplikasi Android
 ```
