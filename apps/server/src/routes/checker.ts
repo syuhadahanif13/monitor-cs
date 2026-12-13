@@ -7,7 +7,7 @@ import { loadTx, loadTxMany } from '../txview.ts';
 import { LOKASI_SQL, POSISI_SQL, mutasiRoutes } from '../mutasi.ts';
 import { publishTx } from '../realtime.ts';
 import { env } from '../env.ts';
-import { HttpError, bad, finalKind, isAdmin, isFinal, staffOf, txForStaff } from './bersama.ts';
+import { HttpError, bad, finalKind, isAdmin, isFinal, staffOf, txForStaff, txForStaffLintas } from './bersama.ts';
 
 export async function checkerRoutes(app: FastifyInstance) {
   // ---------- Checker emas: label termal (jenis, gramasi, kadar) untuk emas yang sudah dibeli cabang ----------
@@ -222,20 +222,32 @@ export async function checkerRoutes(app: FastifyInstance) {
     return { ok: true, n: rows.length };
   });
 
+  // Sends the closing message (or the review request) to the customer. Admin and admin pusat may send it to another
+  // number (body.to), e.g. to check the message: that does not mark the customer as sent to, and it is audited.
   app.post('/api/tx/:id/whatsapp', async (req) => {
     const s = staffOf(req);
     const { id } = req.params as { id: string };
-    await txForStaff(s, id);
+    await txForStaffLintas(s, id);
     const tx = (await loadTx(id))!;
-    const ulasan = (req.body as any)?.jenis === 'ulasan';
+    const body = (req.body ?? {}) as { jenis?: string; to?: string };
+    const ulasan = body.jenis === 'ulasan';
     if (!tx.notaUrl && !tx.hasilUrl) throw bad(tx.jenis === 'cek' ? 'Pemeriksaan belum selesai' : 'Nota belum terbit');
     if (ulasan && !tx.branch.googleReviewUrl) throw bad('Link ulasan Google cabang belum diatur di Pengaturan');
     if (!ulasan && !isFinal(tx)) throw bad('Nota dikirim setelah dana dibayarkan');
-    const to = waNumber(tx.customer.hp);
+    const pelanggan = waNumber(tx.customer.hp);
+    const pilihan = body.to != null && String(body.to).trim() !== '' ? waNumber(String(body.to)) : null;
+    if (body.to != null && String(body.to).trim() !== '' && !pilihan) throw bad('Nomor WhatsApp tujuan tidak valid');
+    const lain = !!pilihan && pilihan !== pelanggan;
+    if (lain && !['admin', 'superadmin'].includes(s.role)) throw new HttpError(403, 'Hanya admin yang boleh mengirim ke nomor selain nomor pelanggan');
+    const to = pilihan ?? pelanggan;
     if (!to) throw bad('Nomor HP pelanggan tidak valid');
     const kind: WaKind = ulasan ? 'minta_ulasan' : finalKind(tx);
     const r = await sendWhatsApp(to, waPesan(kind, tx, env.publicWebUrl));
     if (!r.ok) throw bad(r.error ?? 'Gagal mengirim WhatsApp');
+    if (lain) {
+      await audit(id, s.nama, 'tx.whatsapp', { to, kind, refId: r.refId, nomorLain: true, role: s.role });
+      return { ok: true, to };
+    }
     if (ulasan) {
       await q(
         `UPDATE transactions SET google_review = 'diminta', google_review_requested_at = COALESCE(google_review_requested_at, now())
@@ -245,6 +257,6 @@ export async function checkerRoutes(app: FastifyInstance) {
     } else await q('UPDATE transactions SET wa_sent_at = now() WHERE id = $1', [id]);
     await audit(id, s.nama, 'tx.whatsapp', { to, kind, refId: r.refId });
     await publishTx(tx.counter.id);
-    return { ok: true };
+    return { ok: true, to };
   });
 }

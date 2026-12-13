@@ -15,6 +15,8 @@ interface Row {
   rating: number | null;
   step: string;
   nama: string;
+  hp: string | null;
+  wa_sent_at: string | null;
   total: number | null;
   created_at: string;
   staff: string;
@@ -161,6 +163,55 @@ function FotoTablet({ txId, n, jenis }: { txId: string; n: number; jenis: TxJeni
   );
 }
 
+/** Sends the closing message (nota and every document) over WhatsApp. Admin and admin pusat may send it to another
+ *  number, e.g. to check the message; CS only to the customer's number. */
+function KirimWa({ r, bebas }: { r: Row; bebas: boolean }) {
+  const [buka, setBuka] = useState(false);
+  const [nomor, setNomor] = useState(r.hp ?? '');
+  const [busy, setBusy] = useState(false);
+  const [hasil, setHasil] = useState<string | null>(null);
+  const kirim = async () => {
+    setBusy(true);
+    setHasil(null);
+    try {
+      const x = await api<{ to: string }>(`/api/tx/${r.id}/whatsapp`, { body: { to: bebas ? nomor.trim() : undefined } });
+      setHasil(`Terkirim ke +${x.to}`);
+    } catch (e: any) {
+      setHasil(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!buka)
+    return (
+      <button className="btn ghost sm" onClick={() => setBuka(true)} title={r.wa_sent_at ? `Terakhir dikirim ${new Date(r.wa_sent_at).toLocaleString('id-ID')}` : 'Belum pernah dikirim'}>
+        Kirim WhatsApp{r.wa_sent_at ? ' ✓' : ''}
+      </button>
+    );
+  return (
+    <div className="kirim-wa">
+      <input
+        className="in in-kecil"
+        type="tel"
+        inputMode="tel"
+        value={nomor}
+        readOnly={!bebas}
+        onChange={(e) => setNomor(e.target.value)}
+        placeholder="08… atau +62…"
+        aria-label="Nomor WhatsApp tujuan"
+        title={bebas ? 'Nomor pelanggan; ganti untuk mengirim ke nomor lain (tidak menandai pelanggan sudah dikirimi)' : 'Nomor HP pelanggan'}
+      />
+      <button className="btn sm" disabled={busy || !nomor.trim()} onClick={kirim}>
+        {busy ? 'Mengirim…' : 'Kirim'}
+      </button>
+      <button className="btn ghost sm" disabled={busy} onClick={() => (setBuka(false), setHasil(null), setNomor(r.hp ?? ''))}>
+        Tutup
+      </button>
+      {hasil && <div className="muted kirim-wa-hasil">{hasil}</div>}
+    </div>
+  );
+}
+
 const STATUS_FILTER: { key: string; label: string }[] = [
   { key: '', label: 'Semua status' },
   { key: 'aktif', label: STATUS_LABEL.aktif },
@@ -173,6 +224,7 @@ const STATUS_FILTER: { key: string; label: string }[] = [
 ];
 const SUB: Record<string, string> = {
   finance: 'Transaksi semua cabang dalam cakupan akun finance ini',
+  superadmin: 'Transaksi semua cabang dan semua petugas',
   headstore: 'Semua transaksi cabang ini',
   checker: 'Semua transaksi cabang ini',
 };
@@ -185,10 +237,16 @@ export default function Riwayat() {
   const [cari, setCari] = useState('');
   const [status, setStatus] = useState('');
   const [branch, setBranch] = useState('');
+  const [petugas, setPetugas] = useState('');
+  const [jenis, setJenis] = useState('');
+  const [dari, setDari] = useState('');
+  const [sampai, setSampai] = useState('');
   const [branches, setBranches] = useState<{ id: string; nama: string }[]>([]);
+  const [staffList, setStaffList] = useState<{ id: string; nama: string; role: string; active: boolean; branchId: string }[]>([]);
   const [me, setMe] = useState<{ staff: { role: string; nama?: string }; branch: { nama: string } } | null>(null);
   const role = me?.staff.role;
-  const lintas = role === 'finance'; // several branches: show the branch column and filter
+  // several branches: show the branch column and filter. Admin pusat sees every branch and CS.
+  const lintas = role === 'finance' || role === 'superadmin';
   const counter = role === 'cs' || role === 'admin' || role === 'superadmin';
   useEffect(() => {
     if (!getToken()) {
@@ -197,7 +255,10 @@ export default function Riwayat() {
     }
     api<NonNullable<typeof me>>('/api/me').then((m) => {
       setMe(m);
-      if (m.staff.role === 'finance') api<typeof branches>('/api/finance/branches').then(setBranches, () => {});
+      api<{ branches: typeof branches; staff: typeof staffList }>('/api/transactions/pilihan').then((p) => {
+        setBranches(p.branches);
+        setStaffList(p.staff);
+      }, () => {});
     }, () => nav('/admin/login?next=/admin/riwayat'));
   }, []);
   const urutan = useRef(0);
@@ -206,7 +267,8 @@ export default function Riwayat() {
     setMemuat(true);
     const sebelum = lanjut && rows.length ? rows[rows.length - 1].created_at : '';
     try {
-      const r = await api<Row[]>(`/api/transactions?q=${encodeURIComponent(cari.trim())}&status=${status}&branch=${branch}&sebelum=${encodeURIComponent(sebelum)}`);
+      const p = new URLSearchParams({ q: cari.trim(), status, branch, staff: petugas, jenis, dari, sampai, sebelum });
+      const r = await api<Row[]>(`/api/transactions?${p}`);
       if (n !== urutan.current) return; // an older request answering late
       setRows(lanjut ? [...rows, ...r] : r);
       setHabis(r.length < 100);
@@ -218,7 +280,19 @@ export default function Riwayat() {
     if (!getToken()) return;
     const t = setTimeout(() => load(), cari ? 300 : 0);
     return () => clearTimeout(t);
-  }, [cari, status, branch]);
+  }, [cari, status, branch, petugas, jenis, dari, sampai]);
+  // staff of the chosen branch (and admin pusat / roaming checkers, who serve anywhere)
+  const petugasPilihan = staffList.filter((x) => !branch || x.branchId === branch || x.role === 'superadmin' || x.role === 'checker');
+  const adaFilter = !!(cari || status || branch || petugas || jenis || dari || sampai);
+  const reset = () => {
+    setCari('');
+    setStatus('');
+    setBranch('');
+    setPetugas('');
+    setJenis('');
+    setDari('');
+    setSampai('');
+  };
   // "Sudah mengulas" needs a photo of the posted review: the camera opens first
   const setReview = async (id: string, status: GoogleReview) => {
     const bukti = status === 'sudah' ? await fotoBukti() : undefined;
@@ -235,7 +309,7 @@ export default function Riwayat() {
           <p className="muted">{SUB[role ?? ''] ?? 'Semua transaksi cabang ini'}, terbaru di atas. Buka nota untuk melihat detail & tanda tangan.</p>
         </div>
         <div className="row riwayat-filter">
-          <input className="in" placeholder="Cari no. transaksi atau nama pelanggan" value={cari} onChange={(e) => setCari(e.target.value)} />
+          <input className="in" placeholder="Cari no. transaksi, nama, atau no. HP pelanggan" value={cari} onChange={(e) => setCari(e.target.value)} />
           <select className="in" value={status} onChange={(e) => setStatus(e.target.value)}>
             {STATUS_FILTER.map((x) => (
               <option key={x.key} value={x.key}>
@@ -244,14 +318,52 @@ export default function Riwayat() {
             ))}
           </select>
           {lintas && (
-            <select className="in" value={branch} onChange={(e) => setBranch(e.target.value)}>
+            <select
+              className="in"
+              value={branch}
+              onChange={(e) => {
+                setBranch(e.target.value);
+                setPetugas('');
+              }}
+              aria-label="Cabang"
+            >
               <option value="">Semua cabang ({branches.length})</option>
               {branches.map((b) => (
                 <option key={b.id} value={b.id}>
-                  {b.nama}
+                  {b.nama.replace(/^RAJA EMAS\s*-\s*/i, '')}
                 </option>
               ))}
             </select>
+          )}
+          <select className="in" value={petugas} onChange={(e) => setPetugas(e.target.value)} aria-label="Petugas">
+            <option value="">Semua petugas ({petugasPilihan.length})</option>
+            {petugasPilihan.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.nama}
+                {x.active ? '' : ' (nonaktif)'}
+              </option>
+            ))}
+          </select>
+          <select className="in" value={jenis} onChange={(e) => setJenis(e.target.value)} aria-label="Jenis transaksi">
+            <option value="">Semua jenis</option>
+            {Object.entries(JENIS_TX_LABEL).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+          <label className="riwayat-tgl">
+            <span className="muted">Dari</span>
+            <input className="in" type="date" value={dari} max={sampai || undefined} onChange={(e) => setDari(e.target.value)} />
+          </label>
+          <label className="riwayat-tgl">
+            <span className="muted">Sampai</span>
+            <input className="in" type="date" value={sampai} min={dari || undefined} onChange={(e) => setSampai(e.target.value)} />
+          </label>
+          {adaFilter && (
+            <button className="btn ghost sm" onClick={reset}>
+              Hapus filter
+            </button>
           )}
         </div>
         <div className="card">
@@ -348,6 +460,9 @@ export default function Riwayat() {
                           {r.xrf.length > 1 ? `Uji XRF ${x.no}` : 'Uji XRF'}
                         </a>
                       ))}
+                      {counter && (r.status === 'lunas' || r.status === 'dicek' || (r.jenis === 'beli' && r.status === 'dibayar')) && !r.invalid_at && (
+                        <KirimWa r={r} bebas={role === 'admin' || role === 'superadmin'} />
+                      )}
                       {r.ada_ktp && <LihatKtp txId={r.id} />}
                       {r.foto_mentah > 0 && <FotoAsli txId={r.id} n={r.foto_mentah} />}
                       {(role === 'admin' || role === 'superadmin') && r.foto_tablet > 0 && <FotoTablet txId={r.id} n={r.foto_tablet} jenis={r.jenis} />}

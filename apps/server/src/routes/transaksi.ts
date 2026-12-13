@@ -51,6 +51,7 @@ import {
   staffOf,
   stepGuard,
   txForStaff,
+  txForStaffLintas,
 } from './bersama.ts';
 
 export async function transaksiRoutes(app: FastifyInstance) {
@@ -528,22 +529,45 @@ export async function transaksiRoutes(app: FastifyInstance) {
       .send(buf);
   });
 
-  // History. Branch staff (CS, admin, Head Store, Checker): their branch. Finance: the branches of its group, or
-  // every branch (finance pusat), optionally one (?branch=). ?q= searches number/name, ?sebelum= (ISO) pages back.
+  // Who may pick which branches in the history: admin pusat (superadmin) every branch, Finance the branches of its
+  // group (or every branch for finance pusat), everyone else only their own. null = every branch.
+  const cakupanRiwayat = async (s: StaffSession): Promise<string[] | null> =>
+    s.role === 'superadmin' ? null : s.role === 'finance' ? (await cakupanFinance(s)).cabang : [s.branchId];
+
+  // Filter choices for the history page: the branches in reach and the staff who served there.
+  app.get('/api/transactions/pilihan', async (req) => {
+    const s = staffOf(req);
+    const cabang = await cakupanRiwayat(s);
+    const branches = await q(`SELECT id, kode, nama FROM branches WHERE NOT gudang AND ($1::uuid[] IS NULL OR id = ANY($1)) ORDER BY nama`, [cabang]);
+    // everyone who ever opened a transaction in reach, active or not (old CS still appear in old history)
+    const staff = await q(
+      `SELECT s.id, s.nama, s.role, s.active, s.branch_id FROM staff s
+        WHERE EXISTS (SELECT 1 FROM transactions t WHERE t.staff_id = s.id AND ($1::uuid[] IS NULL OR t.branch_id = ANY($1)))
+        ORDER BY s.nama`,
+      [cabang],
+    );
+    return { branches, staff: staff.map((x) => ({ id: x.id, nama: x.nama, role: x.role, active: x.active, branchId: x.branch_id })) };
+  });
+
+  // History. Branch staff (CS, admin, Head Store, Checker): their branch. Admin pusat (superadmin): every branch.
+  // Finance: the branches of its group, or every branch (finance pusat). Filters: ?branch= (in reach), ?staff=,
+  // ?jenis=, ?dari= / ?sampai= (dates, WIB, inclusive), ?status=, ?q= number/name/phone; ?sebelum= (ISO) pages back.
   app.get('/api/transactions', async (req) => {
     const s = staffOf(req);
-    const f = req.query as { q?: string; branch?: string; sebelum?: string; status?: string };
-    let cabang: string[] | null = [s.branchId];
-    if (s.role === 'finance') {
-      cabang = (await cakupanFinance(s)).cabang;
-      if (f.branch && /^[0-9a-f-]{36}$/.test(f.branch)) cabang = !cabang || cabang.includes(f.branch) ? [f.branch] : [];
-    }
+    const f = req.query as { q?: string; branch?: string; sebelum?: string; status?: string; staff?: string; jenis?: string; dari?: string; sampai?: string };
+    let cabang = await cakupanRiwayat(s);
+    if (f.branch && /^[0-9a-f-]{36}$/.test(f.branch)) cabang = !cabang || cabang.includes(f.branch) ? [f.branch] : [];
     const sebelum = f.sebelum && !Number.isNaN(Date.parse(f.sebelum)) ? new Date(f.sebelum) : null;
     const status = f.status === 'tidak_berlaku' ? null : f.status && /^[a-z_]{2,30}$/.test(f.status) ? f.status : null;
+    const tgl = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
+    const petugas = f.staff && /^[0-9a-f-]{36}$/.test(f.staff) ? f.staff : null;
+    const jenis = f.jenis && /^[a-z]{2,10}$/.test(f.jenis) ? f.jenis : null;
+    const cari = f.q?.trim().slice(0, 60) || null;
+    const cariHp = cari && /^\+?[\d\s-]{6,}$/.test(cari) ? cari.replace(/\D/g, '').replace(/^(62|0)/, '') : null;
     const rows = await q(
       `SELECT t.id, t.no, t.status, t.step, t.customer->>'nama' AS nama, t.customer->>'hp' AS hp, t.total, t.created_at, t.rating,
               t.jenis, t.demo, t.google_review, t.google_review_bukti_path, s.nama AS staff, t.batal_kode, t.batal_alasan, t.batal_catatan, t.batal_oleh,
-              t.invalid_at, t.invalid_alasan, b.nama AS branch, t.hs_validated_nama, t.paid_by_nama, t.paid_at,
+              t.invalid_at, t.invalid_alasan, b.nama AS branch, t.hs_validated_nama, t.paid_by_nama, t.paid_at, t.wa_sent_at,
               (SELECT count(*)::int FROM foto_mentah f WHERE f.tx_id = t.id) AS foto_mentah,
               (SELECT count(*)::int FROM tablet_foto f WHERE f.tx_id = t.id) AS foto_tablet,
               (t.ktp_path IS NOT NULL) AS ada_ktp,
@@ -553,11 +577,16 @@ export async function transaksiRoutes(app: FastifyInstance) {
                           FROM items i WHERE i.tx_id = t.id AND EXISTS (SELECT 1 FROM xrf_measurements x WHERE x.item_id = i.id AND NOT x.excluded)), '[]') AS xrf
          FROM transactions t JOIN staff s ON s.id = t.staff_id JOIN branches b ON b.id = t.branch_id
         WHERE ($1::uuid[] IS NULL OR t.branch_id = ANY($1))
-          AND ($2::text IS NULL OR t.no ILIKE '%' || $2 || '%' OR t.customer->>'nama' ILIKE '%' || $2 || '%')
+          AND ($2::text IS NULL OR t.no ILIKE '%' || $2 || '%' OR t.customer->>'nama' ILIKE '%' || $2 || '%'
+               OR ($10::text IS NOT NULL AND regexp_replace(COALESCE(t.customer->>'hp', ''), '\D', '', 'g') LIKE '%' || $10 || '%'))
           AND ($3::timestamptz IS NULL OR t.created_at < $3)
           AND ($4::text IS NULL OR t.status = $4) AND (NOT $5 OR t.invalid_at IS NOT NULL)
+          AND ($6::uuid IS NULL OR t.staff_id = $6)
+          AND ($7::text IS NULL OR t.jenis = $7)
+          AND ($8::date IS NULL OR t.created_at >= ($8::date)::timestamp AT TIME ZONE 'Asia/Jakarta')
+          AND ($9::date IS NULL OR t.created_at < ($9::date + 1)::timestamp AT TIME ZONE 'Asia/Jakarta')
         ORDER BY t.created_at DESC LIMIT 100`,
-      [cabang, f.q?.trim().slice(0, 60) || null, sebelum, status, f.status === 'tidak_berlaku'],
+      [cabang, cari, sebelum, status, f.status === 'tidak_berlaku', petugas, jenis, tgl(f.dari), tgl(f.sampai), cariHp],
     );
     return rows.map(({ docs, xrf, google_review_bukti_path, ...r }) => ({
       ...r,
@@ -659,7 +688,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
     // Recorded by the counter (CS asked the customer); other roles only read it in the history.
     if (!['cs', 'admin', 'superadmin'].includes(s.role)) throw new HttpError(403, 'Status ulasan dicatat oleh CS');
     const { id } = req.params as { id: string };
-    const t = await txForStaff(s, id);
+    const t = await txForStaffLintas(s, id);
     const b = (req.body ?? {}) as { status?: string; bukti?: string };
     const status = String(b.status ?? '') as GoogleReview;
     if (!(status in GOOGLE_REVIEW_LABEL)) throw bad('Status ulasan tidak dikenal');

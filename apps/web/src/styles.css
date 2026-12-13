@@ -2092,6 +2092,11 @@ table.items th.num { text-align: right; }
 @media (max-width: 700px) { .promo-form { grid-template-columns: 1fr; } }
 .riwayat-filter { gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .riwayat-filter .in { width: auto; flex: 1 1 200px; max-width: 320px; }
+.riwayat-tgl { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; }
+.riwayat-tgl .in { flex: 0 1 170px; }
+.kirim-wa { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; flex-basis: 100%; }
+.kirim-wa .in { flex: 1 1 150px; max-width: 200px; padding: 6px 12px; font-size: 13px; }
+.kirim-wa-hasil { flex-basis: 100%; font-size: 12px; }
 .foto-asli { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .foto-tablet { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
 .foto-tablet-kotak { display: grid; gap: 1px; padding: 0; border: 0; background: none; cursor: zoom-in; text-align: left; font: inherit; color: inherit; width: 96px; }

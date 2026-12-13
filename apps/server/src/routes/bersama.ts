@@ -112,6 +112,14 @@ export async function txForStaff(s: StaffSession, txId: string) {
   return t;
 }
 
+/** Like txForStaff, but admin pusat (superadmin) reaches every branch: for what it does from the history page. */
+export async function txForStaffLintas(s: StaffSession, txId: string) {
+  if (s.role !== 'superadmin') return txForStaff(s, txId);
+  const t = /^[0-9a-f-]{36}$/.test(txId) ? await one('SELECT * FROM transactions WHERE id = $1', [txId]) : null;
+  if (!t) throw new HttpError(404, 'Transaksi tidak ditemukan');
+  return t;
+}
+
 export async function itemForStaff(s: StaffSession, itemId: string) {
   const it = await one(
     `SELECT i.*, t.counter_id, t.status, t.step FROM items i JOIN transactions t ON t.id = i.tx_id
