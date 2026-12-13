@@ -18,7 +18,7 @@ import { env } from './env.ts';
 export type EventLayanan = 'service.started' | 'service.finished';
 
 /** Older than this, calling the next customer would do more harm than good. */
-const BERLAKU = '15 minutes';
+export const BERLAKU = '15 minutes';
 const SIMPAN = '30 days';
 const TIMEOUT_MS = 8000;
 

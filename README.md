@@ -19,6 +19,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 
 | Fitur | Ringkas | Bagian |
 |---|---|---|
+| API CRM antrian | `GET /api/crm/v1/queue-calls`: data antrian yang diterima dari mesin antrian, ditautkan ke kunjungan dan pelanggan yang dilayani | [12](#12-referensi-api) · [panduan](docs/CRM-API.md) |
 | API CRM ulasan Google | `GET /api/crm/v1/google-reviews`: siapa yang sudah / belum mengulas di Google Maps, cabang, waktu, dan foto bukti dari CS | [12](#12-referensi-api) · [panduan](docs/CRM-API.md) |
 | WhatsApp semua dokumen | Pesan akhir memuat link setiap dokumen (nota, laporan XRF per item, surat-surat), bukan satu link nota | [5.11](#511-template-whatsapp) |
 | E-meterai dengan TTD petugas | Surat kepemilikan dibubuhi setelah CS menandatangani nota; PDF bermeterai memuat TTD petugas di samping TTD pelanggan | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
@@ -1260,6 +1261,7 @@ spesifikasi OpenAPI: `apps/server/crm-api/openapi.yaml` (juga di `/api/crm/v1/op
 | GET | `/api/crm/v1/branches` | Daftar cabang |
 | GET | `/api/crm/v1/customers` | Pelanggan + statistik; `updated_since`, `cursor`, `limit`, `nik`, `phone` |
 | GET | `/api/crm/v1/customers/:nik` | Satu pelanggan; `?include=visits` |
+| GET | `/api/crm/v1/queue-calls` | Data antrian: tiket yang dipanggil ke counter, waktu panggil/mulai/dilayani, status, petugas, kunjungan dan pelanggan yang dilayani; `branch`, `status`, `called_from/to`, `updated_since`, `cursor` |
 | GET | `/api/crm/v1/google-reviews` | Status ulasan Google Maps per pelanggan (cabang, waktu, **foto bukti** `proof_url`); `reviewed`, `branch`, `updated_since`, `cursor` |
 | GET | `/api/crm/v1/visits` | Kunjungan/transaksi lengkap; `updated_since`, `cursor`, `status`, `branch`, `customer_nik`, `created_from/to` |
 | GET | `/api/crm/v1/visits/:id` | UUID atau nomor nota (`RE-2026-00012`) |

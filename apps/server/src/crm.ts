@@ -36,9 +36,10 @@ import { one, q } from './db.ts';
 import { loadTxMany } from './txview.ts';
 import { randomToken } from './auth.ts';
 import { fileUrl } from './storage.ts';
+import { BERLAKU } from './antrian.ts';
 import { env } from './env.ts';
 
-export const API_VERSION = '1.9.0';
+export const API_VERSION = '1.10.0';
 
 class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -137,6 +138,16 @@ function nextSince(startedAt: number, since: string | null) {
   if (since && new Date(since) > t) return new Date(since).toISOString();
   return t.toISOString();
 }
+
+// queue calls (antrian_panggilan): status names in the API, as in the queue machine's own API (antrian.ts)
+const CALL_STATUS_DB: Record<string, string> = { called: 'dipanggil', served: 'dilayani', superseded: 'diganti', cancelled: 'batal' };
+const CALL_STATUS_API = Object.fromEntries(Object.entries(CALL_STATUS_DB).map(([a, d]) => [d, a])) as Record<string, string>;
+const CALL_STATUS_LABEL: Record<string, string> = {
+  called: 'Dipanggil, belum dilayani',
+  served: 'Dilayani',
+  superseded: 'Diganti panggilan lain',
+  cancelled: 'Dibatalkan',
+};
 
 // ---------- serializers ----------
 function phaseOut(tx: Transaction, it: Item, p: PhaseData) {
@@ -726,6 +737,108 @@ export async function crmRoutes(app: FastifyInstance) {
       }),
       has_more: hasMore,
       next_cursor: hasMore && last ? encCursor(last.cur_ts, last.nik) : null,
+      next_updated_since: hasMore ? null : nextSince(started, since),
+    };
+  });
+
+  // ----- queue calls: tickets the queue machine called to a counter, and the visit that served each -----
+  // Pulled incrementally like /visits. A call moves again when it is recalled, started, served, superseded or
+  // cancelled, and when the visit that served it changes customer, CS, type or status (trigger crm_tx_panggilan).
+  app.get('/queue-calls', async (req, reply) => {
+    const started = Date.now();
+    const k = keyFor(req);
+    const qs = req.query as Record<string, string | undefined>;
+    const limit = parseLimit(qs.limit);
+    const since = parseTime(qs.updated_since, 'updated_since');
+    const from = parseTime(qs.called_from, 'called_from');
+    const to = parseTime(qs.called_to, 'called_to');
+    const cur = decCursor(qs.cursor);
+    const statuses = qs.status ? qs.status.split(',').map((x) => x.trim()) : null;
+    const bad = statuses?.find((x) => !Object.hasOwn(CALL_STATUS_DB, x));
+    if (bad) throw new ApiError(400, 'invalid_parameter', `status "${bad}" tidak dikenal (${Object.keys(CALL_STATUS_DB).join(', ')})`);
+    let branch: string | null = k.branch_id;
+    if (qs.branch) {
+      const b = await one('SELECT id FROM branches WHERE upper(kode) = upper($1) OR id::text = $1', [qs.branch]);
+      if (!b || (k.branch_id && b.id !== k.branch_id)) throw new ApiError(404, 'not_found', `Cabang ${qs.branch} tidak ditemukan`);
+      branch = b.id;
+    }
+    const rows = await q(
+      `SELECT p.*, ${TS_US.replace('%s', 'p.updated_at')} AS cur_ts, p.called_at + $11::interval AS expires_at,
+              b.kode AS b_kode, b.nama AS b_nama, b.crm_outlet_id AS b_outlet, c.nama AS c_nama,
+              t.no AS t_no, t.jenis AS t_jenis, t.status AS t_status, t.created_at AS t_created, t.customer->>'nik' AS t_nik, t.customer->>'nama' AS t_nama,
+              s.id AS s_id, s.nama AS s_nama, s.crm_cs_id AS s_crm, s.nip AS s_nip
+         FROM antrian_panggilan p
+         JOIN branches b ON b.id = p.branch_id
+         LEFT JOIN counters c ON c.id = p.counter_id
+         LEFT JOIN transactions t ON t.id = p.tx_id
+         LEFT JOIN staff s ON s.id = t.staff_id
+        WHERE ($1::timestamptz IS NULL OR p.updated_at >= $1)
+          AND ($2::timestamptz IS NULL OR (p.updated_at, p.id) > ($2::timestamptz, $3::uuid))
+          AND ($4::uuid IS NULL OR p.branch_id = $4)
+          AND ($5::text[] IS NULL OR p.status = ANY($5))
+          AND ($6::timestamptz IS NULL OR p.called_at >= $6)
+          AND ($7::timestamptz IS NULL OR p.called_at < $7)
+          AND ($8::text IS NULL OR t.customer->>'nik' = $8)
+          AND ($9::text IS NULL OR p.ticket = $9)
+          AND NOT COALESCE(t.demo, false)
+        ORDER BY p.updated_at, p.id
+        LIMIT $10`,
+      [
+        since,
+        cur?.[0] ?? null,
+        cur?.[1] ?? '00000000-0000-0000-0000-000000000000',
+        branch,
+        statuses?.map((x) => CALL_STATUS_DB[x]) ?? null,
+        from,
+        to,
+        qs.customer_nik ? normNik(qs.customer_nik) : null,
+        qs.ticket ? qs.ticket.replace(/\s+/g, '').toUpperCase() : null,
+        limit + 1,
+        BERLAKU, // after this a waiting call no longer opens a visit
+      ],
+    );
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    const hasMore = rows.length > limit;
+    const secs = (a: Date | null, b: Date | null) => (a && b ? Math.max(0, Math.round((+new Date(b) - +new Date(a)) / 1000)) : null);
+    count(reply, page.length);
+    return {
+      data: page.map((p) => {
+        const status = CALL_STATUS_API[p.status] ?? p.status;
+        return {
+          id: p.id,
+          ticket: p.ticket,
+          service: p.service ?? null,
+          service_type: p.jenis ?? null,
+          service_type_label: p.jenis ? ((JENIS_TX_LABEL as Record<string, string>)[p.jenis] ?? p.jenis) : null,
+          source: p.source === 'manual' ? 'manual' : 'queue_machine',
+          status,
+          status_label: CALL_STATUS_LABEL[status] ?? status,
+          recalls: Math.max(0, p.panggil_ke - 1),
+          called_at: iso(p.called_at),
+          started_at: iso(p.mulai_at),
+          // a call nobody served within this time no longer opens a visit at the counter
+          expires_at: status === 'called' ? iso(p.expires_at) : null,
+          served_at: iso(p.t_created),
+          call_to_service_seconds: secs(p.called_at, p.t_created),
+          branch: { id: p.branch_id, crm_outlet_id: p.b_outlet, code: p.b_kode, name: p.b_nama },
+          counter: { id: p.counter_id, name: p.c_nama ?? null },
+          staff: p.s_id ? { id: p.s_id, crm_cs_id: p.s_crm, nip: p.s_nip ?? null, name: p.s_nama } : null,
+          visit: p.tx_id
+            ? {
+                id: p.tx_id,
+                number: p.t_no,
+                type: p.t_jenis,
+                status: p.t_status,
+                status_label: (STATUS_LABEL as Record<string, string>)[p.t_status] ?? p.t_status,
+                customer: p.t_nik ? { nik: p.t_nik, name: p.t_nama ?? null } : null,
+              }
+            : null,
+          updated_at: iso(p.updated_at),
+        };
+      }),
+      has_more: hasMore,
+      next_cursor: hasMore && last ? encCursor(last.cur_ts, last.id) : null,
       next_updated_since: hasMore ? null : nextSince(started, since),
     };
   });

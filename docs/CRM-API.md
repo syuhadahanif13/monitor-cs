@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| **Versi** | 1.9.0 |
+| **Versi** | 1.10.0 |
 | **Alamat dasar** | `https://monitor-cs.rajaemas.cloud/api/crm/v1` |
 | **Spesifikasi mesin** | [`/api/crm/v1/openapi.yaml`](https://monitor-cs.rajaemas.cloud/api/crm/v1/openapi.yaml) (OpenAPI 3.0). Bisa diimpor ke Postman, Insomnia, atau generator klien. |
 | **Sifat** | Hanya baca (GET). API ini tidak bisa mengubah data toko. |
@@ -72,7 +72,7 @@ curl -s https://monitor-cs.rajaemas.cloud/api/crm/v1/me \
 {
   "key": { "id": "2f89efd3-…", "name": "CRM — Tim Marketing" },
   "scope": { "branch": null, "all_branches": true },
-  "api_version": "1.9.0",
+  "api_version": "1.10.0",
   "server_time": "2026-11-27T16:58:08.154Z",
   "rate_limit_per_minute": 300
 }
@@ -310,6 +310,7 @@ Bila hasilnya salah, kembalikan `CRM_API_URL` dan `CRM_API_KEY` yang lama lalu d
 | Transaksi jadi dan tidak jadi per toko, beserta alasannya | `/visits` saja. Lihat `deal`, `outcome`, dan `cancellation`. |
 | Satu pelanggan (misalnya saat CS CRM membuka profil) | `GET /customers/{nik}?include=visits` |
 | Siapa yang sudah / belum mengulas di Google Maps, beserta foto buktinya | `/google-reviews` saja |
+| Antrian: tiket yang dipanggil ke counter, waktu tunggu, tiket yang tidak dilayani, dan kunjungan yang melayani tiket | `/queue-calls`, tautkan ke `/visits` lewat `visit.id` bila perlu detail |
 
 ---
 
@@ -650,6 +651,83 @@ Contoh satu kunjungan (dipotong pada item kedua):
 Satu kunjungan. `{id}` boleh berupa salah satu:
 - UUID kunjungan, atau
 - nomor nota dengan `/` diganti `-`, misalnya `RE-2026-00012` untuk nota `RE/2026/00012`.
+
+### 6.7 `GET /queue-calls`
+
+Data antrian yang diterima Monitoring CS: setiap tiket yang dipanggil mesin antrian (atau diketik CS) ke sebuah
+counter, kapan dipanggil, kapan layanan dimulai, dan kunjungan (transaksi) yang melayaninya. Satu baris per panggilan.
+Sinkronisasi bertahap sama seperti `/visits` (`updated_since`, `cursor`, `next_updated_since`), diurutkan `updated_at`
+naik lalu `id`.
+
+Panggilan muncul lagi saat berubah: dipanggil ulang, layanan dimulai, dilayani, diganti, atau dibatalkan, dan saat
+kunjungan yang melayaninya berubah pelanggan, petugas, jenis, atau status. Identitas pelanggan diisi CS setelah tiket
+dilayani, jadi `visit.customer` biasanya baru terisi pada tarikan berikutnya.
+
+Data antrian tersedia sejak mesin antrian mulai mengirim panggilan ke Monitoring CS. Panggilan dari akun demo (latihan)
+tidak ikut.
+
+| Parameter | Keterangan |
+|---|---|
+| `updated_since`, `cursor`, `limit` | Sama dengan `/customers` (maks. 200, bawaan 100) |
+| `branch` | Kode atau id cabang (kunci per cabang selalu dibatasi ke cabangnya) |
+| `status` | Satu atau beberapa, dipisah koma: `called`, `served`, `superseded`, `cancelled` |
+| `called_from`, `called_to` | Rentang waktu panggilan (`called_at`), ISO 8601; `called_to` tidak inklusif |
+| `customer_nik` | Hanya tiket yang dilayani untuk pelanggan ini |
+| `ticket` | Nomor tiket, mis. `A012` |
+
+```json
+{
+  "data": [
+    {
+      "id": "0b6f…",
+      "ticket": "A012",
+      "service": "Jual Emas",
+      "service_type": "jual",
+      "service_type_label": "Jual (buyback)",
+      "source": "queue_machine",
+      "status": "served",
+      "status_label": "Dilayani",
+      "recalls": 1,
+      "called_at": "2026-12-13T02:10:04.000Z",
+      "started_at": "2026-12-13T02:11:30.000Z",
+      "expires_at": null,
+      "served_at": "2026-12-13T02:11:41.000Z",
+      "call_to_service_seconds": 97,
+      "branch": { "id": "5a1e…", "crm_outlet_id": 12, "code": "PTJ", "name": "RAJA EMAS - PETOJO" },
+      "counter": { "id": "9c3d…", "name": "Counter 1" },
+      "staff": { "id": "e2f0…", "crm_cs_id": 345, "nip": "RE0123", "name": "DEWI LESTARI" },
+      "visit": {
+        "id": "7f0c…",
+        "number": "RE/2026/00077",
+        "type": "jual",
+        "status": "lunas",
+        "status_label": "Lunas",
+        "customer": { "nik": "3171012345678901", "name": "SITI RAHAYU" }
+      },
+      "updated_at": "2026-12-13T02:25:10.412Z"
+    }
+  ],
+  "has_more": false,
+  "next_cursor": null,
+  "next_updated_since": "2026-12-13T02:30:00.000Z"
+}
+```
+
+| Field | Arti |
+|---|---|
+| `ticket` | Nomor tiket antrian, seperti yang dikirim mesin antrian |
+| `service`, `service_type` | Nama layanan dari mesin antrian, dan jenisnya bila dikenali: `jual`, `beli`, atau `cek` |
+| `source` | `queue_machine` = dipanggil mesin antrian; `manual` = nomor tiket diketik CS di konsol |
+| `status` | `called` = dipanggil, belum dilayani; `served` = dilayani (kunjungan dibuka); `superseded` = counter memanggil tiket lain sebelum yang ini dilayani; `cancelled` = dibatalkan mesin antrian atau CS |
+| `recalls` | Berapa kali tiket dipanggil ulang ke counter yang sama |
+| `called_at` | Waktu panggilan terakhir |
+| `started_at` | CS menekan *Mulai layanan* di mesin antrian (pelanggan sudah di counter). Null bila mesin antrian cabang itu tidak mengirimnya |
+| `expires_at` | Hanya untuk `called`: lewat waktu ini panggilan tidak lagi membuka kunjungan di counter. `called` yang sudah lewat `expires_at` = tiket tidak dilayani |
+| `served_at`, `call_to_service_seconds` | Waktu kunjungan dibuka di counter, dan lamanya dari panggilan sampai kunjungan dibuka |
+| `staff` | Petugas yang melayani (dari kunjungannya). Null bila belum dilayani |
+| `visit` | Kunjungan yang melayani tiket; detail lengkap di `GET /visits/{id}`. `customer` null sampai CS mengisi identitas |
+
+Waktu tunggu pelanggan sebelum dipanggil belum tersedia: mesin antrian tidak mengirim waktu tiket diambil.
 
 ---
 
@@ -1007,6 +1085,7 @@ Belum ada. Tarik berkala dengan `updated_since`. Bila dibutuhkan, hubungi tim Ra
 
 | Versi | Tanggal | Perubahan |
 |---|---|---|
+| 1.10.0 | 2026-12-13 | `GET /queue-calls`: data antrian per panggilan tiket (cabang, counter, waktu panggil/mulai/dilayani, status, petugas, kunjungan yang melayani, pelanggan) |
 | 1.9.0 | 2026-12-13 | `GET /google-reviews`: status ulasan Google Maps per pelanggan (cabang, waktu, foto bukti, filter `reviewed`). `google_review.proof_url` di `/visits`. `review.google_reviewed` di `/customers` ikut menghitung pengulas yang dikenal dari CRM IONBIT |
 | 1.8.0 | 2026-12-07 | `invalidation` di `/visits`: transaksi yang sudah dibayar lalu dinyatakan tidak berlaku (alasan, siapa, kapan) |
 | 1.7.0 | 2026-12-05 | Data cabang dari API-REI: `rei_branch_id`, `opening_hours`, `opening_note`, `maps_url` di `/branches`. Nama, alamat, dan telepon cabang yang tertaut ke REI kini berasal dari REI. |
