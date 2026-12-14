@@ -21,7 +21,7 @@ import { BAUDS, DEFAULT_SCALE, ScaleReader, listSerialPorts } from './scale.js';
 import { AIR_DEVICES, AirScaleReader, DEFAULT_AIR_SCALE } from './airscale.js';
 import { LcdThread } from './lcdthread.js';
 
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 // cameras: tray, scale, XRF device, water scale (density meter)
 const ROLES = ['baki', 'timbangan', 'xrf', 'air'];
 const argi = process.argv.indexOf('--config');
