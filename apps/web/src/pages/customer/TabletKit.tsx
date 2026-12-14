@@ -14,6 +14,7 @@ import {
   hargaItem,
   itemSelesai,
   kadarAcuan,
+  karatAcuan,
   nilaiPhase,
   persen,
   phaseStarted,
@@ -274,7 +275,7 @@ export function TahapanPemeriksaan({
           {aktif === 'air' && (
             <AirReveal cek={tx.jenis === 'cek'} item={item} phase={phase} live={live.airLive} feed={live.frames.air ? live.feed : undefined} running={airJalan} since={live.airRun?.startedAt} />
           )}
-          {aktif === 'bongkar' && <TanyaBongkar item={item} siap={xrfSelesai} onJawab={onBongkar} />}
+          {aktif === 'bongkar' && <TanyaBongkar tx={tx} item={item} siap={xrfSelesai} onJawab={onBongkar} />}
           {(aktif === 'xrf' || aktif === 'xrf2') && <XrfReveal cek={tx.jenis === 'cek'} item={item} phase={phase} processing={!!proc && proc.itemId === item.id} since={proc?.itemId === item.id ? proc.startedAt : undefined} />}
         </div>
       </section>
@@ -286,17 +287,49 @@ export function TahapanPemeriksaan({
  * Jewellery after XRF 1: may the piece be taken apart for the second XRF test and the water scale? "Tidak" ends the
  * transaction (it is recorded as tidak jadi), so the customer confirms that first.
  */
-function TanyaBongkar({ item, siap, onJawab }: { item: Item; siap: boolean; onJawab?: (itemId: string, setuju: boolean) => void }) {
+function TanyaBongkar({ tx, item, siap, onJawab }: { tx: Transaction; item: Item; siap: boolean; onJawab?: (itemId: string, setuju: boolean) => void }) {
   const [tanyaTolak, setTanyaTolak] = useState(false);
-  const b = item.awal.bongkar;
-  if (b?.status === 'setuju') return <div className="tb-bongkar"><p><b>✓ Anda menyetujui perhiasan ini dibongkar.</b> Petugas melanjutkan uji XRF kedua dan timbangan air.</p></div>;
-  if (!siap) return <div className="tb-bongkar"><p>Setelah uji XRF pertama selesai, kami akan meminta persetujuan Anda untuk membongkar perhiasan ini.</p></div>;
+  const p = item.awal;
+  const b = p.bongkar;
+  if (b?.status === 'setuju') return <div className="tb-bongkar"><p><b>✓ Anda menyetujui perhiasan ini dibongkar.</b> Petugas melanjutkan uji XRF tahap 2 dan timbangan air.</p></div>;
+  if (!siap) return <div className="tb-bongkar"><p>Setelah uji XRF tahap 1 selesai, kami tampilkan penawaran harga sementara dan meminta persetujuan Anda untuk membongkar perhiasan ini.</p></div>;
+  // XRF stage 1: a provisional offer from the photo, the weight and the kadar CS settled on (never each point's reading)
+  const k = kadarAcuan(p);
+  const kr = karatAcuan(p);
+  const nilai = tx.jenis === 'cek' ? null : nilaiPhase(tx, item, p);
   return (
     <div className="tb-bongkar">
-      <h3>Persetujuan bongkar perhiasan</h3>
+      <h3>Penawaran harga sementara · XRF tahap 1</h3>
+      <div className="tb-tawar1">
+        {p.foto ? <img src={p.foto} alt={`Foto ${item.nama || `barang ${item.no}`}`} /> : <div className="tb-tawar1-kosong">Foto belum ada</div>}
+        <dl>
+          <dt>Barang</dt>
+          <dd>
+            {item.no}. {item.jenis}
+            {item.nama ? `, ${item.nama}` : ''}
+          </dd>
+          <dt>Berat</dt>
+          <dd>
+            {gram(p.berat)}
+            {p.nonEmas > 0 ? ` · bersih ${gram(beratBersih(p))}` : ''}
+          </dd>
+          <dt>Kadar</dt>
+          <dd>
+            <b>{persen(k)}</b> {kr != null && <span className="karat">{kr}K</span>}
+          </dd>
+          {nilai != null && (
+            <>
+              <dt>Perkiraan harga</dt>
+              <dd>
+                <b className="tb-tawar1-harga">{rupiah(nilai)}</b>
+              </dd>
+            </>
+          )}
+        </dl>
+      </div>
       <p>
-        Agar kadar emas <b>Barang {item.no}{item.nama ? ` · ${item.nama}` : ''}</b> terukur akurat, perhiasan perlu dibongkar untuk uji XRF kedua lalu
-        ditimbang dengan timbangan air. Apakah Anda bersedia?
+        Jika Anda setuju, perhiasan akan <b>dibongkar</b> untuk uji XRF tahap 2 lalu ditimbang dengan timbangan air agar kadarnya terukur akurat.
+        Setelah dibongkar, <b>kadar mungkin akan turun dan harga akan menyesuaikan</b> hasil uji tahap 2.
       </p>
       {tanyaTolak ? (
         <>
@@ -309,7 +342,7 @@ function TanyaBongkar({ item, siap, onJawab }: { item: Item; siap: boolean; onJa
       ) : (
         <div className="tb-bongkar-tombol">
           <button type="button" className="btn ghost" onClick={() => setTanyaTolak(true)}>Tidak bersedia</button>
-          <button type="button" className="btn gold" onClick={() => onJawab?.(item.id, true)}>Setuju dibongkar</button>
+          <button type="button" className="btn gold" onClick={() => onJawab?.(item.id, true)}>Setuju, lanjut tahap 2</button>
         </div>
       )}
     </div>

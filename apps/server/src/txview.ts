@@ -259,20 +259,21 @@ function buildTimeline(logs: any[], items: Item[], jenis: Transaction['jenis']):
       case 'xrf.upload':
         push(
           'xrf',
-          `Uji kadar XRF item ${noOf(d.itemId)}${fase(d.phase)}: ${(d.points as number[]).map((a) => 'Au ' + persen(a)).join(', ')}`,
+          // the customer sees how many points were tested, not each reading (only the final result is shown)
+          `Uji kadar XRF item ${noOf(d.itemId)}${fase(d.phase)}: ${(d.points as number[]).length} titik diuji`,
         );
         break;
       case 'xrf.exclude':
-        push('koreksi', `Satu titik XRF (Au ${persen(Number(d.au))}) dibatalkan petugas${d.alasan ? ` — alasan: ${d.alasan}` : ''}`);
+        push('koreksi', `Satu titik XRF dibatalkan petugas${d.alasan ? ` — alasan: ${d.alasan}` : ''}`);
         break;
       case 'xrfdev.attach':
         push(
           'xrf',
-          `Uji kadar XRF item ${noOf(d.itemId)}${fase(d.phase)}: ${(d.readings as { au: number }[]).map((x) => 'Au ' + persen(x.au)).join(', ')}`,
+          `Uji kadar XRF item ${noOf(d.itemId)}${fase(d.phase)}: ${(d.readings as unknown[]).length} titik diuji`,
         );
         break;
       case 'xrfdev.detach':
-        push('koreksi', `Satu titik XRF (Au ${persen(Number(d.au))}) dilepas petugas`);
+        push('koreksi', 'Satu titik XRF dilepas petugas');
         break;
       case 'tx.step':
         push('info', `Tahap ${stepLabel(d.to, jenis)}`);

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { DOC_SHORT, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rupiah, teksSni, terbilang, totalTx, type Ownership, type Transaction, identitas } from '@rajaemas/shared';
+import { DOC_SHORT, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rupiah, teksSni, terbilang, titikTampil, totalTx, type Ownership, type Transaction, identitas } from '@rajaemas/shared';
 import { api, fmtDate } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
 import { COMPANY } from '../../config';
+import { TitikTembak } from '../../components/customer';
 
 export default function Nota() {
   const { slug = '' } = useParams();
@@ -131,7 +132,16 @@ function NotaJual({ tx }: { tx: NotaTx }) {
                 <tr key={it.id}>
                   <td>{it.no}</td>
                   <td>
-                    {it.jenis} {it.nama} {h.kelas && <b>{h.kelas}</b>}
+                    {it.reportUrl ? (
+                      <a href={it.reportUrl} target="_blank" rel="noreferrer" className="nota-item-link" title="Buka laporan uji XRF">
+                        {it.jenis} {it.nama}
+                      </a>
+                    ) : (
+                      <>
+                        {it.jenis} {it.nama}
+                      </>
+                    )}{' '}
+                    {h.kelas && <b>{h.kelas}</b>}
                     <span className="nota-kadar-singkat"> · {persen(kadarAcuan(p))} · SNI {teksSni(kadarAcuan(p))}</span>
                     <small className="muted">
                       {' '}
@@ -148,6 +158,8 @@ function NotaJual({ tx }: { tx: NotaTx }) {
             })}
           </tbody>
         </table>
+
+        <NotaXrf tx={tx} />
 
         <div className="nota-bawah">
           <div className="nota-bayar">
@@ -407,6 +419,37 @@ function NotaBeli({ tx }: { tx: Transaction }) {
         <button className="btn" onClick={() => print()}>
           Simpan / cetak PDF
         </button>
+      </div>
+    </>
+  );
+}
+
+/** XRF shot picture of each item (the test point shown on its report), small, under the items. */
+function NotaXrf({ tx }: { tx: Transaction }) {
+  const foto = tx.items.flatMap((it) => {
+    const p = finalPhase(it);
+    const t = titikTampil(it);
+    return t?.fotoUrl ? [{ it, url: t.fotoUrl, k: kadarAcuan(p) }] : [];
+  });
+  if (!foto.length) return null;
+  return (
+    <>
+      <div className="nota-xrf-judul">Gambar tembakan XRF</div>
+      <div className="nota-xrf">
+        {foto.map(({ it, url, k }) => (
+          <figure key={it.id}>
+            {it.reportUrl ? (
+              <a href={it.reportUrl} target="_blank" rel="noreferrer" title="Buka laporan uji XRF">
+                <TitikTembak src={url} kecil />
+              </a>
+            ) : (
+              <TitikTembak src={url} kecil />
+            )}
+            <figcaption>
+              Item {it.no} · {it.nama} · {persen(k)}
+            </figcaption>
+          </figure>
+        ))}
       </div>
     </>
   );

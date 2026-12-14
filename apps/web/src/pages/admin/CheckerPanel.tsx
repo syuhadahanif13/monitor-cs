@@ -317,8 +317,9 @@ type DTx = Transaction & { items: DItem[] };
 const sumberBerat: Record<string, string> = { rs232: 'kabel timbangan', kamera: 'kamera timbangan', manual: 'diketik' };
 const acuanTeks = (p: PhaseData) => {
   const a = p.acuan;
-  if (!a || a.sumber === 'rata') return p.xrf.length ? 'rata-rata XRF' : null;
+  if (!a || a.sumber === 'rata') return p.xrf.length ? (p.xrf.some((x) => x.setelahBongkar) ? 'rata-rata XRF 2' : 'rata-rata XRF') : null;
   if (a.sumber === 'xrf') return `titik XRF ${p.xrf.find((x) => x.id === a.id)?.pointNo ?? ''}`.trim();
+  if (a.sumber === 'ketik') return `diketik petugas${a.alasan ? ` (${a.alasan})` : ''}`;
   return 'timbangan air';
 };
 
@@ -492,7 +493,9 @@ function DetailItem({ tx, it, lacak }: { tx: DTx; it: DItem; lacak: () => void }
       </div>
       {p.xrf.length > 0 && (
         <div className="chk-xrf">
-          <span className="muted">XRF ({p.xrf.length} titik, rata-rata {persen(kadar(p))}):</span>{' '}
+          <span className="muted">
+            XRF ({p.xrf.length} titik, rata-rata{p.xrf.some((x) => x.setelahBongkar) ? ' XRF 2' : ''} {persen(kadar(p))}):
+          </span>{' '}
           {p.xrf.map((x) => (
             <span key={x.id} className="chk-titik">
               #{x.pointNo} {persen(x.au)}

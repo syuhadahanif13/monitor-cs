@@ -1,10 +1,11 @@
 // Dokumen publik: nota, surat, laporan, hasil (tautan bertanda tangan).
 import type { FastifyInstance } from 'fastify';
-import { hasNota } from '@rajaemas/shared';
+import { finalPhase, hasNota, kadarAcuan, karatAcuan, titikTampil, type Item, type Phase, type PhaseData } from '@rajaemas/shared';
 import { dialStatus, dialStatusSah } from '../wa.ts';
 import { audit, one } from '../db.ts';
 import { parseNotaSlug, parseReportSlug } from '../auth.ts';
 import { loadTx } from '../txview.ts';
+import { laporanXrfPdf } from '../laporanpdf.ts';
 import { readStored } from '../storage.ts';
 import { publishTx } from '../realtime.ts';
 import { env } from '../env.ts';
@@ -14,18 +15,56 @@ import { HttpError, bad, isAdmin, staffOf, txForStaff } from './bersama.ts';
 
 export async function publikRoutes(app: FastifyInstance) {
   // ---------- Public documents ----------
-  app.get('/api/public/laporan/:slug', async (req) => {
-    const { slug } = req.params as { slug: string };
+  // XRF report of one item, for the customer: the final result and at most one test point (none before CS settled
+  // the kadar). The readings of every point stay on the server.
+  const dataLaporan = async (slug: string) => {
     const itemId = parseReportSlug(slug);
-    if (!itemId) throw new HttpError(404, 'Laporan tidak ditemukan');
-    const it = await one('SELECT tx_id FROM items WHERE id = $1', [itemId]);
+    const it = itemId ? await one('SELECT tx_id FROM items WHERE id = $1', [itemId]) : null;
     if (!it) throw new HttpError(404, 'Laporan tidak ditemukan');
     const tx = (await loadTx(it.tx_id))!;
-    const item = tx.items.find((x) => x.id === itemId)!;
+    const full = tx.items.find((x) => x.id === itemId)!;
+    const p = finalPhase(full);
+    const fase: Phase = p === full.validasi ? 'validasi' : 'awal';
+    const titik = titikTampil(full);
+    const hasil = { kadar: kadarAcuan(p), karat: karatAcuan(p), catatan: p.acuan?.sumber === 'ketik' ? p.acuan.alasan : null };
+    const tanpaTitik = (x: PhaseData): PhaseData => ({ ...x, xrf: [], acuan: null });
+    const item: Item = { ...full, awal: tanpaTitik(full.awal), validasi: tanpaTitik(full.validasi) };
+    // the XRF device that measured the point shown (TrueX readings carry its serial number)
+    const dev = titik ? await one('SELECT serial_number FROM xrf_device_readings WHERE measurement_id = $1 LIMIT 1', [titik.id]) : null;
+    return { item, fase, hasil, titik, tx, serial: (dev?.serial_number as string | undefined) ?? null };
+  };
+
+  app.get('/api/public/laporan/:slug', async (req) => {
+    const d = await dataLaporan((req.params as { slug: string }).slug);
     return {
-      item,
-      tx: { no: tx.no, branch: tx.branch, staff: tx.staff, status: tx.status, createdAt: tx.createdAt },
+      item: d.item,
+      fase: d.fase,
+      hasil: d.hasil,
+      titik: d.titik,
+      tx: { no: d.tx.no, branch: d.tx.branch, staff: d.tx.staff, status: d.tx.status, createdAt: d.tx.createdAt },
+      alat: { serial: d.serial },
     };
+  });
+
+  // The same report as a PDF file (A4): the link WhatsApp sends. Built on request from the stored data.
+  app.get('/api/public/laporan/:slug/pdf', async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const d = await dataLaporan(slug);
+    const pdf = await laporanXrfPdf({
+      item: d.item,
+      p: d.item[d.fase],
+      hasil: d.hasil,
+      titik: d.titik,
+      tx: { no: d.tx.no, branch: d.tx.branch, staff: d.tx.staff, createdAt: d.tx.createdAt },
+      serial: d.serial,
+      url: `${env.publicWebUrl}/laporan/${slug}`,
+    });
+    const nama = `Laporan-Uji-XRF-${d.item.reportCode}.pdf`.replace(/[^A-Za-z0-9._-]/g, '-');
+    return reply
+      .type('application/pdf')
+      .header('content-disposition', `inline; filename="${nama}"`)
+      .header('cache-control', 'private, no-store')
+      .send(pdf);
   });
 
   app.get('/api/public/dokumen/:slug', async (req) => {

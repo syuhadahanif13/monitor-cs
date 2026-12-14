@@ -1,17 +1,41 @@
-import { useEffect, useState } from 'react';
+// Laporan uji kadar emas (XRF) for the customer, in the monitor-cs look (purple header band, white cards, karat pill):
+// one A4 page, saved as PDF from the browser; the same report as a PDF file goes out over WhatsApp (server laporanpdf.ts).
+// It shows the final result CS settled on and one test point (camera picture with the shot marked, metal composition),
+// never every reading.
+import { useEffect, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
-import { subNo, finalPhase, gram, kadar, karat, karatRange, persen, beratBersih, type Item } from '@rajaemas/shared';
+import { subNo, gram, karatRange, persen, beratBersih, type Item, type Phase, type XrfPoint } from '@rajaemas/shared';
 import { api, fmtDate, fmtTime } from '../../api';
-import { Brand, PrintBar, Qr } from '../../components/ui';
-import { XRF_INSTRUMENT } from '../../config';
-import { ELEMENT_NAMES } from '../../components/customer';
+import { Qr } from '../../components/ui';
+import { LOGO_URL, XRF_INSTRUMENT } from '../../config';
+import { ELEMENT_COLORS, ELEMENT_NAMES, TitikTembak } from '../../components/customer';
 
 interface Data {
+  /** Item without its XRF readings: the server sends only the result and the one point the customer may see. */
   item: Item;
+  fase: Phase;
+  hasil: { kadar: number | null; karat: number | null; catatan: string | null };
+  /** null until CS settled the kadar */
+  titik: XrfPoint | null;
   tx: { no: string; branch: { nama: string; alamat: string }; staff: { nama: string }; status: string; createdAt: string };
+  alat?: { serial: string | null };
 }
 
-const KARATS = [6, 8, 10, 12, 14, 16, 18, 20, 22, 24];
+/** Karat classes on the scale, one segment each. */
+const SKALA = Array.from({ length: 19 }, (_, i) => i + 6);
+
+function Info({ rows }: { rows: [string, ReactNode][] }) {
+  return (
+    <dl className="lx-info">
+      {rows.map(([k, v]) => (
+        <div key={k}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 export default function Laporan() {
   const { slug = '' } = useParams();
@@ -20,209 +44,154 @@ export default function Laporan() {
   useEffect(() => {
     api<Data>(`/api/public/laporan/${slug}`, { auth: false }).then(setD, (e) => setErr(e.message));
   }, [slug]);
+  useEffect(() => {
+    if (d && new URLSearchParams(location.search).get('print') === '1') setTimeout(() => print(), 700);
+  }, [d]);
   if (err) return <div className="doc">{err}</div>;
   if (!d) return <div className="doc muted">Memuat…</div>;
 
-  const p = finalPhase(d.item);
-  const k = kadar(p);
-  const kr = karat(k);
-  const elements = [...new Set(p.xrf.flatMap((x) => Object.keys(x.elements)))].sort((a, b) => (a === 'Au' ? -1 : b === 'Au' ? 1 : 0));
-  const avgOf = (el: string) => {
-    const v = p.xrf.map((x) => x.elements[el]).filter((n) => n != null);
-    return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
-  };
-  const pdfs = [...new Set(p.xrf.map((x) => x.pdfUrl).filter(Boolean))] as string[];
-  const fotos = p.xrf.filter((x) => x.fotoUrl);
+  const p = d.item[d.fase];
+  const { kadar: k, karat: kr, catatan } = d.hasil;
+  const t = d.titik;
+  const unsur = t ? Object.entries(t.elements).sort((a, b) => (a[0] === 'Au' ? -1 : b[0] === 'Au' ? 1 : b[1] - a[1])) : [];
   const code = `XRF-${d.item.reportCode}`;
+  const diuji = t?.measuredAt ?? d.tx.createdAt;
+  const url = location.href.split('?')[0];
+  const parts = d.item.parts ?? [];
+  const pdf = `/api/public/laporan/${slug}/pdf`;
 
   return (
-    <>
-      <PrintBar />
-      <div className="doc">
-        <div className="head">
-          <div style={{ background: 'var(--maroon)', color: '#fff', padding: '10px 14px', borderRadius: 10 }}>
-            <Brand />
-          </div>
-          <div style={{ textAlign: 'right', fontSize: 12 }}>
-            <div>{d.tx.branch.nama}</div>
-            <div className="muted" style={{ maxWidth: 320 }}>
-              {d.tx.branch.alamat}
-            </div>
-          </div>
-        </div>
-        <div className="row" style={{ justifyContent: 'space-between' }}>
-          <div>
-            <h2 style={{ letterSpacing: '.08em', margin: 0 }}>LAPORAN UJI KADAR EMAS</h2>
-            <div className="muted">Metode X-Ray Fluorescence (XRF)</div>
-          </div>
-          <div style={{ textAlign: 'right' }}>
-            <div>
-              No. <b>{code}</b>
-            </div>
-            <div className="muted">{fmtDate(p.xrf[0]?.measuredAt ?? d.tx.createdAt)}</div>
-          </div>
-        </div>
-
-        <div className="card" style={{ margin: '20px 0' }}>
-          <div className="body row" style={{ alignItems: 'center', gap: 24 }}>
-            {p.foto && <img src={p.foto} style={{ width: 140, height: 140, objectFit: 'cover', borderRadius: 12 }} alt="Foto sampel" />}
-            <div className="karat" style={{ fontSize: 34, padding: '24px 20px', borderRadius: '50%' }}>
-              {kr != null ? `${kr}K` : '–'}
-            </div>
-            <div className="grow">
-              <div className="eyebrow">Hasil uji</div>
-              <h1>Kadar emas {persen(k)}</h1>
-              {kr != null && (
-                <div className="muted">
-                  Golongan {kr} karat (kadar {persen(karatRange(kr)[0])} – {persen(karatRange(kr)[1])}). Rata-rata dari {p.xrf.length} titik uji.
-                </div>
-              )}
-            </div>
-          </div>
-          <div className="body" style={{ paddingTop: 0 }}>
-            <div className="scale-bar">
-              {KARATS.map((x) => (
-                <div key={x} className={kr != null && kr >= x && kr < x + 2 ? 'on' : ''}>
-                  {x}K
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className="eyebrow">Data uji</div>
-        <dl className="kv" style={{ margin: '10px 0 20px' }}>
-          <dt>No. laporan</dt>
-          <dd>{code}</dd>
-          <dt>No. transaksi</dt>
-          <dd>{d.tx.no}</dd>
-          <dt>Item</dt>
-          <dd>
-            {d.item.jenis} · {d.item.nama}
-          </dd>
-          {(d.item.parts ?? []).length > 0 && (
-            <>
-              <dt>Sub item</dt>
-              <dd>
-                {(d.item.parts ?? []).map((pt, i) => (
-                  <div key={pt.id}>
-                    {subNo(d.item.no, i)} {pt.nama}
-                    {pt.berat != null ? ` · ${gram(pt.berat)}` : ''} <span className="muted">(termasuk berat item)</span>
-                  </div>
-                ))}
-              </dd>
-            </>
-          )}
-          <dt>Berat · bersih</dt>
-          <dd>
-            {gram(p.berat)} · {gram(beratBersih(p))}
-          </dd>
-          <dt>Cabang</dt>
-          <dd>{d.tx.branch.nama}</dd>
-          <dt>Penguji</dt>
-          <dd>{d.tx.staff.nama}</dd>
-          <dt>Jumlah titik uji</dt>
-          <dd>{p.xrf.length} titik (kadar = rata-rata)</dd>
-        </dl>
-
-        <div className="eyebrow">Hasil per titik uji</div>
-        <table style={{ margin: '10px 0 20px' }}>
-          <thead>
-            <tr>
-              <th>Unsur</th>
-              {p.xrf.map((x) => (
-                <th key={x.id} style={{ textAlign: 'right' }}>
-                  Titik {x.pointNo}
-                  <div style={{ fontWeight: 400 }}>{fmtTime(x.measuredAt)}</div>
-                </th>
-              ))}
-              <th style={{ textAlign: 'right' }}>Rata-rata</th>
-            </tr>
-          </thead>
-          <tbody>
-            {elements.map((el) => (
-              <tr key={el}>
-                <td>
-                  <b>{el}</b> <span className="muted">{ELEMENT_NAMES[el] ?? ''}</span>
-                </td>
-                {p.xrf.map((x) => (
-                  <td key={x.id} style={{ textAlign: 'right' }}>
-                    {persen(x.elements[el] ?? null)}
-                  </td>
-                ))}
-                <td style={{ textAlign: 'right' }}>
-                  <b>{persen(avgOf(el))}</b>
-                </td>
-              </tr>
-            ))}
-            <tr>
-              <td className="muted">Metode</td>
-              {p.xrf.map((x) => (
-                <td key={x.id} className="muted" style={{ textAlign: 'right' }}>
-                  {x.method ?? '–'}
-                </td>
-              ))}
-              <td />
-            </tr>
-          </tbody>
-        </table>
-
-        {fotos.length > 0 && (
-          <>
-            <div className="eyebrow">Gambar hasil uji</div>
-            <div className="xrf-fotos">
-              {fotos.map((x) => (
-                <figure key={x.id}>
-                  <img src={x.fotoUrl!} alt={`Foto kamera alat XRF titik ${x.pointNo}`} />
-                  <figcaption>
-                    Titik {x.pointNo} · {fmtTime(x.measuredAt)} · Au {persen(x.au)}
-                  </figcaption>
-                </figure>
-              ))}
-            </div>
-          </>
-        )}
-
-        <div className="row">
-          {p.beratFoto && (
-            <figure style={{ margin: 0 }}>
-              <img src={p.beratFoto} style={{ width: 220, borderRadius: 10 }} alt="Foto timbangan" />
-              <figcaption className="muted" style={{ fontSize: 12 }}>
-                Layar timbangan saat berat ditetapkan
-              </figcaption>
-            </figure>
-          )}
-          <div className="grow">
-            <div className="eyebrow">Alat uji</div>
-            <dl className="kv" style={{ marginTop: 10 }}>
-              <dt>Alat</dt>
-              <dd>{XRF_INSTRUMENT.alat}</dd>
-              <dt>Software</dt>
-              <dd>{XRF_INSTRUMENT.software}</dd>
-            </dl>
-            {pdfs.map((u, i) => (
-              <div key={u} className="noprint">
-                <a href={u} target="_blank">
-                  Unduh laporan asli mesin XRF (PDF{pdfs.length > 1 ? ` ${i + 1}` : ''})
-                </a>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="row" style={{ marginTop: 24, alignItems: 'center', borderTop: '1px solid var(--line)', paddingTop: 16 }}>
-          <Qr value={location.href} size={90} />
-          <p className="muted" style={{ fontSize: 12 }}>
-            <b>Terverifikasi · Raja Emas · laporan asli.</b> Pindai QR untuk memeriksa keaslian laporan. Dokumen diterbitkan otomatis oleh sistem
-            dan sah tanpa tanda tangan basah. {XRF_INSTRUMENT.catatan}
-          </p>
-        </div>
-      </div>
-      <div className="noprint" style={{ textAlign: 'center', marginBottom: 30 }}>
-        <button className="btn" onClick={() => print()}>
-          Simpan / cetak PDF
+    <div className="lx-latar">
+      <div className="noprint lx-aksi">
+        <a className="btn" href={pdf} target="_blank" rel="noreferrer">
+          Unduh PDF
+        </a>
+        <button className="btn ghost" onClick={() => print()}>
+          Cetak
         </button>
       </div>
-    </>
+      <article className="lx-kertas">
+        <header className="lx-pita">
+          <img src={LOGO_URL} alt="Raja Emas Indonesia" />
+          <div>
+            <h1>Laporan Uji Kadar Emas</h1>
+            <span>
+              X-Ray Fluorescence · No. <b>{code}</b>
+            </span>
+          </div>
+        </header>
+
+        <div className="lx-atas">
+          <div className="lx-gerai">
+            <b>{d.tx.branch.nama}</b>
+            {d.tx.branch.alamat && <span>{d.tx.branch.alamat}</span>}
+          </div>
+          <div className="lx-cek">
+            <Qr value={url} size={64} />
+            <span>
+              <b>Cek keaslian</b>
+              Pindai kode ini untuk membuka laporan langsung dari sistem Raja Emas.
+            </span>
+          </div>
+        </div>
+
+        <section className="lx-kartu lx-hasil">
+          {p.foto ? <img className="lx-foto" src={p.foto} alt="Foto barang" /> : <div className="lx-foto lx-kosong">Tanpa foto</div>}
+          <div className="lx-hasil-isi">
+            <small>Kadar emas hasil uji</small>
+            <div className="lx-angka">
+              <b>{persen(k)}</b>
+              {kr != null && <span className="lx-karat">{kr}K</span>}
+            </div>
+            {kr != null && (
+              <p>
+                Kelas {kr} karat · SNI 8880:2025 ({persen(karatRange(kr)[0])} – {persen(karatRange(kr)[1])})
+              </p>
+            )}
+            {catatan && <p className="lx-catatan">Catatan penguji: {catatan}</p>}
+            <div className="lx-skala" aria-label={kr != null ? `Posisi pada skala karat: ${kr}K` : 'Skala karat'}>
+              {SKALA.map((x) => (
+                <div key={x} className={kr != null && x === Math.min(24, kr) ? 'ini' : kr != null && x < kr ? 'lewat' : ''}>
+                  <i />
+                  <span>{x % 2 === 0 || kr === x ? `${x}K` : ''}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section className="lx-kartu">
+          <h2>Data uji</h2>
+          <Info
+            rows={[
+              ['Tanggal uji', `${fmtDate(diuji)}${t ? `, ${fmtTime(t.measuredAt)} WIB` : ''}`],
+              ['No. transaksi', d.tx.no],
+              ['Barang', `${d.item.jenis} · ${d.item.nama}`],
+              ['Kode item', d.item.reportCode],
+              ['Berat kotor · bersih', `${gram(p.berat)} · ${gram(beratBersih(p))}`],
+              ['Penguji', d.tx.staff.nama],
+              ...(parts.length
+                ? [['Sub item (termasuk berat barang)', parts.map((pt, i) => `${subNo(d.item.no, i)} ${pt.nama}${pt.berat != null ? ` (${gram(pt.berat)})` : ''}`).join(', ')] as [string, string]]
+                : []),
+            ]}
+          />
+        </section>
+
+        {t && (
+          <section className="lx-kartu">
+            <h2>
+              Titik uji <small>{fmtTime(t.measuredAt)} WIB</small>
+            </h2>
+            <div className="lx-titik">
+              {t.fotoUrl ? (
+                <figure>
+                  <TitikTembak src={t.fotoUrl} label="Titik tembak XRF" />
+                  <figcaption>Gambar kamera alat XRF saat menembak. Lingkaran merah menandai area yang diukur.</figcaption>
+                </figure>
+              ) : (
+                <div className="lx-kosong lx-titik-kosong">Gambar titik tembak tidak tersedia untuk uji ini.</div>
+              )}
+              <div>
+                <div className="lx-komposisi" aria-hidden>
+                  {unsur.map(([el, v]) => (
+                    <span key={el} style={{ width: `${v}%`, background: ELEMENT_COLORS[el] ?? '#A3A3A3' }} />
+                  ))}
+                </div>
+                <table className="lx-tabel">
+                  <thead>
+                    <tr>
+                      <th>Komposisi logam</th>
+                      <th>%</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {unsur.map(([el, v]) => (
+                      <tr key={el} className={el === 'Au' ? 'au' : ''}>
+                        <td>
+                          <i style={{ background: ELEMENT_COLORS[el] ?? '#A3A3A3' }} />
+                          {ELEMENT_NAMES[el] ?? el} <small>{el}</small>
+                        </td>
+                        <td>{persen(v)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {t.method && <p className="lx-metode">Mode alat: {t.method}</p>}
+              </div>
+            </div>
+          </section>
+        )}
+
+        <footer className="lx-kaki">
+          <span>
+            <b>Alat uji</b> {XRF_INSTRUMENT.alat} · software {XRF_INSTRUMENT.software}
+            {d.alat?.serial ? ` · No. seri ${d.alat.serial}` : ''}
+          </span>
+          <span>
+            Laporan ini diterbitkan oleh sistem Raja Emas Indonesia dan berlaku tanpa tanda tangan basah. {XRF_INSTRUMENT.catatan}
+          </span>
+        </footer>
+      </article>
+    </div>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { createPortal } from 'react-dom';
 import {
   ASAL_EMAS_OPTIONS,
   BANK_OPTIONS,
@@ -25,7 +26,8 @@ import {
   type Transaction,
   identitas,
   finalPhase,
-  kadarAcuan,  
+  kadarAcuan,
+  karatAcuan,
   phaseStarted, } from '@rajaemas/shared';
 import TidakJadi from '../../components/TidakJadi';
 import { api, useCounterLive } from '../../api';
@@ -379,6 +381,7 @@ function Checking({
 function Approval({ tx, post, signing, setSigning }: { tx: Transaction; post: (p: string, b: unknown) => Promise<unknown> | void; signing: boolean; setSigning: (v: boolean) => void }) {
   const total = totalTx(tx, 'awal');
   const [batal, setBatal] = useState(false);
+  const [pernyataan, setPernyataan] = useState(false);
   if (signing && !tx.approvedAt) return <OwnershipSign tx={tx} post={post} onBack={() => setSigning(false)} />;
   return (
     <>
@@ -396,13 +399,45 @@ function Approval({ tx, post, signing, setSigning }: { tx: Transaction; post: (p
             <button className="btn ghost" onClick={() => setBatal(true)}>
               Batalkan
             </button>
-            <button className="btn" onClick={() => setSigning(true)}>
+            <button className="btn" onClick={() => setPernyataan(true)}>
               Setuju dan lanjutkan
             </button>
           </div>
         )}
         {batal && <TidakJadi jenis={tx.jenis} onClose={() => setBatal(false)} onSubmit={(b) => post('approve', { setuju: false, ...b })} />}
+        {pernyataan && (
+          <PernyataanBongkar
+            onBatal={() => setPernyataan(false)}
+            onSetuju={() => {
+              setPernyataan(false);
+              setSigning(true);
+            }}
+          />
+        )}
       </section>
+      <h2 className="tb-judul2">Foto dan hasil uji kadar</h2>
+      <div className="tb-hasil-foto">
+        {tx.items.map((it) => {
+          const p = it.awal;
+          const k = kadarAcuan(p);
+          const kr = karatAcuan(p);
+          return (
+            <section className="card" key={it.id}>
+              {p.foto ? <img src={p.foto} alt={`Foto ${it.nama || `barang ${it.no}`}`} /> : <div className="tb-hasil-foto-kosong">Tanpa foto</div>}
+              <div>
+                <b>
+                  {it.no}. {it.jenis}
+                  {it.nama ? `, ${it.nama}` : ''}
+                </b>
+                <span>Berat bersih {gram(beratBersih(p))}</span>
+                <span>
+                  Kadar <b>{persen(k)}</b> {kr != null && <span className="karat">{kr}K</span>}
+                </span>
+              </div>
+            </section>
+          );
+        })}
+      </div>
       <h2 className="tb-judul2">Rincian pemeriksaan</h2>
       <RincianTabel tx={tx} phase="awal" />
       <p className="tb-catatan">
@@ -411,6 +446,41 @@ function Approval({ tx, post, signing, setSigning }: { tx: Transaction; post: (p
           : `Harga dihitung dari berat bersih × kadar emas × harga emas murni hari ini (${rupiah(tx.hargaMurni)}/g).`}
       </p>
     </>
+  );
+}
+
+/**
+ * Pressing "Setuju dan lanjutkan" on the offer: the customer first reads and agrees that the goods may be taken
+ * apart, cut or melted for checking (also note 6 on the nota), then signs the ownership statement.
+ */
+function PernyataanBongkar({ onBatal, onSetuju }: { onBatal: () => void; onSetuju: () => void }) {
+  const [ok, setOk] = useState(false);
+  return createPortal(
+    <div className="pair-overlay" role="dialog" aria-modal="true" aria-label="Pernyataan pembongkaran barang" onClick={onBatal}>
+      <div className="card pair-dialog tb-pernyataan" onClick={(e) => e.stopPropagation()}>
+        <header>Pernyataan pembongkaran barang</header>
+        <div className="body">
+          <ol className="tb-daftar">
+            <li>Saya menyetujui barang yang saya jual diperiksa, dibongkar, dipatahkan, atau dirusak oleh petugas untuk memastikan kadar dan berat emasnya.</li>
+            <li>Bagian non-emas (batu, pengait, mata, dan sejenisnya) yang dilepas tidak dihargai dan dapat saya terima kembali bila saya minta.</li>
+            <li>Barang yang sudah dibongkar tidak dapat dikembalikan ke bentuk semula, termasuk bila transaksi tidak jadi.</li>
+            <li>Harga akhir mengikuti hasil validasi setelah barang dibongkar.</li>
+          </ol>
+          <Centang checked={ok} onChange={setOk}>
+            Saya sudah membaca dan menyetujui pernyataan ini
+          </Centang>
+          <div className="tb-aksi">
+            <button className="btn ghost" onClick={onBatal}>
+              Kembali
+            </button>
+            <button className="btn" disabled={!ok} onClick={onSetuju}>
+              Setuju dan lanjutkan
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 

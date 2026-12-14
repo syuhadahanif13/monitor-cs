@@ -2,7 +2,6 @@
 import type { FastifyInstance } from 'fastify';
 import crypto from 'node:crypto';
 import {
-  XRF_POINTS,
   perluBongkar,
   type AcuanPilihan,
   densitasDariBerat,
@@ -149,7 +148,7 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     const s = staffOf(req);
     const { id } = req.params as { id: string };
     const it = await itemForStaff(s, id);
-    const b = (req.body ?? {}) as { phase?: string; sumber?: string; id?: string };
+    const b = (req.body ?? {}) as { phase?: string; sumber?: string; id?: string; kadar?: unknown; alasan?: unknown };
     const phase = parsePhase(b.phase);
     if (!phaseOpen(it.step, phase)) throw bad('Pilihan pengukuran terkunci setelah pelanggan menyetujui hasil fase ini');
     const tx = (await loadTx(it.tx_id))!;
@@ -164,6 +163,13 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     } else if (b.sumber === 'rata') {
       if (!p.xrf.length) throw bad('Belum ada titik XRF');
       acuan = { sumber: 'rata' };
+    } else if (b.sumber === 'ketik') {
+      // kadar typed by CS (e.g. one karat lower when the silver content is high): only after a measurement exists
+      if (!p.xrf.length && !p.airs?.length) throw bad('Uji kadar dulu sebelum mengetik hasil uji');
+      const k = Math.round(Number(b.kadar) * 100) / 100;
+      if (!Number.isFinite(k) || k <= 0 || k > 100) throw bad('Kadar harus antara 0 dan 100%');
+      const alasan = typeof b.alasan === 'string' && b.alasan.trim() ? b.alasan.trim().slice(0, 120) : null;
+      acuan = { sumber: 'ketik', kadar: k, alasan };
     } else throw bad('Pilihan tidak dikenal');
     await q(`UPDATE items SET ${phaseCols(phase)}_acuan = $1 WHERE id = $2`, [JSON.stringify(acuan), id]);
     const chosen = { ...p, acuan };
@@ -303,10 +309,6 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     if (!result.points.length) {
       throw bad(['Kadar emas tidak ditemukan di PDF.', ...result.warnings].join(' '));
     }
-    const existing = await one(
-      'SELECT count(*)::int AS n FROM xrf_measurements WHERE item_id = $1 AND phase = $2 AND NOT excluded',
-      [id, phase],
-    );
     const pdfPath = await saveFile('xrf', pdf, 'pdf');
     for (const [i, p] of result.points.entries()) {
       await q(
@@ -324,10 +326,8 @@ export async function pengukuranRoutes(app: FastifyInstance) {
       points: result.points.map((p) => p.au),
     });
     await publishTx(it.counter_id);
-    const total = existing.n + result.points.length;
-    const warnings = [...result.warnings];
-    if (total > XRF_POINTS[phase]) warnings.push(`Item ini sekarang punya ${total} titik uji (standar ${XRF_POINTS[phase]}). Hapus titik yang tidak dipakai.`);
-    return { points: result.points, source: result.source, warnings };
+    // more points than the minimum are allowed (XRF 1 and XRF 2 alike): no warning about the count
+    return { points: result.points, source: result.source, warnings: [...result.warnings] };
   });
 
   // Remove a wrong point. Kept in the database (excluded) and in the audit log.
@@ -417,16 +417,9 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     if (rows.length !== ids.length) throw bad('Pembacaan alat tidak ditemukan atau sudah ditautkan');
     const attached = rows.map((r) => ({ readingNo: r.reading_no, au: r.au }));
 
-    // count, screens and the device list in parallel (one round trip instead of three)
-    const [existing] = await Promise.all([
-      one<{ n: number }>('SELECT count(*)::int AS n FROM xrf_measurements WHERE item_id = $1 AND phase = $2 AND NOT excluded', [id, phase]),
-      publishTx(it.counter_id),
-      publishUnassigned(it.counter_id),
-    ]);
-    const warnings: string[] = [];
-    if (existing!.n > XRF_POINTS[phase])
-      warnings.push(`Item ini sekarang punya ${existing!.n} titik uji (standar ${XRF_POINTS[phase]}). Hapus titik yang tidak dipakai.`);
-    return { attached, warnings };
+    // screens and the device list in parallel
+    await Promise.all([publishTx(it.counter_id), publishUnassigned(it.counter_id)]);
+    return { attached, warnings: [] as string[] };
   });
 
   // Lepas tautan: titik xrf_measurements ditandai excluded, pembacaan alat kembali ke daftar.

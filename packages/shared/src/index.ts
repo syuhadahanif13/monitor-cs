@@ -56,6 +56,7 @@ export const STATUS_LABEL: Record<TxStatus, string> = {
 /** Transactions that already have a nota (BAST signed). */
 export const hasNota = (s: TxStatus) => s === 'menunggu_validasi' || s === 'menunggu_pembayaran' || s === 'dibayar' || s === 'lunas';
 
+/** Minimum XRF points per phase (XRF 1 for jewellery); CS may shoot more, the test ends when CS presses Selesai. */
 export const XRF_POINTS: Record<Phase, number> = { awal: 3, validasi: 2 };
 
 export const SUMBER_OPTIONS = ['Sudah pernah', 'Kebetulan lewat', 'Dari keluarga/teman', 'BPRS', 'Instagram', 'TikTok', 'Google Maps', 'Lainnya'];
@@ -191,7 +192,13 @@ export interface AirReading {
  * Which single measurement CS chose as the kadar for the price of one item in one phase:
  * one XRF point, one water-scale reading, or (null = default) the average of the XRF points.
  */
-export type AcuanPilihan = { sumber: 'xrf'; id: string } | { sumber: 'air'; id: string } | { sumber: 'rata' } | null;
+export type AcuanPilihan =
+  | { sumber: 'xrf'; id: string }
+  | { sumber: 'air'; id: string }
+  | { sumber: 'rata' }
+  /** Kadar typed by CS in the options row, e.g. one karat lower than the XRF reading when silver is high. */
+  | { sumber: 'ketik'; kadar: number; alasan: string | null }
+  | null;
 
 /** Density of water at ~25 °C, used when the density is computed from the two weights. */
 export const RHO_AIR = 0.997;
@@ -452,9 +459,18 @@ export function avg(nums: number[]): number | null {
   return nums.reduce((a, b) => a + b, 0) / nums.length;
 }
 
-/** Au average of the XRF points for one phase, rounded to 2 decimals. */
+/**
+ * The XRF points the average is taken over. Stages are never mixed: once the piece was taken apart only the points
+ * of XRF 2 (after taking it apart) count, before that the points of XRF 1.
+ */
+export function xrfUntukRata(p: PhaseData): XrfPoint[] {
+  const setelah = p.xrf.filter((x) => x.setelahBongkar);
+  return setelah.length ? setelah : p.xrf;
+}
+
+/** Au average of the XRF points for one phase (one stage only, see xrfUntukRata), rounded to 2 decimals. */
 export function kadar(p: PhaseData): number | null {
-  const v = avg(p.xrf.map((x) => x.au));
+  const v = avg(xrfUntukRata(p).map((x) => x.au));
   return v == null ? null : Math.round(v * 100) / 100;
 }
 
@@ -530,7 +546,46 @@ export function kadarAcuan(p: PhaseData): number | null {
   const a = p.acuan;
   if (!a || a.sumber === 'rata') return kadar(p);
   if (a.sumber === 'xrf') return p.xrf.find((x) => x.id === a.id)?.au ?? null;
+  if (a.sumber === 'ketik') return a.kadar;
   return p.airs?.find((x) => x.id === a.id)?.kadar ?? null;
+}
+
+/**
+ * One karat lower than a kadar (high silver content): the lowest kadar of the band below, rounded up to 2 decimals so
+ * that the karat, the SNI code and the price class all land in that band. null when there is no band below.
+ */
+export function turunSatuKarat(kadarPct: number | null | undefined): number | null {
+  const n = karat(kadarPct ?? null);
+  if (n == null || n <= 1) return null;
+  return Math.ceil((((n - 1) * 100) / 24) * 100) / 100;
+}
+
+/**
+ * The single XRF test point shown to the customer (report, nota): the point CS chose; otherwise the last point after
+ * the piece was taken apart; otherwise the point closest to the kadar that counts.
+ */
+export function titikUtama(p: PhaseData): XrfPoint | null {
+  if (!p.xrf.length) return null;
+  const a = p.acuan;
+  if (a?.sumber === 'xrf') {
+    const x = p.xrf.find((x) => x.id === a.id);
+    if (x) return x;
+  }
+  const setelah = xrfSetelahBongkar(p);
+  if (setelah.length) return setelah[setelah.length - 1];
+  const k = kadarAcuan(p);
+  if (k == null) return p.xrf[p.xrf.length - 1];
+  return p.xrf.reduce((best, x) => (Math.abs(x.au - k) < Math.abs(best.au - k) ? x : best));
+}
+
+/**
+ * The XRF point the customer may see (report, nota): only once CS settled the kadar (chose a point, a reading, the
+ * average or typed a result) or the item is done; before that the customer sees no test point at all.
+ */
+export function titikTampil(item: Item): XrfPoint | null {
+  const p = finalPhase(item);
+  const phase: Phase = p === item.validasi ? 'validasi' : 'awal';
+  return p.acuan != null || itemSelesai(p, phase, item.jenis) ? titikUtama(p) : null;
 }
 
 /** Karat of the chosen measurement: the karat CS typed from the water scale's display, else from the kadar. */
@@ -558,6 +613,7 @@ export const wajibAir = (jenis: string | null | undefined) => !!jenis && JENIS_W
  */
 export const JENIS_BONGKAR: readonly string[] = ['Perhiasan'];
 export const perluBongkar = (jenis: string | null | undefined, phase: Phase) => phase === 'awal' && !!jenis && JENIS_BONGKAR.includes(jenis);
+/** Minimum XRF 2 points (after taking the piece apart); more are allowed. */
 export const XRF_SETELAH_BONGKAR = 1;
 export const xrfSebelumBongkar = (p: PhaseData) => p.xrf.filter((x) => !x.setelahBongkar);
 export const xrfSetelahBongkar = (p: PhaseData) => p.xrf.filter((x) => x.setelahBongkar);
@@ -591,11 +647,20 @@ export function itemSelesai(p: PhaseData, phase: Phase, jenis?: string): boolean
 /** Short label of the chosen measurement, e.g. "XRF titik 2", "Timbangan air #1", "Rata-rata XRF (3 titik)". */
 export function labelAcuan(p: PhaseData): string {
   const a = p.acuan;
-  if (!a || a.sumber === 'rata') return p.xrf.length ? `Rata-rata XRF (${p.xrf.length} titik)` : 'Rata-rata XRF';
-  if (a.sumber === 'xrf') {
-    const i = p.xrf.findIndex((x) => x.id === a.id);
-    return i >= 0 ? `XRF titik ${i + 1}` : 'XRF (titik dihapus — pilih ulang)';
+  if (!a || a.sumber === 'rata') {
+    const n = xrfUntukRata(p).length;
+    const tahap2 = p.xrf.some((x) => x.setelahBongkar);
+    return n ? `Rata-rata ${tahap2 ? 'XRF 2' : 'XRF'} (${n} titik)` : 'Rata-rata XRF';
   }
+  if (a.sumber === 'xrf') {
+    const x = p.xrf.find((x) => x.id === a.id);
+    if (!x) return 'XRF (titik dihapus — pilih ulang)';
+    // numbered within its stage, as on the console's options row
+    const tahap = p.xrf.filter((y) => !!y.setelahBongkar === !!x.setelahBongkar);
+    const no = tahap.indexOf(x) + 1;
+    return x.setelahBongkar ? `XRF 2 titik ${no}` : p.xrf.some((y) => y.setelahBongkar) ? `XRF 1 titik ${no}` : `XRF titik ${no}`;
+  }
+  if (a.sumber === 'ketik') return `Diketik petugas${a.alasan ? ` (${a.alasan})` : ''}`;
   const i = (p.airs ?? []).findIndex((x) => x.id === a.id);
   return i >= 0 ? `Timbangan air #${i + 1}` : 'Timbangan air (dihapus — pilih ulang)';
 }
@@ -806,6 +871,9 @@ function waMessageCek(tx: Transaction, origin: string): string {
   ].join('\n');
 }
 
+/** The XRF report as a PDF file (what WhatsApp sends): `reportUrl` is the web page, /laporan/<slug>. */
+export const laporanPdfUrl = (reportUrl: string) => `/api/public${reportUrl}/pdf`;
+
 /** WhatsApp message with the customer's documents. `origin` = public web URL. */
 export function waMessage(tx: Transaction, origin: string): string {
   if (tx.jenis === 'cek') return waMessageCek(tx, origin);
@@ -821,7 +889,7 @@ export function waMessage(tx: Transaction, origin: string): string {
   if (!beli && tx.status === 'lunas')
     lines.push(tx.bank ? `Dana telah ditransfer ke rekening ${tx.bank.bank} ${maskNorek(tx.bank.norek)} a.n. ${tx.bank.atasNama}.` : 'Dana telah dibayarkan tunai di counter.');
   if (tx.notaUrl) lines.push('', `${beli ? 'Nota' : 'Nota pembelian'}: ${origin}${tx.notaUrl}`);
-  for (const it of tx.items) if (it.reportUrl) lines.push(`Laporan uji XRF item ${it.no} (${it.nama}): ${origin}${it.reportUrl}`);
+  for (const it of tx.items) if (it.reportUrl) lines.push(`Laporan uji XRF item ${it.no} (${it.nama}), PDF: ${origin}${laporanPdfUrl(it.reportUrl)}`);
   // the signed letters too (ownership statement, sale agreement, purchase letter)
   for (const d of tx.documents ?? []) lines.push(`${DOC_SHORT[d.kind]} ${d.no}: ${d.url.startsWith('/') ? origin + d.url : d.url}`);
   lines.push('', 'Simpan pesan ini sebagai bukti transaksi.');
@@ -899,7 +967,7 @@ export function waTautan(tx: Transaction, origin: string): string {
   const abs = (u: string) => (u.startsWith('/') ? origin + u : u);
   const utama = tx.jenis === 'cek' ? `Hasil lengkap: ${origin}${tx.hasilUrl ?? ''}` : `Nota: ${tx.notaUrl ? origin + tx.notaUrl : origin}`;
   const lain = [
-    ...tx.items.filter((it) => it.reportUrl).map((it) => `Laporan uji XRF item ${it.no}: ${abs(it.reportUrl!)}`),
+    ...tx.items.filter((it) => it.reportUrl).map((it) => `Laporan uji XRF item ${it.no} (PDF): ${abs(laporanPdfUrl(it.reportUrl!))}`),
     ...(tx.documents ?? []).map((d) => `${DOC_SHORT[d.kind]} ${d.no}: ${abs(d.url)}`),
   ];
   const ada = [utama];

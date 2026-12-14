@@ -9,7 +9,7 @@ export const XRF_INSTRUMENT = {
   alat: 'LANscientific XRF',
   software: 'PEDX',
   catatan:
-    'XRF mengukur kadar di permukaan pada titik yang ditembak; karena itu beberapa titik diuji dan kadar laporan adalah rata-rata seluruh titik.',
+    'XRF mengukur kadar di permukaan pada titik yang ditembak. Kadar pada laporan ini adalah hasil akhir yang ditetapkan penguji.',
 };
 
 // Full logo (REI mark + "RAJA EMAS INDONESIA" on one line, light gold for dark backgrounds). Kept in the S3 bucket

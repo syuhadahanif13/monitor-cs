@@ -90,7 +90,7 @@ test('pesan WhatsApp memuat link setiap dokumen, bukan hanya nota', async () => 
   const v = waPesan('dana_terkirim', tx, 'https://contoh.id').params[4];
   assert.equal(
     v,
-    'Nota: https://contoh.id/nota/a · Laporan uji XRF item 1: https://contoh.id/laporan/1 · Laporan uji XRF item 2: https://contoh.id/laporan/2 · ' +
+    'Nota: https://contoh.id/nota/a · Laporan uji XRF item 1 (PDF): https://contoh.id/api/public/laporan/1/pdf · Laporan uji XRF item 2 (PDF): https://contoh.id/api/public/laporan/2/pdf · ' +
       'Surat kepemilikan SKK/2026/00001: https://contoh.id/dokumen/k · Surat persetujuan SPT/2026/00001: https://contoh.id/dokumen/p',
   );
   assert.match(waPesan('hasil_cek', { ...tx, jenis: 'cek', documents: [] }, 'https://contoh.id').params[4], /^Hasil lengkap: https:\/\/contoh\.id\/hasil\/a · Laporan uji XRF item 1/);

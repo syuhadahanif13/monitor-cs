@@ -1332,7 +1332,10 @@ function ActiveTx({
 }) {
   const phase: Phase = tx.step === 'validasi' ? 'validasi' : 'awal';
   const [sel, setSel] = useState<string | null>(null);
-  const selesai = (it: Transaction['items'][number]) => itemSelesai(it[phase], phase, it.jenis);
+  // An item whose XRF test is still running is not done yet: CS may shoot more points than the minimum and
+  // presses Selesai when the test is complete.
+  const xrfJalanItem = live.xrfProcessing?.itemId ?? null;
+  const selesai = (it: Transaction['items'][number]) => itemSelesai(it[phase], phase, it.jenis) && xrfJalanItem !== it.id;
   // Without a choice by CS: the first item that is not done yet.
   const item = useMemo(() => tx.items.find((i) => i.id === sel) ?? tx.items.find((i) => !selesai(i)) ?? tx.items[0] ?? null, [tx, sel, phase]);
   // When the item being checked becomes done, move on to the next unfinished one (after it, then from the
@@ -1351,7 +1354,7 @@ function ActiveTx({
       } else setAutoNote(`✓ Item ${cur.no} selesai — semua ${tx.items.length} item sudah diperiksa`);
     }
     prevDone.current = Object.fromEntries(tx.items.map((i) => [i.id, selesai(i)]));
-  }, [tx, phase]);
+  }, [tx, phase, xrfJalanItem]);
   useEffect(() => {
     prevItem.current = item?.id ?? null;
   }, [item?.id]);
@@ -1474,6 +1477,7 @@ function ActiveTx({
               tx={tx}
               item={item}
               phase={phase}
+              xrfJalan={live.xrfProcessing?.itemId === item.id}
               onItem={setSel}
               foto={<GoldPhoto itemId={item.id} phase={phase} saved={p.foto} live={live} run={run} />}
               berat={
@@ -1593,6 +1597,7 @@ function TahapPeriksa({
   tx,
   item,
   phase,
+  xrfJalan,
   onItem,
   foto,
   berat,
@@ -1603,6 +1608,8 @@ function TahapPeriksa({
   tx: Transaction;
   item: Item;
   phase: Phase;
+  /** the XRF test of this item is running: its stage is not done yet, however many points are in */
+  xrfJalan: boolean;
   onItem: (id: string) => void;
   foto: ReactNode;
   berat: ReactNode;
@@ -1618,9 +1625,9 @@ function TahapPeriksa({
   const done: Record<Tahap, boolean> = {
     foto: !!p.foto,
     berat: p.berat != null,
-    xrf: xrf1 >= XRF_POINTS[phase],
+    xrf: xrf1 >= XRF_POINTS[phase] && !(xrfJalan && !bongkarSetuju(p)),
     bongkar: bongkarSetuju(p),
-    xrf2: xrfSetelahBongkar(p).length >= XRF_SETELAH_BONGKAR,
+    xrf2: xrfSetelahBongkar(p).length >= XRF_SETELAH_BONGKAR && !xrfJalan,
     air: (bongkar ? airSetelahBongkar(p) : p.airs ?? []).length > 0,
   };
   const urutan: Tahap[] = bongkar ? ['foto', 'berat', 'xrf', 'bongkar', 'xrf2', 'air'] : ['foto', 'berat', 'xrf', 'air'];
@@ -1646,9 +1653,9 @@ function TahapPeriksa({
   const sub: Record<Tahap, string> = {
     foto: `Barang ${item.no}`,
     berat: beratSub,
-    xrf: `${xrf1}/${XRF_POINTS[phase]} titik`,
+    xrf: `${xrf1} titik · min. ${XRF_POINTS[phase]}`,
     bongkar: p.bongkar?.status === 'setuju' ? 'disetujui pelanggan' : done.xrf ? 'menunggu jawaban pelanggan di tablet' : 'setelah uji XRF 1',
-    xrf2: `${xrfSetelahBongkar(p).length}/${XRF_SETELAH_BONGKAR} titik`,
+    xrf2: `${xrfSetelahBongkar(p).length} titik · min. ${XRF_SETELAH_BONGKAR}`,
     air: wajib && !done.air ? `wajib · ${item.jenis} barang solid` : `${(bongkar ? airSetelahBongkar(p) : p.airs ?? []).length} pengukuran`,
   };
   const panelBongkar = (
@@ -1663,7 +1670,9 @@ function TahapPeriksa({
           transaksi otomatis tercatat tidak jadi.
         </p>
       ) : (
-        <p className="muted">Persetujuan bongkar ditanyakan di tablet pelanggan setelah uji XRF 1 selesai ({XRF_POINTS[phase]} titik).</p>
+        <p className="muted">
+          Persetujuan bongkar ditanyakan di tablet pelanggan setelah uji XRF 1 selesai: minimal {XRF_POINTS[phase]} titik, lalu tekan ■ Selesai.
+        </p>
       )}
     </div>
   );
@@ -2323,6 +2332,20 @@ function XrfUpload({
           </button>
         )}
       </div>
+      {running && (
+        <p className="muted xrf-run-catatan">
+          {(() => {
+            const bk = perluBongkar(item.jenis, phase);
+            const tahap2 = bk && bongkarSetuju(p);
+            const n = bk ? (tahap2 ? xrfSetelahBongkar(p).length : xrfSebelumBongkar(p).length) : p.xrf.length;
+            const min = tahap2 ? XRF_SETELAH_BONGKAR : XRF_POINTS[phase];
+            const nama = bk ? (tahap2 ? 'XRF 2' : 'XRF 1') : 'XRF';
+            return n >= min
+              ? `${nama}: ${n} titik, minimal sudah terpenuhi. Tembak titik tambahan bila perlu, lalu tekan ■ Selesai${bk && !tahap2 ? ' — tablet pelanggan baru menanyakan persetujuan bongkar setelah itu' : ''}.`
+              : `${nama}: ${n} dari minimal ${min} titik. Boleh lebih dari ${min} titik.`;
+          })()}
+        </p>
+      )}
       {/* PDF PEDX: optional fallback when the analyzer is not connected */}
       <div className="xrf-pdf-opt">
         <button type="button" className="btn ghost sm" disabled={busy} onClick={() => ref.current?.click()}>

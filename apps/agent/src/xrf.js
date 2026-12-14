@@ -172,6 +172,8 @@ export class XrfPuller {
     this.lastStat = null;
     this.timer = null;
     this.tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rajaemas-xrf-'));
+    /** Readings sent without their camera picture (the analyzer was still writing it): readingNo → reading. */
+    this.tanpaFoto = new Map();
   }
 
   start() {
@@ -242,6 +244,7 @@ export class XrfPuller {
     const base = await this.resolveBase(serial);
     const dbPath = `${base}/basedata/sample.dat`;
     const sig = await this.remoteSig(serial, dbPath);
+    await this.ulangFoto(serial, base);
     if (sig && sig === this.lastStat) {
       this.status = { ...this.status, ok: true, state: 'Terhubung' };
       return;
@@ -281,16 +284,9 @@ export class XrfPuller {
     } else fresh = all.filter((r) => r.readingNo > last);
 
     for (const r of fresh) {
-      let photo;
-      const pic = path.join(this.tmp, 'pic.png');
-      try {
-        fs.rmSync(pic, { force: true });
-        await adb(['-s', serial, 'pull', `${base}/sample_data/pic/#${r.readingNo}.png`, pic]);
-        photo = fs.readFileSync(pic).toString('base64');
-      } catch {
-        /* no photo for this reading */
-      }
+      const photo = await this.pullFoto(serial, base, r.readingNo);
       await this.upload(r, photo);
+      if (!photo) this.tanpaFoto.set(r.readingNo, r);
       state[key] = r.readingNo;
       this.saveState(state);
       this.status.sent++;
@@ -298,6 +294,37 @@ export class XrfPuller {
     }
     this.lastStat = stat;
     this.status = { ...this.status, ok: true, state: 'Terhubung', lastReading: state[key] ?? null, serial: sn };
+  }
+
+  /** The camera picture of one reading (pic/#N.png) as base64, or undefined when the analyzer has none (yet). */
+  async pullFoto(serial, base, no) {
+    const pic = path.join(this.tmp, 'pic.png');
+    try {
+      fs.rmSync(pic, { force: true });
+      await adb(['-s', serial, 'pull', `${base}/sample_data/pic/#${no}.png`, pic]);
+      const buf = fs.readFileSync(pic);
+      return buf.length > 0 ? buf.toString('base64') : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * The analyzer writes the picture a moment after the result: try again for readings sent without one, for up to
+   * 15 minutes. The server keeps the reading it has and only adds the picture.
+   */
+  async ulangFoto(serial, base) {
+    for (const [no, r] of this.tanpaFoto) {
+      if (Date.now() - r.timestamp > 15 * 60_000) {
+        this.tanpaFoto.delete(no);
+        continue;
+      }
+      const photo = await this.pullFoto(serial, base, no);
+      if (!photo) continue;
+      await this.upload(r, photo);
+      this.tanpaFoto.delete(no);
+      this.log.info(`[xrf] foto hasil #${no} menyusul terkirim`);
+    }
   }
 
   async upload(reading, photo) {

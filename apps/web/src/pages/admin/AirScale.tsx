@@ -4,7 +4,7 @@
 // visible the whole time, the last AI reading stays after saving, and a saved result also shows on the customer tablet.
 // Each recorded result can be chosen as the kadar for the price (AcuanPicker).
 import { useEffect, useRef, useState } from 'react';
-import { kadar, kadarAcuan, karat, karatAcuan, labelAcuan, perluPilihKadar, persen, type AirReading, type Item, type Phase, type ScaleRoi } from '@rajaemas/shared';
+import { kadar, kadarAcuan, karat, karatAcuan, labelAcuan, perluBongkar, perluPilihKadar, persen, turunSatuKarat, type AirReading, type Item, type Phase, type ScaleRoi } from '@rajaemas/shared';
 import { api, fmtTime, type CounterLive } from '../../api';
 import { LiveImg, RunClock } from '../../components/ui';
 import { tandaiDicatat, useBacaOtomatis } from './airAuto';
@@ -282,26 +282,48 @@ export function AcuanPicker({ item, phase, run, locked, cek }: { item: Item; pha
   const pick = (body: object) => run(() => api(`/api/items/${item.id}/acuan`, { body: { phase, ...body } }), `Pengukuran untuk ${cek ? 'hasil' : 'harga'} dipilih`);
   const k = kadarAcuan(p);
   const perlu = !locked && perluPilihKadar(p);
-  const opts: { key: string; label: string; sub: string; value: number | null; karat?: number | null; on: boolean; body: object }[] = [
-    { key: 'rata', label: 'Rata-rata XRF', sub: `${p.xrf.length} titik`, value: kadar(p), on: a ? a.sumber === 'rata' : !perlu, body: { sumber: 'rata' } },
-    ...p.xrf.map((x, i) => ({
-      key: x.id,
-      label: `XRF titik ${i + 1}`,
-      sub: new Date(x.measuredAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
-      value: x.au,
-      on: a?.sumber === 'xrf' && a.id === x.id,
-      body: { sumber: 'xrf', id: x.id },
-    })),
-    ...(p.airs ?? []).map((x, i) => ({
-      key: x.id,
-      label: `Timbangan air #${i + 1}`,
-      sub: x.sumber === 'manual' ? 'diisi CS' : x.sumber === 'kamera' ? 'dibaca AI' : 'RS232',
-      value: x.kadar,
-      karat: karatAir(x),
-      on: a?.sumber === 'air' && a.id === x.id,
-      body: { sumber: 'air', id: x.id },
-    })),
-  ];
+  // Jewellery is tested twice: XRF 1 on the whole piece, XRF 2 after it was taken apart. Each stage gets its own
+  // heading and numbering, so CS sees which reading comes from where.
+  const bongkar = perluBongkar(item.jenis, phase) || p.xrf.some((x) => x.setelahBongkar) || !!p.airs?.some((x) => x.setelahBongkar);
+  const jam = (iso: string) => new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  type Opt = { key: string; label: string; sub: string; value: number | null; karat?: number | null; on: boolean; body: object; foto?: string | null; tahap?: 2 };
+  const xrfOpt = (x: Item['awal']['xrf'][number], i: number, tahap: 1 | 2): Opt => ({
+    key: x.id,
+    label: bongkar ? `XRF ${tahap} · titik ${i + 1}` : `XRF titik ${i + 1}`,
+    sub: bongkar ? `${tahap === 2 ? 'setelah' : 'sebelum'} dibongkar · ${jam(x.measuredAt)}` : jam(x.measuredAt),
+    value: x.au,
+    on: a?.sumber === 'xrf' && a.id === x.id,
+    body: { sumber: 'xrf', id: x.id },
+    foto: x.fotoUrl,
+    ...(tahap === 2 ? { tahap: 2 as const } : {}),
+  });
+  const tahap1 = p.xrf.filter((x) => !x.setelahBongkar);
+  const tahap2 = p.xrf.filter((x) => x.setelahBongkar);
+  const rata: Opt = {
+    key: 'rata',
+    label: bongkar && tahap2.length ? 'Rata-rata XRF 2' : 'Rata-rata XRF',
+    sub: bongkar ? `${(tahap2.length ? tahap2 : tahap1).length} titik ${tahap2.length ? 'setelah' : 'sebelum'} dibongkar` : `${p.xrf.length} titik`,
+    value: kadar(p),
+    on: a ? a.sumber === 'rata' : !perlu,
+    body: { sumber: 'rata' },
+  };
+  const air: Opt[] = (p.airs ?? []).map((x, i) => ({
+    key: x.id,
+    label: `Timbangan air #${i + 1}`,
+    sub: (x.sumber === 'manual' ? 'diisi CS' : x.sumber === 'kamera' ? 'dibaca AI' : 'RS232') + (bongkar && x.setelahBongkar ? ' · setelah dibongkar' : ''),
+    value: x.kadar,
+    karat: karatAir(x),
+    on: a?.sumber === 'air' && a.id === x.id,
+    body: { sumber: 'air', id: x.id },
+  }));
+  const grup: { judul?: string; opts: Opt[] }[] = bongkar
+    ? [
+        { opts: [rata] },
+        { judul: 'XRF 1 · sebelum dibongkar', opts: tahap1.map((x, i) => xrfOpt(x, i, 1)) },
+        { judul: 'XRF 2 · setelah dibongkar', opts: tahap2.map((x, i) => xrfOpt(x, i, 2)) },
+        { judul: 'Timbangan air', opts: air },
+      ].filter((g) => g.opts.length)
+    : [{ opts: [rata, ...tahap1.map((x, i) => xrfOpt(x, i, 1)), ...air] }];
   return (
     <div className={`card acuan-card ${perlu ? 'perlu' : ''}`}>
       <header>
@@ -319,21 +341,119 @@ export function AcuanPicker({ item, phase, run, locked, cek }: { item: Item; pha
         </small>
       </header>
       <div className="body acuan-opts">
-        {opts.map((o) => (
-          <button key={o.key} type="button" className={`acuan-opt ${o.on ? 'on' : ''}`} disabled={locked || o.value == null} onClick={() => !o.on && pick(o.body)}>
-            <span className="acuan-radio" aria-hidden />
-            <span>
-              <b>{o.label}</b>
-              <small>{o.sub}</small>
-            </span>
-            <b className="acuan-val">
-              {o.value != null ? persen(o.value) : '–'}
-              {o.value != null && <small>{teks(o.karat ?? karat(o.value)!)}K</small>}
-            </b>
-          </button>
+        {grup.map((g, gi) => (
+          <div key={gi} style={{ display: 'contents' }}>
+            {g.judul && <div className="acuan-grup">{g.judul}</div>}
+            {g.opts.map((o) => (
+              <button
+                key={o.key}
+                type="button"
+                className={`acuan-opt ${o.on ? 'on' : ''} ${o.tahap === 2 ? 'tahap2' : ''}`}
+                disabled={locked || o.value == null}
+                onClick={() => !o.on && pick(o.body)}
+              >
+                <span className="acuan-radio" aria-hidden />
+                <span>
+                  <b>{o.label}</b>
+                  <small>{o.sub}</small>
+                </span>
+                {o.foto !== undefined &&
+                  (o.foto ? (
+                    <a className="acuan-foto" href={o.foto} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} title="Gambar tembakan XRF">
+                      <img src={o.foto} alt="Gambar tembakan XRF" loading="lazy" />
+                    </a>
+                  ) : (
+                    <span className="acuan-foto kosong" title="Gambar tembakan belum diterima dari alat">
+                      tanpa foto
+                    </span>
+                  ))}
+                <b className="acuan-val">
+                  {o.value != null ? persen(o.value) : '–'}
+                  {o.value != null && <small>{teks(o.karat ?? karat(o.value)!)}K</small>}
+                </b>
+              </button>
+            ))}
+          </div>
         ))}
+        {bongkar && <div className="acuan-grup">Hasil diketik petugas</div>}
+        <KetikHasil p={p} locked={locked} pick={pick} />
         {locked && <div className="muted" style={{ fontSize: 12 }}>Terkunci — fase ini sudah disetujui pelanggan.</div>}
       </div>
+    </div>
+  );
+}
+
+const ALASAN_PERAK = 'Kadar perak tinggi, turun 1 karat';
+
+/**
+ * Last option of the row: CS types the test result (kadar %), e.g. one karat lower than the XRF reading when the
+ * silver content is high. The customer only sees this final result.
+ */
+function KetikHasil({ p, locked, pick }: { p: Item['awal']; locked: boolean; pick: (body: object) => void }) {
+  const a = p.acuan;
+  const on = a?.sumber === 'ketik';
+  const [buka, setBuka] = useState(false);
+  const [nilai, setNilai] = useState(on ? teks(a.kadar) : '');
+  const [alasan, setAlasan] = useState(on ? (a.alasan ?? '') : '');
+  const ada = p.xrf.length > 0 || !!p.airs?.length;
+  // one karat below the measured result (the chosen point/reading, else the XRF average)
+  const dasar = on ? (a.alasan === ALASAN_PERAK ? null : a.kadar) : (kadarAcuan(p) ?? kadar(p));
+  const turun = turunSatuKarat(dasar);
+  const v = num(nilai);
+  const valid = v != null && Number.isFinite(v) && v > 0 && v <= 100;
+  if (!buka)
+    return (
+      <button type="button" className={`acuan-opt ${on ? 'on' : ''}`} disabled={locked || !ada} onClick={() => setBuka(true)}>
+        <span className="acuan-radio" aria-hidden />
+        <span>
+          <b>Ketik hasil uji</b>
+          <small>{on ? (a.alasan ?? 'diketik petugas') : 'mis. turun 1 karat (perak tinggi)'}</small>
+        </span>
+        <b className="acuan-val">
+          {on ? persen(a.kadar) : '✎'}
+          {on && <small>{teks(karat(a.kadar)!)}K</small>}
+        </b>
+      </button>
+    );
+  return (
+    <div className={`acuan-opt acuan-ketik ${on ? 'on' : ''}`}>
+      <span className="acuan-radio" aria-hidden />
+      <span>
+        <b>Ketik hasil uji</b>
+        <span className="acuan-ketik-isi">
+          <input inputMode="decimal" placeholder="Kadar %" value={nilai} onChange={(e) => setNilai(e.target.value)} aria-label="Kadar hasil uji (%)" />
+          <small>{valid ? `${teks(karat(v)!)}K` : ''}</small>
+        </span>
+        {turun != null && (
+          <button
+            type="button"
+            className="btn ghost sm"
+            onClick={() => {
+              setNilai(teks(turun));
+              setAlasan(ALASAN_PERAK);
+            }}
+          >
+            Turun 1 karat → {teks(karat(turun)!)}K ({persen(turun)})
+          </button>
+        )}
+        <input placeholder="Alasan (opsional)" value={alasan} maxLength={120} onChange={(e) => setAlasan(e.target.value)} aria-label="Alasan" />
+        <span className="acuan-ketik-tombol">
+          <button type="button" className="btn ghost sm" onClick={() => setBuka(false)}>
+            Batal
+          </button>
+          <button
+            type="button"
+            className="btn sm"
+            disabled={locked || !valid}
+            onClick={() => {
+              pick({ sumber: 'ketik', kadar: v, alasan: alasan.trim() || null });
+              setBuka(false);
+            }}
+          >
+            Pakai
+          </button>
+        </span>
+      </span>
     </div>
   );
 }

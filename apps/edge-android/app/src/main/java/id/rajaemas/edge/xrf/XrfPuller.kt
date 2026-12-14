@@ -44,6 +44,8 @@ class XrfPuller(
     private var job: Job? = null
     private var status = XrfStatus()
     private var lastStat: Pair<Long, Long>? = null
+    /** Readings sent without their camera picture (the analyzer was still writing it): readingNo → reading. */
+    private val tanpaFoto = mutableMapOf<Int, JSONObject>()
 
     fun start(scope: CoroutineScope, cfg: EdgeConfig) {
         stop()
@@ -114,6 +116,16 @@ class XrfPuller(
             sync.use {
                 val (mode, size, mtime) = sync.stat(dbPath)
                 if (mode == 0) throw IllegalStateException("File hasil ukur tidak ditemukan di alat ($dbPath)")
+                // The analyzer writes the picture a moment after the result: try again for readings sent without
+                // one, for up to 15 minutes. The server keeps the reading it has and only adds the picture.
+                val iter = tanpaFoto.entries.iterator()
+                while (iter.hasNext()) {
+                    val (no, r) = iter.next()
+                    if (System.currentTimeMillis() - r.optLong("timestamp") > 15 * 60_000L) { iter.remove(); continue }
+                    val photo = pullFoto(sync, base, no) ?: continue
+                    upload(cfg, r, photo)
+                    iter.remove()
+                }
                 if (lastStat == size to mtime) {
                     set(status.copy(ok = true, state = "Terhubung"))
                     return
@@ -135,12 +147,9 @@ class XrfPuller(
                 var sent = status.sent
                 for (r in fresh) {
                     val no = r.optInt("readingNo")
-                    val photo = runCatching {
-                        val f = File(ctx.cacheDir, "truex_pic.png")
-                        sync.pull("$base/sample_data/pic/#$no.png", f)
-                        toJpeg(f)
-                    }.getOrNull()
+                    val photo = pullFoto(sync, base, no)
                     upload(cfg, r, photo)
+                    if (photo == null) tanpaFoto[no] = r
                     prefs.edit().putInt("last_$serial", no).apply()
                     sent++
                     set(XrfStatus(ok = true, state = "Terhubung", serial = serial, lastReading = no, sent = sent))
@@ -151,6 +160,14 @@ class XrfPuller(
             }
         }
     }
+
+    /** The camera picture of one reading (pic/#N.png) as base64 JPEG, or null when the analyzer has none (yet). */
+    private fun pullFoto(sync: AdbConnection.Sync, base: String, no: Int): String? = runCatching {
+        val f = File(ctx.cacheDir, "truex_pic.png")
+        f.delete()
+        sync.pull("$base/sample_data/pic/#$no.png", f)
+        toJpeg(f)
+    }.getOrNull()
 
     private fun toJpeg(f: File): String? {
         val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return null

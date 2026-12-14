@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { XRF_POINTS, kadar, kadarAcuan, karat, karatAcuan, persen, rupiah, type Item, type Phase, type TimelineEntry } from '@rajaemas/shared';
+import { XRF_POINTS, itemSelesai, kadarAcuan, karat, karatAcuan, persen, rupiah, type Item, type Phase, type TimelineEntry } from '@rajaemas/shared';
 import { fmtTime, type FrameFeed } from '../api';
 import { SedangDiperiksa, UjiProgress } from './ui';
 
 export const ELEMENT_NAMES: Record<string, string> = { Au: 'Emas', Ag: 'Perak', Cu: 'Tembaga', Zn: 'Seng', Ni: 'Nikel', Pd: 'Paladium', Pt: 'Platina', Cd: 'Kadmium', Fe: 'Besi' };
-const ELEMENT_COLORS: Record<string, string> = { Au: '#D4AF37', Ag: '#a9b1bb', Cu: '#c46a3a', Zn: '#7f8fa6' };
+export const ELEMENT_COLORS: Record<string, string> = { Au: '#D4AF37', Ag: '#a9b1bb', Cu: '#c46a3a', Zn: '#7f8fa6' };
 
 /**
- * Customer view of the XRF test. The staff uploads the machine's PDF; the
- * customer only sees the machine analysing and each test point appearing.
+ * Customer view of the XRF test. The customer sees the machine at work and how many points are done, never the
+ * reading of each point: only the final result CS settled on (the chosen point, the average, or a typed kadar).
  */
 export function XrfReveal({ item, phase, processing, since, cek }: { item: Item | null; phase: Phase; processing: boolean; /** when CS pressed Mulai uji XRF */ since?: string; cek?: boolean }) {
   const points = item?.[phase].xrf ?? [];
   const need = XRF_POINTS[phase];
-  // Reveal new points one by one so the result feels like it comes off the machine.
+  // Count new points up one by one so the result feels like it comes off the machine.
   const [shown, setShown] = useState(points.length);
   const itemRef = useRef(item?.id);
   useEffect(() => {
@@ -29,35 +29,25 @@ export function XrfReveal({ item, phase, processing, since, cek }: { item: Item 
     }
   }, [points.length, shown, item?.id]);
 
-  const visible = points.slice(0, shown);
-  const done = visible.length >= need && visible.length === points.length;
-  const k = done && item ? kadar(item[phase]) : null;
   const analysing = processing || shown < points.length;
-  const acuan = item?.[phase].acuan;
-  // Kadar typed by CS = the water scale (the only manual kadar): the customer sees that kadar only, no XRF detail.
-  if (item && acuan?.sumber === 'air') {
-    const ka = kadarAcuan(item[phase]);
-    return (
-      <div className="xrf-reveal">
-        <div className="xrf-result">
-          Kadar dari timbangan air: <b>{ka != null ? persen(ka) : '–'}</b> {ka != null && <span className="karat">{karatAcuan(item[phase])?.toLocaleString('id-ID')}K</span>}
-        </div>
-      </div>
-    );
-  }
-
-  const chosenXrf = acuan?.sumber === 'xrf' ? acuan.id : null;
+  const p = item?.[phase];
+  // the final result: CS chose a measurement, or the item is done (the XRF average counts by itself)
+  const final = !!item && !!p && !analysing && (p.acuan != null || itemSelesai(p, phase, item.jenis));
+  const ka = final ? kadarAcuan(p!) : null;
+  const sumberAir = p?.acuan?.sumber === 'air';
 
   return (
     <div className="xrf-reveal">
-      <div className="points" style={{ marginBottom: 14 }}>
-        {Array.from({ length: Math.max(need, points.length) }).map((_, i) => (
-          <span key={i} style={{ display: 'contents' }}>
-            {i > 0 && <span className="bar" />}
-            <span className={`pt ${i < visible.length ? 'done' : ''} ${analysing && i === visible.length ? 'pulse' : ''}`}>{i + 1}</span>
-          </span>
-        ))}
-      </div>
+      {!sumberAir && (
+        <div className="points" style={{ marginBottom: 14 }}>
+          {Array.from({ length: Math.max(need, points.length) }).map((_, i) => (
+            <span key={i} style={{ display: 'contents' }}>
+              {i > 0 && <span className="bar" />}
+              <span className={`pt ${i < shown ? 'done' : ''} ${analysing && i === shown ? 'pulse' : ''}`}>{i + 1}</span>
+            </span>
+          ))}
+        </div>
+      )}
       {processing ? (
         <UjiProgress
           tema="xrf"
@@ -65,7 +55,7 @@ export function XrfReveal({ item, phase, processing, since, cek }: { item: Item 
           since={since}
           durasi={25}
           tahap={['Menyiapkan sinar-X', 'Menembak titik uji', 'Membaca spektrum logam', 'Menghitung kadar']}
-          catatan="Hasil tampil di sini begitu alat selesai mengukur."
+          catatan="Hasil akhir tampil di sini setelah seluruh titik selesai diuji."
         />
       ) : (
         analysing && (
@@ -74,43 +64,12 @@ export function XrfReveal({ item, phase, processing, since, cek }: { item: Item 
           </div>
         )
       )}
-      {!analysing && !visible.length && <div className="muted-dark">Menunggu uji kadar dimulai. Petugas akan menembakkan XRF di beberapa titik.</div>}
-      {visible.map((x) => (
-        <div key={x.id} className={`xrf-point ${chosenXrf === x.id ? 'chosen' : ''}`}>
-          <div className="xrf-head">
-            <span>
-              Titik {x.pointNo} <small>{fmtTime(x.measuredAt)}</small>
-            </span>
-            <b>Emas {persen(x.au)}</b>
-          </div>
-          {chosenXrf === x.id && <div className="air-chosen">✓ dipakai untuk {cek ? 'hasil' : 'harga'}</div>}
-          <div className="stack">
-            {Object.entries(x.elements)
-              .sort((a, b) => b[1] - a[1])
-              .map(([el, v]) => (
-                <span key={el} title={`${ELEMENT_NAMES[el] ?? el} ${v}%`} style={{ width: `${v}%`, background: ELEMENT_COLORS[el] ?? '#737373' }} />
-              ))}
-          </div>
-          <div className="legend">
-            {Object.entries(x.elements)
-              .sort((a, b) => b[1] - a[1])
-              .slice(0, 4)
-              .map(([el, v]) => (
-                <span key={el}>
-                  <i style={{ background: ELEMENT_COLORS[el] ?? '#737373' }} />
-                  {ELEMENT_NAMES[el] ?? el} {persen(v)}
-                </span>
-              ))}
-          </div>
-        </div>
-      ))}
-      {k != null && !chosenXrf && (
+      {!analysing && !points.length && <div className="muted-dark">Menunggu uji kadar dimulai. Petugas akan menembakkan XRF di beberapa titik.</div>}
+      {!analysing && points.length > 0 && !final && <div className="muted-dark">{shown} titik sudah diuji. Hasil akhir tampil setelah petugas menetapkannya.</div>}
+      {final && (
         <div className="xrf-result">
-          <div className="xrf-rumus">
-            Rata-rata {visible.length} titik = ({visible.map((x) => persen(x.au)).join(' + ')}) ÷ {visible.length}
-          </div>
-          Kadar <b>{persen(k)}</b> <span className="karat">{karat(k)}K</span>{' '}
-          <small>dipakai untuk {cek ? 'hasil' : 'harga'}</small>
+          {sumberAir ? 'Kadar dari timbangan air' : 'Hasil uji kadar'} <b>{ka != null ? persen(ka) : '–'}</b>{' '}
+          {ka != null && <span className="karat">{karatAcuan(p!)?.toLocaleString('id-ID')}K</span>} <small>dipakai untuk {cek ? 'hasil' : 'harga'}</small>
         </div>
       )}
     </div>
@@ -248,6 +207,26 @@ export function BatasTunai({ total, tunai }: { total: number; tunai: boolean }) 
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The XRF camera picture of one test point with the shot marked: the TrueX camera is aimed through the measuring
+ * window, so the shot lands in the middle of the picture (crosshair and spot).
+ */
+export function TitikTembak({ src, label, kecil }: { src: string; label?: string; kecil?: boolean }) {
+  return (
+    <div className={`titik-tembak ${kecil ? 'kecil' : ''}`}>
+      <img src={src} alt={label ?? 'Foto titik tembak XRF'} />
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+        <line x1="50" y1="0" x2="50" y2="40" />
+        <line x1="50" y1="60" x2="50" y2="100" />
+        <line x1="0" y1="50" x2="40" y2="50" />
+        <line x1="60" y1="50" x2="100" y2="50" />
+      </svg>
+      <span className="titik-tembak-spot" aria-hidden />
+      {label && <span className="titik-tembak-label">{label}</span>}
     </div>
   );
 }
