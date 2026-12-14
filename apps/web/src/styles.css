@@ -1078,11 +1078,12 @@ select.pill-select:focus-visible { outline: 2px solid var(--c-primary); outline-
 .air-saved.on { border-color: var(--c-primary, #5436AA); background: #F6F6FF; }
 .acuan-card.perlu { box-shadow: 0 0 0 2px var(--c-primary, #5436AA); }
 .acuan-perlu { color: var(--c-primary, #5436AA); font-size: 14px; }
-.acuan-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
-.acuan-opt { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--c-border, #E5E5E5); border-radius: 12px; background: #fff; text-align: left; font: inherit; cursor: pointer; }
-.acuan-opt span:nth-child(2) { display: flex; flex-direction: column; flex: 1; }
+.acuan-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.acuan-opt { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--c-border, #E5E5E5); border-radius: 12px; background: #fff; text-align: left; font: inherit; cursor: pointer; min-width: 0; overflow: hidden; }
+/* label column shrinks and wraps; photo and value keep their size, so nothing spills out of the card */
+.acuan-opt span:nth-child(2) { display: flex; flex-direction: column; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .acuan-opt small { color: var(--c-text-2, #525252); font-size: 12px; }
-.acuan-opt .acuan-val { font-size: 18px; text-align: right; }
+.acuan-opt .acuan-val { font-size: 18px; text-align: right; flex: none; white-space: nowrap; }
 .acuan-opt .acuan-val small { display: block; }
 .acuan-opt.on { border-color: var(--c-primary, #5436AA); background: #F6F6FF; box-shadow: 0 0 0 2px rgba(114, 85, 215, .15); }
 .acuan-opt:disabled { cursor: not-allowed; opacity: .6; }
@@ -3400,6 +3401,6 @@ html body.cs-nav-bawah .topbar.topbar .who { flex: none; margin-left: 12px; disp
 /* Options row: XRF 1 / XRF 2 (after taking the piece apart) headings, shot picture per point */
 .acuan-grup { grid-column: 1 / -1; font-size: 12px; font-weight: 800; color: var(--c-primary-dark, #371F76); text-transform: uppercase; letter-spacing: .06em; margin-top: 4px; padding-bottom: 2px; border-bottom: 1px solid var(--c-border, #E5E5E5); }
 .acuan-opt.tahap2 { border-left: 4px solid var(--c-gold-text, #966E0E); }
-.acuan-foto { flex: none; width: 46px; height: 46px; border-radius: 8px; overflow: hidden; background: var(--c-container, #F5F5F5); display: grid; place-items: center; }
+.acuan-foto { flex: none; width: 44px; height: 44px; border-radius: 8px; overflow: hidden; background: var(--c-container, #F5F5F5); display: grid; place-items: center; }
 .acuan-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .acuan-foto.kosong { font-size: 9px; line-height: 1.1; text-align: center; color: var(--c-text-2, #525252); padding: 2px; }
