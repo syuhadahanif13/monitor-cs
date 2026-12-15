@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { LOGO_URL } from '../../config';
 import { useNavigate } from 'react-router-dom';
 import { STATUS_LABEL, teksSni, beratBersih, finalPhase, gram, hargaItem, kadar, kadarAcuan, karat, subNo, persen, type Item, type PriceTable, type TxStatus, POSISI_LABEL, type PosisiEmas } from '@rajaemas/shared';
-import { api, fmtDate, getToken } from '../../api';
+import { api, fmtDate, gayaUtama, getToken } from '../../api';
 import { Qr, TopBar, useToast } from '../../components/ui';
 import { Barcode } from '../../components/Barcode';
 import BranchSwitch from '../../components/BranchSwitch';
@@ -85,7 +85,7 @@ export default function Checker() {
         where={me && <BranchSwitch role={me.staff.role} nama={me.branch.nama} />}
         right={
           <>
-            <b>{me?.staff.nama}</b> <AdminLinks role={me?.staff.role} />
+            {!gayaUtama(me?.staff.role) && <b>{me?.staff.nama}</b>} <AdminLinks role={me?.staff.role} nama={me?.staff.nama} />
           </>
         }
       />

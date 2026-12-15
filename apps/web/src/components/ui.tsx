@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import { LOGO_URL } from '../config';
-import { peranTerakhir, type FrameFeed } from '../api';
+import { gayaUtama, peranTerakhir, type FrameFeed } from '../api';
 import {
   XRF_POINTS,
   itemSelesai,
@@ -83,8 +83,8 @@ export function useStaffPage() {
     if (!STAFF_PAGE.test(window.location.pathname)) return;
     document.documentElement.classList.add('has-appnav');
     document.body.classList.add('has-appnav');
-    // CS header (Figma) from the role last seen here, until AdminLinks knows the role from /api/me
-    const cs = peranTerakhir() === 'cs';
+    // main header (Figma; CS, Head Store, Finance) from the role last seen here, until AdminLinks knows the role from /api/me
+    const cs = gayaUtama(peranTerakhir());
     if (cs) document.body.classList.add('cs-nav-bawah');
     return () => {
       // the next staff page sets it again before it paints

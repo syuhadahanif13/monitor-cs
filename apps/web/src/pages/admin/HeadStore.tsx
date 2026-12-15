@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { STATUS_LABEL, finalPhase, identitas, rupiah, totalTx, type Transaction, type TxStatus } from '@rajaemas/shared';
 import { api, getToken } from '../../api';
-import { ItemTable, RekeningBadge, TopBar, useToast } from '../../components/ui';
+import { ItemTable, RekeningBadge, TopBar, namaCabang, useToast } from '../../components/ui';
 import BranchSwitch from '../../components/BranchSwitch';
 import MeteraiInfo from '../../components/Meterai';
 import { SignaturePad } from '../../components/SignaturePad';
@@ -78,12 +78,8 @@ export default function HeadStore() {
   return (
     <>
       <TopBar
-        where={me && <BranchSwitch role={me.staff.role} nama={me.branch.nama} />}
-        right={
-          <>
-            <b>{me?.staff.nama}</b> <AdminLinks role={me?.staff.role ?? 'headstore'} />
-          </>
-        }
+        where={me && <BranchSwitch role={me.staff.role} nama={namaCabang(me.branch.nama)} />}
+        right={<AdminLinks role={me?.staff.role ?? 'headstore'} nama={me?.staff.nama} />}
       />
       <div className="page">
         <div className="page-title">

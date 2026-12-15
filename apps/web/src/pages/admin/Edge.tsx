@@ -120,7 +120,7 @@ export default function Edge() {
 
   return (
     <>
-      <TopBar where={me ? <BranchSwitch role={me.staff.role} nama={me.branch.nama} /> : undefined} right={<AdminLinks role={me?.staff.role} />} />
+      <TopBar where={me ? <BranchSwitch role={me.staff.role} nama={me.branch.nama} /> : undefined} right={<AdminLinks role={me?.staff.role} nama={me?.staff.nama} />} />
       <div className="page edge-page">
         <div className="row" style={{ alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
           <h2 style={{ margin: 0 }}>Edge counter</h2>

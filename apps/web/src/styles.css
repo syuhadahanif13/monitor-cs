@@ -3404,3 +3404,19 @@ html body.cs-nav-bawah .topbar.topbar .who { flex: none; margin-left: 12px; disp
 .acuan-foto { flex: none; width: 44px; height: 44px; border-radius: 8px; overflow: hidden; background: var(--c-container, #F5F5F5); display: grid; place-items: center; }
 .acuan-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .acuan-foto.kosong { font-size: 9px; line-height: 1.1; text-align: center; color: var(--c-text-2, #525252); padding: 2px; }
+
+/* ---------- Finance: period filter and export ---------- */
+.fin-periode {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: -4px 0 16px; padding: 10px 14px;
+  background: var(--c-surface-low, #F6F6FF); border: 1px solid var(--c-border, #E5E5E5); border-radius: 14px;
+}
+.fin-periode-label { font-size: 13px; font-weight: 600; color: var(--c-primary-dark, #371F76); }
+.fin-periode select.in { width: auto; }
+.fin-periode input[type='date'].in { width: 150px; }
+.fin-periode .chip { margin: 0; }
+.fin-periode .btn .ms { font-size: 18px; vertical-align: -4px; }
+
+/* Head Store and Finance in the CS header (Figma): bottom menu items without a Figma icon use a Material symbol */
+.cs-nav-item .ms { font-size: 22px; line-height: 22px; font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24; }
+.cs-nav-item.active .ms { font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 24; }
+html body.cs-nav-bawah .topbar.topbar .where-peran { color: var(--fg-text-2); }

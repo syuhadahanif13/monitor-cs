@@ -14,6 +14,12 @@ export const setToken = (t: string | null) => {
  * vs. the other staff header) is chosen before /api/me answers, so the wrong header does not flash while it loads.
  */
 export const peranTerakhir = () => localStorage.getItem('re_peran');
+/**
+ * Roles in the main layout (Figma "CS monitoring"): light header with the gold logo, the name opening the account
+ * menu, and the pages as a floating pill menu at the bottom. Other staff roles keep the dark header with text links.
+ */
+export const GAYA_UTAMA = ['cs', 'headstore', 'finance'];
+export const gayaUtama = (role: string | null | undefined) => GAYA_UTAMA.includes(role ?? '');
 export const ingatPeran = (role: string | undefined) => {
   if (role) localStorage.setItem('re_peran', role);
 };
@@ -35,6 +41,23 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   }
   if (!res.ok) throw Object.assign(new Error(data.error ?? `HTTP ${res.status}`), { status: res.status });
   return data as T;
+}
+
+/** Download a file from a signed-in endpoint (Excel, PDF): fetched with the session, saved under the server's file name. */
+export async function unduh(path: string, cadangan: string) {
+  const tok = getToken();
+  const res = await fetch(path, { headers: tok ? { authorization: `Bearer ${tok}` } : {} });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error ?? `HTTP ${res.status}`);
+  }
+  const nama = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? cadangan;
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: nama });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export interface UnassignedXrf {

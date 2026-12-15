@@ -6,6 +6,8 @@ import { notaUrlOf } from '../txview.ts';
 import { saveFile, fileUrl } from '../storage.ts';
 import { publishTx } from '../realtime.ts';
 import { HttpError, bad, cakupanFinance, decodeUpload, payout, staffOf } from './bersama.ts';
+import { env } from '../env.ts';
+import { financePdf, financeXlsx, type BarisEkspor, type DataEkspor } from '../financeexport.ts';
 
 export async function financeRoutes(app: FastifyInstance) {
   // ---------- Finance pusat: payouts of every branch ----------
@@ -26,15 +28,34 @@ export async function financeRoutes(app: FastifyInstance) {
     return t;
   };
 
-  app.get('/api/finance/tx', async (req) => {
-    const fs = financeOf(req);
-    const { grup, cabang, dipegangGrup } = await cakupanFinance(fs);
-    const f = req.query as { status?: string; branch?: string; q?: string; demo?: string; oleh?: string; sejak?: string };
-    const status = ['menunggu_pembayaran', 'dibayar', 'lunas'].includes(f.status ?? '') ? [f.status!] : ['menunggu_pembayaran', 'dibayar', 'lunas'];
-    const rows = await q(
+  type Saring = { status?: string; branch?: string; q?: string; demo?: string; oleh?: string; sejak?: string; dari?: string; sampai?: string; tgl?: string };
+  const tglOk = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
+  /**
+   * Filter of the list, the totals and the export: status tab, branch, search, demo, payer, and a period in WIB
+   * days (dari/sampai, inclusive) on the transaction date or, with tgl=bayar, the payout date.
+   */
+  const saring = (f: Saring) => ({
+    status: ['menunggu_pembayaran', 'dibayar', 'lunas'].includes(f.status ?? '') ? [f.status!] : ['menunggu_pembayaran', 'dibayar', 'lunas'],
+    branch: /^[0-9a-f-]{36}$/.test(f.branch ?? '') ? f.branch! : null,
+    q: f.q?.trim() || null,
+    demo: f.demo === '1',
+    oleh: /^[0-9a-f-]{36}$/.test(f.oleh ?? '') ? f.oleh! : null,
+    perlu: f.status === 'menunggu_pembayaran',
+    dari: tglOk(f.dari),
+    sampai: tglOk(f.sampai),
+    bayar: f.tgl === 'bayar',
+  });
+  // the period, on t (transactions): $a = dari, $b = sampai, $c = on the payout date
+  const periode = (a: number, b: number, c: number) =>
+    `($${a}::date IS NULL OR (CASE WHEN $${c} THEN t.paid_at ELSE t.created_at END) >= ($${a}::date::timestamp AT TIME ZONE 'Asia/Jakarta'))
+     AND ($${b}::date IS NULL OR (CASE WHEN $${c} THEN t.paid_at ELSE t.created_at END) < (($${b}::date + 1)::timestamp AT TIME ZONE 'Asia/Jakarta'))`;
+
+  const daftar = async (s: ReturnType<typeof saring>, cabang: string[] | null, limit: number) =>
+    q(
       `SELECT t.id, t.no, t.status, t.step, t.jenis, t.total, t.bank, t.pembayaran, t.paid_at, t.received_at, t.created_at, t.demo, t.paid_by, t.paid_by_nama,
               t.hs_validated_at, t.hs_validated_nama, t.paid_proof_path, t.pusat_ttd_at, t.pusat_ttd_nama, t.customer->>'nama' AS nama, t.customer->>'hp' AS hp, b.id AS branch_id, b.nama AS branch, c.nama AS counter,
               s.nama AS staff, (SELECT d.signed_at FROM documents d WHERE d.tx_id = t.id AND d.kind = 'persetujuan') AS signed_at,
+              (SELECT count(*)::int FROM items i WHERE i.tx_id = t.id) AS n_item,
               (t.pembayaran->>'metode' = 'tunai' AND c.active_tx_id IS DISTINCT FROM t.id) AS tunai_ditinggal
          FROM transactions t JOIN branches b ON b.id = t.branch_id JOIN counters c ON c.id = t.counter_id JOIN staff s ON s.id = t.staff_id
         WHERE t.jenis <> 'beli' AND t.status = ANY($1::text[])
@@ -45,9 +66,17 @@ export async function financeRoutes(app: FastifyInstance) {
           AND ($2::uuid IS NULL OR t.branch_id = $2) AND ($4 OR NOT t.demo)
           AND ($3::text IS NULL OR t.no ILIKE '%' || $3 || '%' OR t.customer->>'nama' ILIKE '%' || $3 || '%')
           AND ($5::uuid IS NULL OR t.paid_by = $5) AND ($7::uuid[] IS NULL OR t.branch_id = ANY($7))
-        ORDER BY (t.status = 'menunggu_pembayaran') DESC, COALESCE(t.paid_at, t.created_at) DESC LIMIT 300`,
-      [status, f.branch || null, f.q?.trim() || null, f.demo === '1', /^[0-9a-f-]{36}$/.test(f.oleh ?? '') ? f.oleh : null, f.status === 'menunggu_pembayaran', cabang],
+          AND ${periode(8, 9, 10)}
+        ORDER BY (t.status = 'menunggu_pembayaran') DESC, COALESCE(t.paid_at, t.created_at) DESC LIMIT ${limit}`,
+      [s.status, s.branch, s.q, s.demo, s.oleh, s.perlu, cabang, s.dari, s.sampai, s.bayar],
     );
+
+  app.get('/api/finance/tx', async (req) => {
+    const fs = financeOf(req);
+    const { grup, cabang, dipegangGrup } = await cakupanFinance(fs);
+    const f = req.query as Saring;
+    const sr = saring(f);
+    const rows = await daftar(sr, cabang, 300);
     // Who paid out what: every finance account (also those with nothing yet) + anyone else who recorded a payout.
     const rekap = await q(
       `SELECT s.id, s.nama, s.username, s.role,
@@ -56,17 +85,17 @@ export async function financeRoutes(app: FastifyInstance) {
               max(t.paid_at) AS terakhir
          FROM staff s
          LEFT JOIN transactions t ON t.paid_by = s.id AND t.jenis <> 'beli' AND t.status IN ('dibayar','lunas') AND ($1 OR NOT t.demo)
-              AND ($2::uuid IS NULL OR t.branch_id = $2) AND ($3::uuid[] IS NULL OR t.branch_id = ANY($3))
+              AND ($2::uuid IS NULL OR t.branch_id = $2) AND ($3::uuid[] IS NULL OR t.branch_id = ANY($3)) AND ${periode(6, 7, 8)}
         WHERE (s.role = 'finance' AND ($5 OR s.finance_grup_id IS NOT DISTINCT FROM $4)) OR t.id IS NOT NULL
         GROUP BY s.id ORDER BY (s.role = 'finance') DESC, s.nama`,
-      [f.demo === '1', f.branch || null, cabang, grup?.id ?? null, fs.role === 'superadmin'],
+      [sr.demo, sr.branch, cabang, grup?.id ?? null, fs.role === 'superadmin', sr.dari, sr.sampai, sr.bayar],
     );
     const sum = await q(
       `SELECT status, count(*)::int AS n, COALESCE(sum(total),0)::bigint AS total FROM transactions t
         WHERE jenis <> 'beli' AND status IN ('menunggu_pembayaran','dibayar','lunas') AND ($1 OR NOT demo)
           AND NOT (status = 'menunggu_pembayaran' AND pembayaran->>'metode' = 'tunai' AND EXISTS (SELECT 1 FROM counters c WHERE c.active_tx_id = t.id))
-          AND ($2::uuid IS NULL OR branch_id = $2) AND ($3::uuid[] IS NULL OR branch_id = ANY($3)) GROUP BY status`,
-      [f.demo === '1', f.branch || null, cabang],
+          AND ($2::uuid IS NULL OR branch_id = $2) AND ($3::uuid[] IS NULL OR branch_id = ANY($3)) AND ${periode(4, 5, 6)} GROUP BY status`,
+      [sr.demo, sr.branch, cabang, sr.dari, sr.sampai, sr.bayar],
     );
     // Demo transactions waiting for a payout while the page hides them: the page says so, so they are not taken for lost.
     const demoPerlu =
@@ -102,6 +131,46 @@ export async function financeRoutes(app: FastifyInstance) {
       rekap: rekap.map((r) => ({ ...r, total: Number(r.total) })),
       rows: rows.map(({ paid_proof_path, ...r }) => ({ ...r, total: Number(r.total), paidProofUrl: fileUrl(paid_proof_path), notaUrl: notaUrlOf(r.id, r.status) })),
     };
+  });
+
+  // The list as Excel (?format=xlsx) or PDF (?format=pdf), with the page's filter and without its 300-row cap.
+  app.get('/api/finance/export', async (req, reply) => {
+    const fs = financeOf(req);
+    const { grup, cabang } = await cakupanFinance(fs);
+    const f = req.query as Saring & { format?: string };
+    const format = f.format === 'pdf' ? 'pdf' : 'xlsx';
+    const sr = saring(f);
+    const rows = await daftar(sr, cabang, 20_000);
+    const label = (v: string) => new Date(`${v}T00:00:00+07:00`).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Jakarta' });
+    const keterangan = [
+      `Status: ${sr.status.length > 1 ? 'semua' : sr.status[0] === 'menunggu_pembayaran' ? 'perlu dibayar' : 'selesai'}`,
+      `Cabang: ${sr.branch ? ((await one('SELECT nama FROM branches WHERE id = $1', [sr.branch]))?.nama ?? '–') : 'semua'}`,
+      ...(sr.dari || sr.sampai
+        ? [`Periode (${sr.bayar ? 'tanggal dibayar' : 'tanggal transaksi'}): ${sr.dari ? label(sr.dari) : 'awal'} – ${sr.sampai ? label(sr.sampai) : 'hari ini'}`]
+        : []),
+      ...(sr.oleh ? [`Dibayar oleh: ${(await one('SELECT nama FROM staff WHERE id = $1', [sr.oleh]))?.nama ?? '–'}`] : []),
+      ...(sr.q ? [`Cari: "${sr.q}"`] : []),
+      ...(sr.demo ? ['Termasuk transaksi demo'] : []),
+    ];
+    const data: DataEkspor = {
+      wilayah: grup ? `Finance · ${grup.nama}` : 'Finance pusat',
+      saring: keterangan,
+      dibuatOleh: fs.nama,
+      dibuatPada: new Date(),
+      rows: rows.map((r) => {
+        const nota = notaUrlOf(r.id, r.status);
+        return { ...r, total: Number(r.total), notaUrl: nota ? `${env.publicWebUrl}${nota}` : null } as BarisEkspor;
+      }),
+    };
+    const buf = format === 'pdf' ? await financePdf(data) : await financeXlsx(data);
+    // customer names, phone numbers and accounts leave the system: on record who took them
+    await audit(null, `${fs.nama} (${fs.role})`, 'finance.export', { format, n: rows.length, saring: keterangan });
+    const hari = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
+    return reply
+      .header('content-type', format === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      .header('content-disposition', `attachment; filename="Pembayaran-penjual-${hari}.${format}"`)
+      .header('cache-control', 'no-store')
+      .send(buf);
   });
 
   app.get('/api/finance/branches', async (req) => {

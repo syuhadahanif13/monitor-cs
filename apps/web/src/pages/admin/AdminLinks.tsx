@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { ingatPeran, peranTerakhir, setToken } from '../../api';
+import { gayaUtama, ingatPeran, peranTerakhir, setToken } from '../../api';
 
 const COUNTER = ['cs', 'admin', 'superadmin'];
 const ADMIN = ['admin', 'superadmin'];
@@ -20,13 +20,30 @@ const ITEMS = [
 /** One-page roles: nothing to switch to, so no menu (the logout button stays). Every role has Riwayat now. */
 const NO_MENU: string[] = [];
 /** CS (Figma "CS monitoring"): the three pages as a floating pill bar at the bottom, icons from the design. */
-const CS_NAV = [
+type NavBawah = { to: string; label: string; /** Figma icon in /figma-cs */ icon?: string; /** Material symbol, where Figma has none */ ms?: string; end?: boolean; roles?: string[] };
+const CS_NAV: NavBawah[] = [
   { to: '/admin', label: 'Beranda', icon: 'nav-beranda', end: true },
   { to: '/admin/riwayat', label: 'Riwayat', icon: 'nav-riwayat' },
   // Kamera: superadmin only
   { to: '/admin/kamera', label: 'Kamera', icon: 'nav-kamera', roles: ['superadmin'] },
   { to: '/admin/profil', label: 'Profil', icon: 'nav-profil' },
 ];
+/** Head Store and Finance in the same layout as CS: their own pages in the bottom menu. */
+const NAV_BAWAH: Record<string, NavBawah[]> = {
+  cs: CS_NAV,
+  headstore: [
+    { to: '/headstore', label: 'Validasi', ms: 'verified_user' },
+    { to: '/admin/riwayat', label: 'Riwayat', icon: 'nav-riwayat' },
+    { to: '/checker', label: 'Checker', ms: 'fact_check' },
+    { to: '/edge', label: 'Edge', ms: 'router' },
+    { to: '/admin/profil', label: 'Profil', icon: 'nav-profil' },
+  ],
+  finance: [
+    { to: '/finance', label: 'Pembayaran', ms: 'payments' },
+    { to: '/admin/riwayat', label: 'Riwayat', icon: 'nav-riwayat' },
+    { to: '/admin/profil', label: 'Profil', icon: 'nav-profil' },
+  ],
+};
 
 /**
  * Staff/admin navigation: a row of menu links inside the app bar at the top (the TopBar's .topnav-slot),
@@ -54,7 +71,9 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
     return () => document.body.classList.remove('no-menu');
   }, [menu]);
   // role still loading: the role last seen here, so the header does not switch when /api/me answers
-  const cs = (role ?? peranTerakhir()) === 'cs';
+  // CS, Head Store and Finance: the main (CS) header and bottom menu
+  const peran = role ?? peranTerakhir() ?? '';
+  const cs = gayaUtama(peran);
   useEffect(() => ingatPeran(role), [role]);
   useLayoutEffect(() => {
     document.body.classList.toggle('cs-nav-bawah', cs);
@@ -127,7 +146,7 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
         createPortal(
           <nav
             className={`cs-nav ${lipat ? 'lipat' : ''}`}
-            aria-label="Menu CS"
+            aria-label="Menu"
             title={lipat ? 'Buka menu' : undefined}
             onClickCapture={(e) => {
               // folded: a tap opens the menu instead of following the Beranda link
@@ -137,9 +156,15 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
               setLipat(false);
             }}
           >
-            {CS_NAV.filter((i) => !('roles' in i) || i.roles!.includes(role ?? '')).map((i) => (
+            {(NAV_BAWAH[peran] ?? CS_NAV).filter((i) => !i.roles || i.roles.includes(role ?? '')).map((i) => (
               <NavLink key={i.to} to={i.to} end={i.end} className="cs-nav-item">
-                <i aria-hidden style={{ WebkitMaskImage: `url(/figma-cs/${i.icon}.svg)`, maskImage: `url(/figma-cs/${i.icon}.svg)` }} />
+                {i.icon ? (
+                  <i aria-hidden style={{ WebkitMaskImage: `url(/figma-cs/${i.icon}.svg)`, maskImage: `url(/figma-cs/${i.icon}.svg)` }} />
+                ) : (
+                  <span className="ms" aria-hidden>
+                    {i.ms}
+                  </span>
+                )}
                 {i.label}
               </NavLink>
             ))}

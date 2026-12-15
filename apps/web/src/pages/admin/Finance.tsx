@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { STATUS_LABEL, rupiah, type Transaction, type TxStatus } from '@rajaemas/shared';
-import { api, fmtDate, getToken } from '../../api';
+import { api, fmtDate, getToken, unduh } from '../../api';
 import { RekeningBadge, TopBar, useToast } from '../../components/ui';
 import AdminLinks from './AdminLinks';
 import { SignaturePad } from '../../components/SignaturePad';
@@ -87,6 +87,14 @@ function bunyi() {
 }
 const bisaNotif = typeof Notification !== 'undefined';
 
+/** A day in WIB as YYYY-MM-DD, `geser` days from today. */
+const hariWib = (geser = 0) => new Date(Date.now() + geser * 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
+const PERIODE: { label: string; dari: () => string; sampai: () => string }[] = [
+  { label: 'Hari ini', dari: () => hariWib(), sampai: () => hariWib() },
+  { label: '7 hari', dari: () => hariWib(-6), sampai: () => hariWib() },
+  { label: 'Bulan ini', dari: () => `${hariWib().slice(0, 8)}01`, sampai: () => hariWib() },
+];
+
 const fileToDataUrl = (f: File) =>
   new Promise<string>((res, rej) => {
     const r = new FileReader();
@@ -104,6 +112,10 @@ export default function Finance() {
   const [query, setQuery] = useState('');
   const [demo, setDemo] = useState(false);
   const [oleh, setOleh] = useState('');
+  const [dari, setDari] = useState('');
+  const [sampai, setSampai] = useState('');
+  const [tgl, setTgl] = useState<'tx' | 'bayar'>('tx');
+  const [mengekspor, setMengekspor] = useState('');
   const [data, setData] = useState<Data | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [toast, showToast] = useToast();
@@ -111,10 +123,10 @@ export default function Finance() {
   // Transfers that became payable since the last look come back in data.baru: chime, toast, browser notification.
   const sejak = useRef<string | null>(null);
   const [izinNotif, setIzinNotif] = useState(bisaNotif ? Notification.permission : 'denied');
+  // the same filter for the list, its totals and the export
+  const saringan = `status=${status}&branch=${branch}&q=${encodeURIComponent(query)}&demo=${demo ? 1 : 0}&oleh=${oleh}&dari=${dari}&sampai=${sampai}&tgl=${tgl}`;
   const load = () =>
-    api<Data>(
-      `/api/finance/tx?status=${status}&branch=${branch}&q=${encodeURIComponent(query)}&demo=${demo ? 1 : 0}&oleh=${oleh}${sejak.current ? `&sejak=${encodeURIComponent(sejak.current)}` : ''}`,
-    )
+    api<Data>(`/api/finance/tx?${saringan}${sejak.current ? `&sejak=${encodeURIComponent(sejak.current)}` : ''}`)
       .then((d) => {
         sejak.current = d.now;
         setData(d);
@@ -142,7 +154,17 @@ export default function Finance() {
     load();
     const t = setInterval(load, 15_000); // payouts change at the counters too
     return () => clearInterval(t);
-  }, [status, branch, demo, query, oleh]);
+  }, [saringan]);
+  const ekspor = async (format: 'xlsx' | 'pdf') => {
+    setMengekspor(format);
+    try {
+      await unduh(`/api/finance/export?${saringan}&format=${format}`, `Pembayaran-penjual.${format}`);
+    } catch (e: any) {
+      showToast(e.message);
+    } finally {
+      setMengekspor('');
+    }
+  };
 
   const row = data?.rows.find((r) => r.id === sel) ?? null;
   const rs = data?.ringkasan ?? {};
@@ -156,11 +178,7 @@ export default function Finance() {
     <>
       <TopBar
         where={<b>{wilayah}</b>}
-        right={
-          <>
-            <b>{me?.staff.nama}</b> <AdminLinks role={me?.staff.role ?? 'finance'} />
-          </>
-        }
+        right={<AdminLinks role={me?.staff.role ?? 'finance'} nama={me?.staff.nama} />}
       />
       <div className="page">
         <div className="page-title">
@@ -246,6 +264,36 @@ export default function Finance() {
           <label className="muted" style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
             <input type="checkbox" checked={demo} onChange={(e) => setDemo(e.target.checked)} /> tampilkan transaksi demo
           </label>
+        </div>
+        <div className="fin-periode">
+          <span className="fin-periode-label">Periode</span>
+          <select className="in" value={tgl} onChange={(e) => setTgl(e.target.value as 'tx' | 'bayar')} aria-label="Tanggal yang disaring">
+            <option value="tx">Tanggal transaksi</option>
+            <option value="bayar">Tanggal dibayar</option>
+          </select>
+          <input className="in" type="date" value={dari} max={sampai || undefined} onChange={(e) => setDari(e.target.value)} aria-label="Dari tanggal" />
+          <span className="muted">s.d.</span>
+          <input className="in" type="date" value={sampai} min={dari || undefined} onChange={(e) => setSampai(e.target.value)} aria-label="Sampai tanggal" />
+          {PERIODE.map((p) => {
+            const on = dari === p.dari() && sampai === p.sampai();
+            return (
+              <button key={p.label} type="button" className={`chip ${on ? 'on' : ''}`} onClick={() => (setDari(p.dari()), setSampai(p.sampai()))}>
+                {p.label}
+              </button>
+            );
+          })}
+          {(dari || sampai) && (
+            <button type="button" className="chip" onClick={() => (setDari(''), setSampai(''))}>
+              Semua tanggal
+            </button>
+          )}
+          <span className="grow" />
+          <button type="button" className="btn ghost sm" disabled={!!mengekspor} onClick={() => void ekspor('xlsx')} title="Unduh daftar sesuai filter sebagai Excel">
+            <span className="ms" aria-hidden>table_view</span> {mengekspor === 'xlsx' ? 'Menyiapkan…' : 'Excel'}
+          </button>
+          <button type="button" className="btn ghost sm" disabled={!!mengekspor} onClick={() => void ekspor('pdf')} title="Unduh daftar sesuai filter sebagai PDF">
+            <span className="ms" aria-hidden>picture_as_pdf</span> {mengekspor === 'pdf' ? 'Menyiapkan…' : 'PDF'}
+          </button>
         </div>
         {!demo && !!data?.demoPerlu && (
           <div className="muted" style={{ fontSize: 13, margin: '-4px 0 12px' }}>
