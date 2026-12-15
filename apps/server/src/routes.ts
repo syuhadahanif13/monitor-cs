@@ -7,6 +7,7 @@ import { adminPusatRoutes } from './routes/admin-pusat.ts';
 import { adminCabangRoutes } from './routes/admin-cabang.ts';
 import { transaksiRoutes } from './routes/transaksi.ts';
 import { financeRoutes } from './routes/finance.ts';
+import { rekonsiliasiRoutes } from './routes/rekonsiliasi.ts';
 import { headStoreRoutes } from './routes/headstore.ts';
 import { checkerRoutes } from './routes/checker.ts';
 import { itemRoutes } from './routes/items.ts';
@@ -29,6 +30,7 @@ export async function routes(app: FastifyInstance) {
   await adminCabangRoutes(app);
   await transaksiRoutes(app);
   await financeRoutes(app);
+  await rekonsiliasiRoutes(app);
   await headStoreRoutes(app);
   await checkerRoutes(app);
   await itemRoutes(app);

@@ -3420,3 +3420,30 @@ html body.cs-nav-bawah .topbar.topbar .who { flex: none; margin-left: 12px; disp
 .cs-nav-item .ms { font-size: 22px; line-height: 22px; font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24; }
 .cs-nav-item.active .ms { font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 24; }
 html body.cs-nav-bawah .topbar.topbar .where-peran { color: var(--fg-text-2); }
+
+/* ---------- Finance: rekonsiliasi bank ---------- */
+.rk .card { margin-bottom: 16px; }
+.rk-impor-isi { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.rk-impor-isi label { display: flex; flex-direction: column; gap: 6px; margin: 0; font-size: 13px; color: var(--c-text-2, #525252); }
+.rk-impor-isi label .in { min-width: 260px; }
+.rk-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 8px; }
+.rk-stats .fin-stat { text-decoration: none; color: inherit; }
+.rk-stats .fin-stat b { font-size: 24px; }
+.rk-stats .rk-perlu b { color: var(--c-error, #B91C1C); }
+@media (max-width: 900px) { .rk-stats { grid-template-columns: repeat(2, 1fr); } }
+.rk-cakupan { margin: 0 0 12px; font-size: 13px; }
+.rk-tabel { overflow-x: auto; }
+.rk-ket { max-width: 420px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; word-break: break-word; }
+.rk-kecil { font-size: 12px; }
+.rk-keluar { color: var(--c-error, #B91C1C); white-space: nowrap; }
+.rk-masuk { color: #166534; white-space: nowrap; }
+.rk-aksi { white-space: nowrap; text-align: right; }
+.rk-aksi .btn + .btn { margin-left: 6px; }
+.rk-kandidat-baris > td { background: var(--c-surface-low, #F6F6FF); }
+.rk-kandidat { padding: 6px 2px; }
+.rk-kandidat-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.rk-kandidat-list li { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: #fff; border: 1px solid var(--c-border, #E5E5E5); border-radius: 10px; }
+.rk-kandidat-list li > span { flex: 1; min-width: 0; }
+.rk-sama { color: #166534; white-space: nowrap; }
+.rk-beda { color: var(--c-text-2, #525252); white-space: nowrap; }
+.rk-beda small { font-weight: 400; }
