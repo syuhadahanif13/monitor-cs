@@ -38,8 +38,11 @@ import { randomToken } from './auth.ts';
 import { fileUrl } from './storage.ts';
 import { BERLAKU } from './antrian.ts';
 import { env } from './env.ts';
+import { AWAL_IONBIT, statusTarikIonbit } from './ionbitkunjungan.ts';
 
-export const API_VERSION = '1.10.0';
+const besokWib = () => new Date(Date.now() + 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
+
+export const API_VERSION = '1.11.0';
 
 class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -840,6 +843,89 @@ export async function crmRoutes(app: FastifyInstance) {
       has_more: hasMore,
       next_cursor: hasMore && last ? encCursor(last.cur_ts, last.id) : null,
       next_updated_since: hasMore ? null : nextSince(started, since),
+    };
+  });
+
+  // ----- visits recorded in the old CRM IONBIT: who came to which branch on which day -----
+  // From IONBIT's transactions (its API has no queue data), one row per customer + outlet + day with every IONBIT
+  // transaction of it. Pulled incrementally like /visits; a visit whose transactions all disappeared from IONBIT comes
+  // back once with deleted = true.
+  app.get('/ionbit-visits', async (req, reply) => {
+    const started = Date.now();
+    const k = keyFor(req);
+    const qs = req.query as Record<string, string | undefined>;
+    const limit = parseLimit(qs.limit);
+    const since = parseTime(qs.updated_since, 'updated_since');
+    const cur = decCursor(qs.cursor);
+    const tgl = (v: string | undefined, name: string) => {
+      if (!v) return null;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || isNaN(Date.parse(v))) throw new ApiError(400, 'invalid_parameter', `${name} harus tanggal YYYY-MM-DD`);
+      return v;
+    };
+    const dateFrom = tgl(qs.date_from, 'date_from');
+    const dateTo = tgl(qs.date_to, 'date_to');
+    const angka = (v: string | undefined, name: string) => {
+      if (!v) return null;
+      if (!/^\d{1,10}$/.test(v)) throw new ApiError(400, 'invalid_parameter', `${name} harus angka`);
+      return Number(v);
+    };
+    let outlet = angka(qs.ionbit_outlet_id, 'ionbit_outlet_id');
+    if (qs.branch || k.branch_id) {
+      const b = qs.branch
+        ? await one('SELECT id, crm_outlet_id FROM branches WHERE upper(kode) = upper($1) OR id::text = $1', [qs.branch])
+        : await one('SELECT id, crm_outlet_id FROM branches WHERE id = $1', [k.branch_id]);
+      if (!b || (k.branch_id && b.id !== k.branch_id)) throw new ApiError(404, 'not_found', `Cabang ${qs.branch} tidak ditemukan`);
+      if (b.crm_outlet_id == null) throw new ApiError(404, 'not_found', 'Cabang ini tidak tertaut ke outlet CRM IONBIT');
+      if (outlet != null && outlet !== b.crm_outlet_id) throw new ApiError(400, 'invalid_parameter', 'branch dan ionbit_outlet_id tidak cocok');
+      outlet = b.crm_outlet_id;
+    }
+    const hp = qs.phone ? qs.phone.replace(/\D/g, '').replace(/^62/, '').replace(/^0/, '') : null;
+    const rows = await q(
+      `SELECT v.*, v.tanggal::text AS tgl, ${TS_US.replace('%s', 'v.updated_at')} AS cur_ts,
+              b.id AS b_id, b.kode AS b_kode, b.nama AS b_nama,
+              (SELECT c.nik FROM customers c WHERE c.ionbit_id = v.customer_id ORDER BY c.updated_at DESC LIMIT 1) AS nik
+         FROM ionbit_kunjungan v
+         LEFT JOIN branches b ON b.crm_outlet_id = v.outlet_id
+        WHERE ($1::timestamptz IS NULL OR v.updated_at >= $1)
+          AND ($2::timestamptz IS NULL OR (v.updated_at, v.kunci) > ($2::timestamptz, $3::text))
+          AND ($4::int IS NULL OR v.outlet_id = $4)
+          AND ($5::date IS NULL OR v.tanggal >= $5)
+          AND ($6::date IS NULL OR v.tanggal <= $6)
+          AND ($7::int IS NULL OR v.customer_id = $7)
+          AND ($8::text IS NULL OR regexp_replace(regexp_replace(regexp_replace(COALESCE(v.customer_hp, ''), '\\D', '', 'g'), '^62', ''), '^0', '') = $8)
+        ORDER BY v.updated_at, v.kunci
+        LIMIT $9`,
+      [since, cur?.[0] ?? null, cur?.[1] ?? '', outlet, dateFrom, dateTo, angka(qs.ionbit_customer_id, 'ionbit_customer_id'), hp, limit + 1],
+    );
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    const hasMore = rows.length > limit;
+    count(reply, page.length);
+    return {
+      data: page.map((v) => ({
+        id: v.kunci,
+        source: 'ionbit',
+        date: v.tgl,
+        // the date as typed in IONBIT: some are clearly wrong (before IONBIT's data starts, or in the future)
+        date_suspect: v.tgl < AWAL_IONBIT || v.tgl > besokWib(),
+        recorded_at: iso(v.pertama_at),
+        customer: v.customer_id
+          ? { ionbit_customer_id: v.customer_id, name: v.customer_nama, phone: v.customer_hp, phone_e164: e164(v.customer_hp), nik: v.nik ?? null }
+          : null,
+        outlet: { ionbit_outlet_id: v.outlet_id, name: v.outlet_nama },
+        branch: v.b_id ? { id: v.b_id, crm_outlet_id: v.outlet_id, code: v.b_kode, name: v.b_nama } : null,
+        staff: v.cs.map((c: { id: number; name: string }) => ({ crm_cs_id: c.id, name: c.name })),
+        transaction_count: v.jumlah_transaksi,
+        total: Number(v.total),
+        grand_total: Number(v.grand_total),
+        transactions: v.transaksi,
+        deleted: v.dihapus,
+        updated_at: iso(v.updated_at),
+      })),
+      has_more: hasMore,
+      next_cursor: hasMore && last ? encCursor(last.cur_ts, last.kunci) : null,
+      next_updated_since: hasMore ? null : nextSince(started, since),
+      sync: await statusTarikIonbit(),
     };
   });
 

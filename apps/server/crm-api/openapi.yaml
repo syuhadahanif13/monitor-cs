@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Raja Emas — API CRM
-  version: 1.10.0
+  version: 1.11.0
   description: |
     API read-only untuk menarik data pelanggan yang datang ke toko Raja Emas Indonesia
     beserta setiap kunjungannya (transaksi jual emas di counter).
@@ -45,7 +45,7 @@ paths:
                     properties:
                       branch: { nullable: true, allOf: [{ $ref: '#/components/schemas/BranchRef' }] }
                       all_branches: { type: boolean }
-                  api_version: { type: string, example: 1.10.0 }
+                  api_version: { type: string, example: 1.11.0 }
                   server_time: { type: string, format: date-time }
                   rate_limit_per_minute: { type: integer, example: 300 }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -218,6 +218,60 @@ paths:
                   - type: object
                     properties:
                       data: { type: array, items: { $ref: '#/components/schemas/QueueCall' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /ionbit-visits:
+    get:
+      tags: [Kunjungan]
+      summary: Kunjungan nasabah tercatat di CRM IONBIT (sinkronisasi bertahap)
+      description: |
+        Siapa datang ke cabang mana, tanggal berapa, menurut CRM IONBIT. API IONBIT tidak punya data antrian, jadi
+        sumbernya transaksi IONBIT: satu baris = satu nasabah di satu outlet pada satu tanggal, dengan semua transaksi
+        IONBIT-nya. Ditarik Monitoring CS tiap 30 menit (3 hari terakhir; 30 hari terakhir sekali sehari). Urut
+        `updated_at` naik lalu `id`. Kunjungan yang semua transaksinya hilang dari IONBIT muncul lagi dengan
+        `deleted: true`.
+      parameters:
+        - { $ref: '#/components/parameters/UpdatedSince' }
+        - { $ref: '#/components/parameters/Cursor' }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 100 }
+        - name: branch
+          in: query
+          description: Kode atau id cabang Monitoring CS (harus tertaut ke outlet IONBIT)
+          schema: { type: string, example: PST }
+        - name: ionbit_outlet_id
+          in: query
+          schema: { type: integer, example: 50 }
+        - name: ionbit_customer_id
+          in: query
+          schema: { type: integer, example: 123 }
+        - name: phone
+          in: query
+          description: Nomor HP dalam bentuk apa pun (08…, 628…, +62 8…)
+          schema: { type: string }
+        - name: date_from
+          in: query
+          description: Tanggal kunjungan, inklusif
+          schema: { type: string, format: date }
+        - name: date_to
+          in: query
+          description: Tanggal kunjungan, inklusif
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Page'
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: '#/components/schemas/IonbitVisit' } }
+                      sync: { $ref: '#/components/schemas/IonbitSync' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -499,6 +553,72 @@ components:
             code: { type: string }
             name: { type: string }
         updated_at: { type: string, format: date-time }
+    IonbitVisit:
+      type: object
+      properties:
+        id: { type: string, description: '"<ionbit_customer_id>:<ionbit_outlet_id>:<tanggal>", atau "trx:<id transaksi>" bila tanpa nasabah', example: '123:50:2025-06-02' }
+        source: { type: string, enum: [ionbit] }
+        date: { type: string, format: date }
+        date_suspect: { type: boolean, description: Tanggal di IONBIT jelas keliru (sebelum 2024-07-01 atau di masa depan) }
+        recorded_at: { type: string, format: date-time, nullable: true, description: created_at transaksi paling awal di IONBIT }
+        customer:
+          type: object
+          nullable: true
+          properties:
+            ionbit_customer_id: { type: integer }
+            name: { type: string, nullable: true }
+            phone: { type: string, nullable: true }
+            phone_e164: { type: string, nullable: true }
+            nik: { type: string, nullable: true, description: Bila pelanggan ini sudah dikenali Monitoring CS }
+        outlet:
+          type: object
+          properties:
+            ionbit_outlet_id: { type: integer }
+            name: { type: string, nullable: true }
+        branch:
+          type: object
+          nullable: true
+          description: Cabang Monitoring CS yang tertaut ke outlet ini (crm_outlet_id)
+          properties:
+            id: { type: string, format: uuid }
+            crm_outlet_id: { type: integer }
+            code: { type: string }
+            name: { type: string }
+        staff:
+          type: array
+          items:
+            type: object
+            properties:
+              crm_cs_id: { type: integer }
+              name: { type: string }
+        transaction_count: { type: integer }
+        total: { type: integer }
+        grand_total: { type: integer }
+        transactions:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer, description: id transaksi IONBIT = id_sumber untuk ('ionbit', id) }
+              code: { type: string, nullable: true }
+              type: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
+              product: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string }, sku: { type: string, nullable: true } } }
+              qty: { type: integer, nullable: true }
+              total: { type: integer }
+              grand_total: { type: integer }
+              reference: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
+              customer_service: { type: object, nullable: true, properties: { id: { type: integer }, name: { type: string } } }
+              created_at: { type: string, nullable: true }
+        deleted: { type: boolean }
+        updated_at: { type: string, format: date-time }
+    IonbitSync:
+      type: object
+      properties:
+        backfill_until: { type: string, format: date, nullable: true, description: Hari terakhir yang sudah ditarik utuh selama tarikan awal }
+        backfill_finished_at: { type: string, format: date-time, nullable: true, description: null = tarikan awal riwayat IONBIT belum selesai }
+        last_run_at: { type: string, format: date-time, nullable: true }
+        last_error: { type: string, nullable: true }
+        visits: { type: integer }
     QueueCall:
       type: object
       properties:

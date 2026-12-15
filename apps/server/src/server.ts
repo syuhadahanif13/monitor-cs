@@ -17,6 +17,7 @@ import { startReiSync } from './reisource.ts';
 import { startKaryawanSync } from './karyawansource.ts';
 import { startMeterai } from './meterai.ts';
 import { antrianRoutes, startAntrian } from './antrian.ts';
+import { startIonbitKunjungan } from './ionbitkunjungan.ts';
 import { startBackplane } from './backplane.ts';
 import { isLeader, onLeadership, startLeaderElection, withSchemaLock } from './leader.ts';
 
@@ -60,6 +61,8 @@ onLeadership(() => {
   startMeterai();
   // Service status for the queue machine (ANTRIAN_API_KEY).
   startAntrian();
+  // Customer visits from the old CRM IONBIT (its transactions), for CRM NEW at /api/crm/v1/ionbit-visits: every 30 minutes.
+  startIonbitKunjungan();
   // Evidence files: S3 (S3_*) or STORAGE_DIR; the retry uploader runs once, on the leader.
   startStorage();
 });

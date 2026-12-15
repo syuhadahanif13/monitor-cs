@@ -72,7 +72,7 @@ curl -s https://monitor-cs.rajaemas.cloud/api/crm/v1/me \
 {
   "key": { "id": "2f89efd3-…", "name": "CRM — Tim Marketing" },
   "scope": { "branch": null, "all_branches": true },
-  "api_version": "1.10.0",
+  "api_version": "1.11.0",
   "server_time": "2026-11-27T16:58:08.154Z",
   "rate_limit_per_minute": 300
 }
@@ -311,6 +311,7 @@ Bila hasilnya salah, kembalikan `CRM_API_URL` dan `CRM_API_KEY` yang lama lalu d
 | Satu pelanggan (misalnya saat CS CRM membuka profil) | `GET /customers/{nik}?include=visits` |
 | Siapa yang sudah / belum mengulas di Google Maps, beserta foto buktinya | `/google-reviews` saja |
 | Antrian: tiket yang dipanggil ke counter, waktu tunggu, tiket yang tidak dilayani, dan kunjungan yang melayani tiket | `/queue-calls`, tautkan ke `/visits` lewat `visit.id` bila perlu detail |
+| Riwayat kedatangan nasabah di CRM IONBIT (siapa datang ke cabang mana, tanggal berapa) | `/ionbit-visits` |
 
 ---
 
@@ -729,6 +730,89 @@ tidak ikut.
 
 Waktu tunggu pelanggan sebelum dipanggil belum tersedia: mesin antrian tidak mengirim waktu tiket diambil.
 
+### 6.8 `GET /ionbit-visits`
+
+Kunjungan nasabah yang tercatat di **CRM IONBIT**: siapa datang ke cabang mana, tanggal berapa. API IONBIT tidak
+menyediakan data antrian, jadi sumbernya adalah transaksi IONBIT (`GET /transactions` IONBIT). Satu baris di sini adalah
+**satu nasabah di satu outlet pada satu tanggal**, beserta semua transaksi IONBIT-nya. Satu transaksi IONBIT berisi satu
+produk, jadi satu kunjungan bisa punya beberapa transaksi.
+
+Monitoring CS menarik seluruh riwayat IONBIT sekali (mulai 1 Juli 2024; tarikan awal ±2 jam setelah fitur ini aktif,
+lihat `sync.backfill_finished_at`). Setelah itu, setiap 30 menit 3 hari terakhir ditarik ulang, dan sekali sehari 30 hari
+terakhir. Sinkronisasi bertahap sama seperti `/visits` (`updated_since`, `cursor`, `next_updated_since`), diurutkan
+`updated_at` naik lalu `id`. Kunjungan hanya muncul lagi bila isinya berubah di IONBIT. Bila semua transaksinya hilang
+dari IONBIT, kunjungan muncul sekali lagi dengan `deleted: true`.
+
+| Parameter | Keterangan |
+|---|---|
+| `updated_since`, `cursor`, `limit` | Sama dengan `/customers` (maks. 200, bawaan 100) |
+| `branch` | Kode atau id cabang Monitoring CS; cabang harus tertaut ke outlet IONBIT (`crm_outlet_id`). Kunci per cabang selalu dibatasi ke cabangnya |
+| `ionbit_outlet_id` | Id outlet di IONBIT |
+| `ionbit_customer_id` | Id nasabah di IONBIT |
+| `phone` | Nomor HP dalam bentuk apa pun (`08…`, `628…`, `+62 8…`) |
+| `date_from`, `date_to` | Tanggal kunjungan `YYYY-MM-DD`, keduanya inklusif |
+
+```json
+{
+  "data": [
+    {
+      "id": "123:50:2025-06-02",
+      "source": "ionbit",
+      "date": "2025-06-02",
+      "date_suspect": false,
+      "recorded_at": "2025-06-02T07:22:10.000Z",
+      "customer": { "ionbit_customer_id": 123, "name": "Budi Santoso", "phone": "08123456789", "phone_e164": "+628123456789", "nik": null },
+      "outlet": { "ionbit_outlet_id": 50, "name": "REI - Bali 2" },
+      "branch": { "id": "5a1e…", "crm_outlet_id": 50, "code": "BL2", "name": "RAJA EMAS - BALI 2" },
+      "staff": [{ "crm_cs_id": 5, "name": "Siti" }],
+      "transaction_count": 2,
+      "total": 10000000,
+      "grand_total": 10100000,
+      "transactions": [
+        {
+          "id": 98765,
+          "code": "TRX-20250602-0001",
+          "type": { "id": 1, "name": "Jual" },
+          "product": { "id": 7, "name": "Emas Antam 5gr", "sku": "ANT-5" },
+          "qty": 1,
+          "total": 5000000,
+          "grand_total": 5050000,
+          "reference": { "id": 3, "name": "Instagram" },
+          "customer_service": { "id": 5, "name": "Siti" },
+          "created_at": "2025-06-02T14:22:10+07:00"
+        }
+      ],
+      "deleted": false,
+      "updated_at": "2026-12-15T10:02:11.418Z"
+    }
+  ],
+  "has_more": true,
+  "next_cursor": "WyIyMDI2LTEyLTE1…",
+  "next_updated_since": null,
+  "sync": { "backfill_until": "2026-12-14", "backfill_finished_at": "2026-12-15T12:10:00.000Z", "last_run_at": "2026-12-15T12:40:00.000Z", "last_error": null, "visits": 401234 }
+}
+```
+
+| Field | Arti |
+|---|---|
+| `id` | Kunci kunjungan: `<ionbit_customer_id>:<ionbit_outlet_id>:<tanggal>`, atau `trx:<id transaksi>` bila transaksi IONBIT tanpa nasabah |
+| `date`, `date_suspect` | Tanggal kunjungan seperti diketik di IONBIT. `date_suspect` = `true` bila jelas keliru (sebelum 1 Juli 2024 atau di masa depan, mis. 1957); baris itu tetap disajikan |
+| `recorded_at` | Waktu transaksi pertama kunjungan itu dicatat di IONBIT |
+| `customer.nik` | NIK bila nasabah ini sudah dikenali Monitoring CS (CS pernah melayaninya dan mencocokkannya ke IONBIT); selain itu `null` |
+| `branch` | Cabang Monitoring CS yang tertaut ke outlet ini; `null` bila outletnya bukan toko yang tertaut (Shopee, event, …) |
+| `staff` | CS IONBIT yang mencatat transaksi kunjungan ini, dengan `crm_cs_id` yang sama dengan `staff.crm_cs_id` di `/visits` |
+| `transactions[].id` | Id transaksi IONBIT: kunci `('ionbit', id)` di CRM NEW (lihat 5.4) |
+| `deleted` | Semua transaksi kunjungan ini sudah tidak ada di IONBIT |
+| `sync` | Kemajuan tarikan dari IONBIT. Selama `backfill_finished_at` masih `null`, riwayat lama belum lengkap |
+
+Catatan:
+
+- Data ini **milik CRM IONBIT** (5.4). Simpan dengan `sumber = 'ionbit'` dan jangan digabung dengan `/visits` lewat
+  tanggal atau nama. Sejak tanggal mulai sebuah cabang memakai Monitoring CS, kunjungan counter cabang itu diambil dari
+  `/visits`; bila toko masih mengisi IONBIT juga, kunjungan yang sama akan muncul di keduanya.
+- Pengunjung yang antre lalu tidak bertransaksi tidak tercatat di IONBIT, jadi tidak ada di sini. Untuk itu pakai
+  `/queue-calls` (sejak mesin antrian terhubung ke Monitoring CS).
+
 ---
 
 ## 7. Kamus data
@@ -1085,6 +1169,7 @@ Belum ada. Tarik berkala dengan `updated_since`. Bila dibutuhkan, hubungi tim Ra
 
 | Versi | Tanggal | Perubahan |
 |---|---|---|
+| 1.11.0 | 2026-12-15 | `GET /ionbit-visits`: kunjungan nasabah tercatat di CRM IONBIT (per nasabah, outlet, tanggal, beserta transaksi IONBIT-nya), ditarik Monitoring CS dari IONBIT, sinkron bertahap |
 | 1.10.0 | 2026-12-13 | `GET /queue-calls`: data antrian per panggilan tiket (cabang, counter, waktu panggil/mulai/dilayani, status, petugas, kunjungan yang melayani, pelanggan) |
 | 1.9.0 | 2026-12-13 | `GET /google-reviews`: status ulasan Google Maps per pelanggan (cabang, waktu, foto bukti, filter `reviewed`). `google_review.proof_url` di `/visits`. `review.google_reviewed` di `/customers` ikut menghitung pengulas yang dikenal dari CRM IONBIT |
 | 1.8.0 | 2026-12-07 | `invalidation` di `/visits`: transaksi yang sudah dibayar lalu dinyatakan tidak berlaku (alasan, siapa, kapan) |
