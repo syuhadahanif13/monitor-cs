@@ -190,13 +190,16 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     invalid: t.invalid_at ? { at: t.invalid_at.toISOString(), alasan: t.invalid_alasan ?? '', oleh: t.invalid_nama ?? null } : null,
     ttdPusat: t.pusat_ttd_path ? { url: fileUrl(t.pusat_ttd_path)!, nama: t.pusat_ttd_nama ?? null, at: t.pusat_ttd_at.toISOString() } : null,
     ttdCs: t.cs_ttd_path ? { url: fileUrl(t.cs_ttd_path)!, nama: t.cs_ttd_nama ?? null, at: t.cs_ttd_at.toISOString() } : null,
+    revisi: t.revisi_at
+      ? { ke: t.revisi_ke ?? null, dari: t.revisi_dari, alasan: t.revisi_alasan ?? '', oleh: t.revisi_oleh ?? null, at: t.revisi_at.toISOString(), n: t.revisi_n ?? 0, ubah: t.revisi_ubah ?? [] }
+      : null,
   };
 }
 
 /** What the customer tablet receives: same data, NIK masked, without the staff's cancellation note. */
 export function forDisplay(tx: Transaction): Transaction {
   const documents = tx.documents.map((d) => (d.meterai ? { ...d, meterai: { ...d.meterai, error: null } } : d));
-  return { ...tx, batal: null, documents, customer: { ...tx.customer, nik: maskNik(tx.customer.nik), idNomor: tx.customer.idNomor && maskNik(tx.customer.idNomor) } };
+  return { ...tx, batal: null, revisi: null, documents, customer: { ...tx.customer, nik: maskNik(tx.customer.nik), idNomor: tx.customer.idNomor && maskNik(tx.customer.idNomor) } };
 }
 
 /**

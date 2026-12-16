@@ -421,6 +421,21 @@ export interface Transaction {
   ttdCs?: { url: string; nama: string | null; at: string } | null;
   /** "Diketahui Pusat": admin pusat or the branch's finance signs electronically after the Head Store validated. */
   ttdPusat?: { url: string; nama: string | null; at: string } | null;
+  /**
+   * Revision of an unpaid sell transaction (sent back by Finance, or pulled back by the Head Store). ke = who is fixing it
+   * now ('headstore' | 'cs'), null once validated again; ubah = what was changed during revisions. Staff only.
+   */
+  revisi?: Revisi | null;
+}
+
+export interface Revisi {
+  ke: 'headstore' | 'cs' | null;
+  dari: 'finance' | 'headstore';
+  alasan: string;
+  oleh: string | null;
+  at: string;
+  n: number;
+  ubah: { apa: string; oleh: string; at: string; ket?: string }[];
 }
 
 /**

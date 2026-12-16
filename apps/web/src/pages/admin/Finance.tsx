@@ -3,11 +3,12 @@
 // and the seller gets WhatsApp) and can undo a payout recorded by mistake.
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { STATUS_LABEL, rupiah, type Transaction, type TxStatus } from '@rajaemas/shared';
+import { STATUS_LABEL, rupiah, type Revisi, type Transaction, type TxStatus } from '@rajaemas/shared';
 import { api, fmtDate, getToken, unduh } from '../../api';
 import { RekeningBadge, TopBar, useToast } from '../../components/ui';
 import AdminLinks from './AdminLinks';
 import { SignaturePad } from '../../components/SignaturePad';
+import RevisiInfo from '../../components/RevisiInfo';
 
 interface Row {
   id: string;
@@ -40,6 +41,14 @@ interface Row {
   /** Finance officer working this transaction now (hold not yet expired). */
   pegang_by: string | null;
   pegang_nama: string | null;
+  /** Revisions: how many times sent back, the last one's reason, and what changed. */
+  revisi_n: number;
+  revisi_ke: Revisi['ke'];
+  revisi_dari: Revisi['dari'] | null;
+  revisi_alasan: string | null;
+  revisi_oleh: string | null;
+  revisi_at: string | null;
+  revisi_ubah: Revisi['ubah'];
 }
 interface Rekap {
   id: string;
@@ -347,6 +356,7 @@ export default function Finance() {
                       <td data-label="Transaksi">
                         <b>{r.no}</b>
                         {r.demo && <span className="pill live" style={{ marginLeft: 6 }}>DEMO</span>}
+                        {r.revisi_n > 0 && <span className="pill revisi" style={{ marginLeft: 6 }}>Direvisi{r.revisi_n > 1 ? ` ${r.revisi_n}×` : ''}</span>}
                         {r.pegang_nama && r.pegang_by !== me?.staff.id && (
                           <div className="fin-pegang">
                             <span className="ms" aria-hidden>lock</span> dipegang {r.pegang_nama}
@@ -404,6 +414,10 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
   const [ttd, setTtd] = useState<string | null>(null);
   const [tandaTangan, setTandaTangan] = useState(false);
   const [busy, setBusy] = useState(false);
+  // send back to the branch: reason + to whom (Head Store checks it first, or straight to the CS)
+  const [kembali, setKembali] = useState(false);
+  const [alasanKembali, setAlasanKembali] = useState('');
+  const [keKembali, setKeKembali] = useState<'headstore' | 'cs'>('headstore');
   const fileRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     setBukti(null);
@@ -447,6 +461,13 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
         {row.no} <span className={`pill ${row.status === 'lunas' ? 'ok' : row.status === 'dibayar' ? 'live' : 'bad'}`}>{STATUS_LABEL[row.status]}</span>
       </header>
       <div className="body">
+        {row.revisi_at && row.revisi_dari && (
+          <div style={{ marginBottom: 12 }}>
+            <RevisiInfo
+              r={{ ke: row.revisi_ke, dari: row.revisi_dari, alasan: row.revisi_alasan ?? '', oleh: row.revisi_oleh, at: row.revisi_at, n: row.revisi_n, ubah: row.revisi_ubah }}
+            />
+          </div>
+        )}
         {lain && (
           <div className="banner warn" style={{ marginBottom: 12 }}>
             <span className="ms" aria-hidden>lock</span>
@@ -560,6 +581,56 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
           </>
         )}
 
+        {row.status === 'menunggu_pembayaran' && !row.paid_at && (
+          <div className="fin-kembali">
+            {!kembali ? (
+              <button className="btn ghost sm" disabled={terkunci || busy} onClick={() => setKembali(true)}>
+                <span className="ms" aria-hidden>undo</span> Kembalikan ke cabang (data tidak sesuai)
+              </button>
+            ) : (
+              <>
+                <label className="f">Apa yang tidak sesuai atau kurang?</label>
+                <textarea
+                  className="in"
+                  rows={2}
+                  maxLength={300}
+                  value={alasanKembali}
+                  onChange={(e) => setAlasanKembali(e.target.value)}
+                  placeholder="mis. nama rekening beda dengan KTP, foto barang buram"
+                  style={{ width: '100%' }}
+                />
+                <div className="chips" style={{ margin: '8px 0' }}>
+                  <button type="button" className={`chip ${keKembali === 'headstore' ? 'on' : ''}`} onClick={() => setKeKembali('headstore')}>
+                    Ke Head Store
+                  </button>
+                  <button type="button" className={`chip ${keKembali === 'cs' ? 'on' : ''}`} onClick={() => setKeKembali('cs')}>
+                    Langsung ke CS
+                  </button>
+                </div>
+                <div className="row" style={{ gap: 8 }}>
+                  <button
+                    className="btn sm"
+                    disabled={terkunci || busy || alasanKembali.trim().length < 5}
+                    onClick={() =>
+                      act(
+                        () => api(`/api/finance/tx/${row.id}/kembalikan`, { body: { alasan: alasanKembali, ke: keKembali } }),
+                        `${row.no} dikembalikan ke ${keKembali === 'cs' ? 'CS' : 'Head Store'} untuk revisi`,
+                      )
+                    }
+                  >
+                    Kembalikan
+                  </button>
+                  <button className="btn ghost sm" onClick={() => setKembali(false)}>
+                    Batal
+                  </button>
+                </div>
+                <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>
+                  Transaksi kembali menunggu validasi Head Store; setelah diperbaiki dan divalidasi lagi, muncul lagi di daftar perlu dibayar.
+                </p>
+              </>
+            )}
+          </div>
+        )}
         {row.paidProofUrl && (
           // the proof itself on the page (a PDF stays a link): cash paid by CS at the counter, or a transfer
           <div className="fin-bukti">

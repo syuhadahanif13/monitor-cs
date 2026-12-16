@@ -37,6 +37,7 @@ export async function headStoreRoutes(app: FastifyInstance) {
           : "t.status = 'batal' AND EXISTS (SELECT 1 FROM audit_log a WHERE a.tx_id = t.id AND a.action = 'hs.tolak')";
     const rows = await q(
       `SELECT t.id, t.no, t.status, t.total, t.bank, t.pembayaran, t.demo, t.created_at, t.hs_validated_at, t.hs_validated_nama, t.paid_at,
+              t.revisi_ke, t.revisi_dari, t.revisi_alasan, t.revisi_n,
               t.customer->>'nama' AS nama, c.nama AS counter, st.nama AS staff,
               (SELECT d.signed_at FROM documents d WHERE d.tx_id = t.id AND d.kind = 'persetujuan') AS signed_at,
               (SELECT count(*) FROM items i WHERE i.tx_id = t.id)::int AS n_item
@@ -68,6 +69,7 @@ export async function headStoreRoutes(app: FastifyInstance) {
     const t = await hsTx(s, (req.params as { id: string }).id);
     if (t.status !== 'menunggu_validasi') throw bad('Transaksi tidak sedang menunggu validasi Head Store');
     // Nota signatures in order: customer → CS → Head Store.
+    if (t.revisi_ke === 'cs') throw bad('Transaksi sedang direvisi CS — tunggu CS selesai merevisi');
     if (!t.cs_ttd_path && !t.demo) throw bad('CS belum menandatangani nota — minta CS menandatangani di konsol dulu');
     const ttd = (req.body as any)?.ttd;
     if (!ttd && !t.demo) throw bad('Tanda tangan Head Store wajib diisi');
@@ -75,12 +77,12 @@ export async function headStoreRoutes(app: FastifyInstance) {
     const catatan = String((req.body as any)?.catatan ?? '').trim().slice(0, 300) || null;
     const r = await q(
       `UPDATE transactions SET status = 'menunggu_pembayaran', step = 'pembayaran', hs_validated_at = now(), hs_validated_by = $2,
-              hs_validated_nama = $3, hs_catatan = $4, hs_ttd_path = $5
-        WHERE id = $1 AND status = 'menunggu_validasi' RETURNING id`,
+              hs_validated_nama = $3, hs_catatan = $4, hs_ttd_path = $5, revisi_ke = NULL
+        WHERE id = $1 AND status = 'menunggu_validasi' AND revisi_ke IS DISTINCT FROM 'cs' RETURNING id`,
       [t.id, s.sid, s.nama, catatan, ttdPath],
     );
     if (!r.length) throw bad('Transaksi tidak sedang menunggu validasi Head Store');
-    await audit(t.id, `${s.nama} (Head Store)`, 'hs.validasi', { catatan, total: Number(t.total), metode: t.pembayaran?.metode ?? null });
+    await audit(t.id, `${s.nama} (Head Store)`, 'hs.validasi', { catatan, total: Number(t.total), metode: t.pembayaran?.metode ?? null, ...(t.revisi_ke ? { setelahRevisi: t.revisi_n } : {}) });
     await publishTx(t.counter_id);
     // transfer: the customer may leave — tell them the money is on its way (the tablet promises it)
     if (t.pembayaran?.metode !== 'tunai') void autoWhatsApp(t.id, 'dana_diproses');

@@ -10,6 +10,7 @@ import BranchSwitch from '../../components/BranchSwitch';
 import MeteraiInfo from '../../components/Meterai';
 import { SignaturePad } from '../../components/SignaturePad';
 import AdminLinks from './AdminLinks';
+import RevisiInfo from '../../components/RevisiInfo';
 
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -34,6 +35,8 @@ interface Row {
   counter: string;
   staff: string;
   n_item: number;
+  revisi_ke: 'headstore' | 'cs' | null;
+  revisi_n: number;
 }
 interface Data {
   tab: string;
@@ -130,6 +133,7 @@ export default function HeadStore() {
                   <div className="muted" style={{ fontSize: 13 }}>
                     {r.no} · {r.n_item} item · {r.pembayaran?.metode === 'tunai' ? 'tunai' : `transfer ${r.bank?.bank ?? ''}`}
                     {r.demo && <span className="pill live" style={{ marginLeft: 6 }}>DEMO</span>}
+                    {r.revisi_ke && <span className="pill revisi" style={{ marginLeft: 6 }}>{r.revisi_ke === 'cs' ? 'Revisi di CS' : 'Perlu revisi'}</span>}
                   </div>
                   <div className="muted" style={{ fontSize: 12 }}>
                     {r.counter} · CS {r.staff} · {fmtDate(r.signed_at ?? r.created_at)}
@@ -156,6 +160,7 @@ export default function HeadStore() {
 }
 
 function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => void; onError: (msg: string) => void }) {
+  const nav = useNavigate();
   const [tx, setTx] = useState<HsTx | null>(null);
   const [catatan, setCatatan] = useState('');
   const [ttd, setTtd] = useState<string | null>(null);
@@ -279,7 +284,31 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
 
       <div className="card">
         <div className="body">
-          {tx.status === 'menunggu_validasi' ? (
+          {tx.revisi && <div style={{ marginBottom: 12 }}><RevisiInfo r={tx.revisi} /></div>}
+          {tx.status === 'menunggu_validasi' && (
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+              <button className="btn sm" onClick={() => nav(`/revisi/${tx.id}`)}>
+                <span className="ms" aria-hidden>undo</span> Revisi data
+              </button>
+              {tx.revisi?.ke !== 'cs' && (
+                <button
+                  className="btn ghost sm"
+                  disabled={busy}
+                  onClick={() => {
+                    const alasan = prompt('Apa yang perlu diperbaiki CS? (CS bisa mengubah data transaksi ini sampai selesai merevisi)', tx.revisi?.ke ? tx.revisi.alasan : '');
+                    if (alasan) void act('kembalikan', { ke: 'cs', alasan }, `${tx.no} dikembalikan ke CS untuk revisi`);
+                  }}
+                >
+                  Minta CS merevisi
+                </button>
+              )}
+            </div>
+          )}
+          {tx.status === 'menunggu_validasi' && tx.revisi?.ke === 'cs' ? (
+            <p className="muted" style={{ margin: 0 }}>
+              Menunggu CS <b>{tx.staff.nama}</b> menyelesaikan revisi. Validasi bisa dilakukan setelah CS mengirimnya kembali.
+            </p>
+          ) : tx.status === 'menunggu_validasi' ? (
             <>
               <div className="ttd-urutan">
                 <span className="ok">✓ Pelanggan</span>
@@ -328,6 +357,22 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
               <span className="muted">
                 {tx.status === 'lunas' ? `Dana sudah dibayarkan${tx.paidBy ? ` oleh ${tx.paidBy}` : ''}.` : tunai ? 'Menunggu CS menyerahkan uang tunai.' : 'Menunggu Finance mentransfer.'}
               </span>
+              {tx.status === 'menunggu_pembayaran' && !tx.paidAt && (
+                <>
+                  <br />
+                  <button
+                    className="btn ghost sm"
+                    style={{ marginTop: 8 }}
+                    disabled={busy}
+                    onClick={() => {
+                      const alasan = prompt('Alasan menarik transaksi ini untuk revisi? (Finance belum bisa membayar sampai divalidasi lagi)');
+                      if (alasan) void act('kembalikan', { ke: 'headstore', alasan }, `${tx.no} ditarik untuk revisi`);
+                    }}
+                  >
+                    <span className="ms" aria-hidden>undo</span> Tarik untuk revisi
+                  </button>
+                </>
+              )}
               {tx.invalid ? (
                 <span className="hs-tolak" style={{ display: 'block', marginTop: 10 }}>
                   <b>⛔ Diinvalidasi{tx.invalid.oleh ? ` oleh ${tx.invalid.oleh}` : ''}</b> · {fmtDate(tx.invalid.at)}

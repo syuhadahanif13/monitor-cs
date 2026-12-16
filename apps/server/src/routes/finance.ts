@@ -8,6 +8,7 @@ import { publishTx } from '../realtime.ts';
 import { HttpError, PEGANG_MENIT, bad, cabangGrup, cakupanFinance, decodeUpload, dipegangLain, payout, staffOf } from './bersama.ts';
 import { env } from '../env.ts';
 import { financePdf, financeXlsx, type BarisEkspor, type DataEkspor } from '../financeexport.ts';
+import { kembalikanRevisi } from './revisi.ts';
 
 export async function financeRoutes(app: FastifyInstance) {
   // ---------- Finance pusat: payouts of every branch ----------
@@ -54,6 +55,7 @@ export async function financeRoutes(app: FastifyInstance) {
     q(
       `SELECT t.id, t.no, t.status, t.step, t.jenis, t.total, t.bank, t.pembayaran, t.paid_at, t.received_at, t.created_at, t.demo, t.paid_by, t.paid_by_nama,
               t.hs_validated_at, t.hs_validated_nama, t.paid_proof_path, t.pusat_ttd_at, t.pusat_ttd_nama,
+              t.revisi_n, t.revisi_ubah, t.revisi_ke, t.revisi_dari, t.revisi_alasan, t.revisi_oleh, t.revisi_at,
               CASE WHEN t.fin_pegang_at > now() - interval '${PEGANG_MENIT} minutes' THEN t.fin_pegang_by END AS pegang_by,
               CASE WHEN t.fin_pegang_at > now() - interval '${PEGANG_MENIT} minutes' THEN t.fin_pegang_nama END AS pegang_nama, t.customer->>'nama' AS nama, t.customer->>'hp' AS hp, b.id AS branch_id, b.nama AS branch, c.nama AS counter,
               s.nama AS staff, (SELECT d.signed_at FROM documents d WHERE d.tx_id = t.id AND d.kind = 'persetujuan') AS signed_at,
@@ -256,6 +258,17 @@ export async function financeRoutes(app: FastifyInstance) {
     if (!r.length) throw bad('Nota ini sudah ditandatangani Pusat');
     await audit(t.id, `${s.nama} (pusat)`, 'pusat.ttd', { path, role: s.role });
     await publishTx(t.counter_id);
+    return { ok: true };
+  });
+
+  // Data missing or not matching: back to the branch before paying. To the Head Store, which fixes it or passes it on
+  // to the CS ('cs' sends it straight to the CS). The Head Store validates again, then it is payable again.
+  app.post('/api/finance/tx/:id/kembalikan', async (req) => {
+    const s = financeOf(req);
+    const t = await txFinance(s, (req.params as { id: string }).id);
+    cekPegang(t, s);
+    const b = (req.body ?? {}) as { ke?: string; alasan?: string };
+    await kembalikanRevisi(t, { ke: b.ke === 'cs' ? 'cs' : 'headstore', dari: 'finance', alasan: String(b.alasan ?? ''), oleh: s.nama, aktor: `${s.nama} (finance)` });
     return { ok: true };
   });
 

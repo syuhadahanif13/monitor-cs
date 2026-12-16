@@ -3455,3 +3455,20 @@ html body.cs-nav-bawah .topbar.topbar .where-peran { color: var(--fg-text-2); }
 .fin-pegang .ms { font-size: 14px; line-height: 14px; }
 .banner.warn { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; background: #fff4dc; color: #6b4600; font-size: 13px; line-height: 1.45; }
 .banner.warn .ms { font-size: 18px; line-height: 18px; color: #b07400; }
+/* revision of an unpaid sell transaction (sent back by Finance / Head Store) */
+.pill.revisi { background: #fff4dc; color: #8a5a00; }
+.revisi-info { padding: 10px 12px; border-radius: 12px; background: #f6f3fd; font-size: 13px; line-height: 1.45; }
+.revisi-info.aktif { background: #fff4dc; }
+.revisi-info .ms { font-size: 17px; line-height: 17px; vertical-align: -3px; }
+.revisi-alasan { margin-top: 4px; font-style: italic; }
+.revisi-ubah { margin: 6px 0 0; padding-left: 18px; }
+.revisi-ubah li { margin: 2px 0; }
+.revisi-kartu { margin-top: 14px; }
+.revisi-foto { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+.revisi-foto-item { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; font-size: 13px; }
+.revisi-foto-gambar { width: 100%; aspect-ratio: 4 / 3; border-radius: 10px; background: #f3f1f8; display: grid; place-items: center; overflow: hidden; }
+.revisi-foto-gambar img { width: 100%; height: 100%; object-fit: cover; }
+.fin-kembali { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(55, 31, 118, .1); }
+.revisi-cs { margin: 0 0 16px; padding: 12px 14px; border-radius: 16px; background: #fff4dc; color: #6b4600; display: flex; flex-direction: column; gap: 8px; }
+.revisi-cs .ms { font-size: 18px; line-height: 18px; vertical-align: -4px; }
+.revisi-cs-item { display: flex; gap: 12px; align-items: center; justify-content: space-between; text-align: left; padding: 10px 12px; border: 0; border-radius: 12px; background: rgba(255, 255, 255, .8); cursor: pointer; font: inherit; color: var(--fg-title); }

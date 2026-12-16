@@ -57,6 +57,7 @@ import { BeliDone, BeliItems } from './Beli';
 import { TtdCs } from '../../components/TtdCs';
 import { FotoProfil } from '../../components/FotoProfil';
 import TidakJadi from '../../components/TidakJadi';
+import RevisiCs from '../../components/RevisiCs';
 import { AcuanPicker, AirScalePanel } from './AirScale';
 import { LANGKAH, StepBar as LangkahBar, posisiLangkah } from '../customer/TabletKit';
 
@@ -194,6 +195,7 @@ export default function Console() {
           <h1>{pageTitle(tx)}</h1>
         </div>
         {counterId && <AntrianBar call={live.antrianCall} counterId={counterId} counterName={counter?.nama ?? ''} txId={tx?.id ?? null} nama={tx?.customer.nama} jenis={tx?.jenis} run={run} />}
+        {me.staff.role === 'cs' && <RevisiCs />}
         <nav className="cs-aksi" aria-label="Alat loket">
           {tx?.jenis !== 'cek' && (
             <button type="button" className="cs-aksi-item" onClick={() => setHargaOpen(true)}>
