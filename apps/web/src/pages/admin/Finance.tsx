@@ -37,6 +37,9 @@ interface Row {
   staff: string;
   paidProofUrl: string | null;
   notaUrl: string;
+  /** Finance officer working this transaction now (hold not yet expired). */
+  pegang_by: string | null;
+  pegang_nama: string | null;
 }
 interface Rekap {
   id: string;
@@ -105,8 +108,11 @@ const fileToDataUrl = (f: File) =>
 
 export default function Finance() {
   const nav = useNavigate();
-  const [me, setMe] = useState<{ staff: { nama: string; role: string } } | null>(null);
-  const [branches, setBranches] = useState<{ id: string; nama: string }[]>([]);
+  const [me, setMe] = useState<{ staff: { id: string; nama: string; role: string } } | null>(null);
+  const [branches, setBranches] = useState<{ id: string; nama: string; grup_id: string | null }[]>([]);
+  // group = category filter; an account in a group starts on its own group ('' = all branches, null = not loaded)
+  const [grupList, setGrupList] = useState<{ id: string; nama: string; jam: string | null; n_cabang: number }[]>([]);
+  const [grup, setGrup] = useState<string | null>(null);
   const [status, setStatus] = useState('menunggu_pembayaran');
   const [branch, setBranch] = useState('');
   const [query, setQuery] = useState('');
@@ -124,7 +130,7 @@ export default function Finance() {
   const sejak = useRef<string | null>(null);
   const [izinNotif, setIzinNotif] = useState(bisaNotif ? Notification.permission : 'denied');
   // the same filter for the list, its totals and the export
-  const saringan = `status=${status}&branch=${branch}&q=${encodeURIComponent(query)}&demo=${demo ? 1 : 0}&oleh=${oleh}&dari=${dari}&sampai=${sampai}&tgl=${tgl}`;
+  const saringan = `grup=${grup ?? ''}&status=${status}&branch=${branch}&q=${encodeURIComponent(query)}&demo=${demo ? 1 : 0}&oleh=${oleh}&dari=${dari}&sampai=${sampai}&tgl=${tgl}`;
   const load = () =>
     api<Data>(`/api/finance/tx?${saringan}${sejak.current ? `&sejak=${encodeURIComponent(sejak.current)}` : ''}`)
       .then((d) => {
@@ -148,9 +154,14 @@ export default function Finance() {
       return;
     }
     api('/api/me').then(setMe, () => nav('/admin/login?next=/finance'));
-    api<{ id: string; nama: string }[]>('/api/finance/branches').then(setBranches, () => {});
+    api<{ id: string; nama: string; grup_id: string | null }[]>('/api/finance/branches').then(setBranches, () => {});
+    api<{ milik: string | null; grup: { id: string; nama: string; jam: string | null; n_cabang: number }[] }>('/api/finance/grup').then(
+      (g) => (setGrupList(g.grup), setGrup(g.milik ?? '')),
+      () => setGrup(''),
+    );
   }, []);
   useEffect(() => {
+    if (grup === null) return;
     load();
     const t = setInterval(load, 15_000); // payouts change at the counters too
     return () => clearInterval(t);
@@ -172,7 +183,9 @@ export default function Finance() {
   useEffect(() => {
     document.title = `${perlu ? `(${perlu}) ` : ''}Finance · Raja Emas`;
   }, [perlu]);
-  const wilayah = data?.grup ? `Finance · ${data.grup.nama}` : 'Finance pusat';
+  const grupNama = grupList.find((g) => g.id === grup)?.nama;
+  const wilayah = data?.grup ? `Finance · grup ${data.grup.nama}` : 'Finance';
+  const cabangPilihan = grup ? branches.filter((b) => b.grup_id === grup) : branches;
 
   return (
     <>
@@ -194,15 +207,6 @@ export default function Finance() {
             </span>
           )}
         </div>
-        {data?.grup ? (
-          <p className="muted" style={{ margin: '0 0 12px' }}>
-            Akun ini hanya melihat dan membayar transaksi {branches.length} cabang grup <b>{data.grup.nama}</b>.
-          </p>
-        ) : data?.dipegangGrup ? (
-          <p className="muted" style={{ margin: '0 0 12px' }}>
-            {data.dipegangGrup} cabang dipegang finance grup dan tidak tampil di sini; akun ini melihat {branches.length} cabang lainnya.
-          </p>
-        ) : null}
         <div className="fin-stats">
           {(['menunggu_pembayaran', 'lunas'] as TxStatus[]).map((k) => (
             <button key={k} className={`fin-stat ${status === k ? 'on' : ''}`} onClick={() => setStatus(k)}>
@@ -215,7 +219,7 @@ export default function Finance() {
         {!!data?.rekap.length && (
           <div className="card" style={{ marginTop: 16 }}>
             <header>
-              Pembayaran per petugas finance <small>dibayar & selesai · {branch ? 'cabang terpilih' : data?.grup ? `semua cabang grup ${data.grup.nama}` : data?.dipegangGrup ? 'cabang di luar grup finance' : 'semua cabang'}</small>
+              Pembayaran per petugas finance <small>dibayar & selesai · {branch ? 'cabang terpilih' : grupNama ? `cabang grup ${grupNama}` : 'semua cabang'}</small>
             </header>
             <div className="fin-rekap">
               {data.rekap.map((r) => (
@@ -244,9 +248,23 @@ export default function Finance() {
               </button>
             ))}
           </div>
+          <select
+            className="in"
+            style={{ width: 270 }}
+            value={grup ?? ''}
+            onChange={(e) => (setGrup(e.target.value), setBranch(''))}
+            aria-label="Grup cabang"
+          >
+            <option value="">Semua grup</option>
+            {grupList.map((g) => (
+              <option key={g.id} value={g.id}>
+                Grup {g.nama} · {g.n_cabang} cabang{g.id === data?.grup?.id ? ' (grup saya)' : ''}
+              </option>
+            ))}
+          </select>
           <select className="in" style={{ width: 240 }} value={branch} onChange={(e) => setBranch(e.target.value)}>
-            <option value="">Semua cabang</option>
-            {branches.map((b) => (
+            <option value="">{grupNama ? `Semua cabang grup ${grupNama}` : 'Semua cabang'}</option>
+            {cabangPilihan.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.nama}
               </option>
@@ -329,6 +347,11 @@ export default function Finance() {
                       <td data-label="Transaksi">
                         <b>{r.no}</b>
                         {r.demo && <span className="pill live" style={{ marginLeft: 6 }}>DEMO</span>}
+                        {r.pegang_nama && r.pegang_by !== me?.staff.id && (
+                          <div className="fin-pegang">
+                            <span className="ms" aria-hidden>lock</span> dipegang {r.pegang_nama}
+                          </div>
+                        )}
                         <div className="muted" style={{ fontSize: 12 }}>{fmtDate(r.signed_at ?? r.created_at)}</div>
                       </td>
                       <td data-label="Penjual">{r.nama}</td>
@@ -367,7 +390,7 @@ export default function Finance() {
             )}
           </div>
           <div style={{ flex: 1, minWidth: 340 }}>
-            {row ? <Detail row={row} onDone={(m) => (showToast(m), load())} onError={showToast} /> : <div className="card"><div className="body muted">Pilih transaksi untuk membayar atau melihat bukti.</div></div>}
+            {row ? <Detail key={row.id} row={row} onDone={(m) => (showToast(m), load())} onError={showToast} /> : <div className="card"><div className="body muted">Pilih transaksi untuk membayar atau melihat bukti.</div></div>}
           </div>
         </div>
       </div>
@@ -387,6 +410,25 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
     setTtd(null);
     setTandaTangan(false);
   }, [row.id]);
+  // Take the hold while this transaction is open (renewed every minute), release it when leaving. Held by someone
+  // else: the actions stay locked until they release it or their hold goes idle.
+  const [lain, setLain] = useState<string | null>(null);
+  useEffect(() => {
+    let aktif = true;
+    const ambil = () =>
+      api<{ ok: boolean; oleh?: string }>(`/api/finance/tx/${row.id}/pegang`, { body: {} }).then(
+        (r) => aktif && setLain(r.ok ? null : (r.oleh ?? 'petugas lain')),
+        () => {},
+      );
+    ambil();
+    const t = setInterval(ambil, 60_000);
+    return () => {
+      aktif = false;
+      clearInterval(t);
+      api(`/api/finance/tx/${row.id}/lepas`, { body: {} }).catch(() => {});
+    };
+  }, [row.id]);
+  const terkunci = !!lain;
   const act = async (fn: () => Promise<unknown>, msg: string) => {
     setBusy(true);
     try {
@@ -405,6 +447,14 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
         {row.no} <span className={`pill ${row.status === 'lunas' ? 'ok' : row.status === 'dibayar' ? 'live' : 'bad'}`}>{STATUS_LABEL[row.status]}</span>
       </header>
       <div className="body">
+        {lain && (
+          <div className="banner warn" style={{ marginBottom: 12 }}>
+            <span className="ms" aria-hidden>lock</span>
+            <span>
+              Sedang dipegang <b>{lain}</b>. Pembayaran, tanda tangan, dan pembatalan terkunci sampai dilepas (otomatis setelah 15 menit tanpa kegiatan).
+            </span>
+          </div>
+        )}
         <div className="total-card" style={{ marginBottom: 12 }}>
           <div className="eyebrow">Dibayarkan ke {row.nama}</div>
           <div className="big">{rupiah(row.total)}</div>
@@ -502,7 +552,7 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
             <button
               className="btn gold"
               style={{ marginTop: 10, width: '100%' }}
-              disabled={busy || !bukti}
+              disabled={terkunci || busy || !bukti}
               onClick={() => act(() => api(`/api/finance/tx/${row.id}/paid`, { body: { bukti: bukti ?? undefined } }), 'Dibayar — transaksi selesai, penjual menerima WhatsApp')}
             >
               {cash ? 'Tandai sudah dibayar tunai' : 'Simpan bukti & tandai dibayar'}
@@ -531,7 +581,7 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
         {(row.status === 'dibayar' || row.status === 'lunas') && row.paid_at && !row.received_at && (
           <button
             className="btn ghost sm"
-            disabled={busy}
+            disabled={terkunci || busy}
             onClick={() => {
               const alasan = prompt('Alasan membatalkan status dibayar (mis. transfer gagal, salah bukti)?');
               if (alasan) act(() => api(`/api/finance/tx/${row.id}/batal-bayar`, { body: { alasan } }), 'Kembali ke: menunggu pembayaran');
@@ -556,7 +606,7 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
               <div className="row" style={{ gap: 8, marginTop: 8 }}>
                 <button
                   className="btn sm"
-                  disabled={busy || !ttd}
+                  disabled={terkunci || busy || !ttd}
                   onClick={() => act(() => api(`/api/finance/tx/${row.id}/ttd-pusat`, { body: { ttd } }), 'Nota ditandatangani Pusat')}
                 >
                   Simpan tanda tangan
@@ -567,7 +617,7 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
               </div>
             </>
           ) : (
-            <button className="btn ghost sm" onClick={() => setTandaTangan(true)}>
+            <button className="btn ghost sm" disabled={terkunci} onClick={() => setTandaTangan(true)}>
               Tanda tangani sebagai Pusat
             </button>
           )}

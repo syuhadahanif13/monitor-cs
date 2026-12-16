@@ -452,24 +452,29 @@ export async function payout(t: any, s: StaffSession, bukti?: string) {
   void autoWhatsApp(t.id);
 }
 
+/**
+ * Every finance account sees and pays every branch (all access). Its group (finance_grup) is only a category: the
+ * page's starting filter and a download filter. cabang stays in the shape callers use: null = every branch.
+ */
 export const cakupanFinance = async (s: StaffSession) => {
   if (s.role !== 'finance') return { grup: null, cabang: null as string[] | null, dipegangGrup: 0 };
-  const g = await one(
-    `SELECT g.id, g.nama, COALESCE(array_agg(c.branch_id) FILTER (WHERE c.branch_id IS NOT NULL), '{}') AS cabang
-       FROM staff s JOIN finance_grup g ON g.id = s.finance_grup_id LEFT JOIN finance_grup_cabang c ON c.grup_id = g.id
-      WHERE s.id = $1 GROUP BY g.id`,
-    [s.sid],
-  );
-  if (g) return { grup: { id: g.id as string, nama: g.nama as string }, cabang: g.cabang as string[], dipegangGrup: 0 };
-  const r = await one(
-    `WITH dipegang AS (
-       SELECT c.branch_id FROM finance_grup_cabang c
-        WHERE EXISTS (SELECT 1 FROM staff f WHERE f.finance_grup_id = c.grup_id AND f.role = 'finance' AND f.active))
-     SELECT COALESCE(array_agg(b.id) FILTER (WHERE b.id NOT IN (SELECT branch_id FROM dipegang)), '{}') AS cabang,
-            (SELECT count(*)::int FROM dipegang) AS n
-       FROM branches b`,
-  );
-  return { grup: null, cabang: r.n ? (r.cabang as string[]) : null, dipegangGrup: r.n as number };
+  const g = await one(`SELECT g.id, g.nama FROM staff s JOIN finance_grup g ON g.id = s.finance_grup_id WHERE s.id = $1`, [s.sid]);
+  return { grup: g ? { id: g.id as string, nama: g.nama as string } : null, cabang: null as string[] | null, dipegangGrup: 0 };
 };
+
+/** Branches of one finance group (the group filter of the finance list and export); null = no such group. */
+export const cabangGrup = async (id: string | undefined | null) => {
+  if (!id || !/^[0-9a-f-]{36}$/.test(id)) return null;
+  const g = await one(`SELECT COALESCE(array_agg(c.branch_id) FILTER (WHERE c.branch_id IS NOT NULL), '{}') AS cabang FROM finance_grup g LEFT JOIN finance_grup_cabang c ON c.grup_id = g.id WHERE g.id = $1 GROUP BY g.id`, [id]);
+  return g ? (g.cabang as string[]) : null;
+};
+
+/** A finance hold on a transaction expires after this long without activity. */
+export const PEGANG_MENIT = 15;
+/** Who else holds the transaction now (another staff, hold not yet expired), or null. */
+export const dipegangLain = (t: any, sid: string) =>
+  t.fin_pegang_by && t.fin_pegang_by !== sid && t.fin_pegang_at && Date.now() - new Date(t.fin_pegang_at).getTime() < PEGANG_MENIT * 60_000
+    ? (t.fin_pegang_nama as string)
+    : null;
 
 export const phaseOpen = (step: string, phase: Phase) => (phase === 'awal' ? step === 'welcome' || step === 'cek' : step === 'validasi');

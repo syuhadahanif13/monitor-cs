@@ -1,4 +1,4 @@
-// Finance groups (only their branches' payouts) and tablet promos. Needs TEST_DATABASE_URL (see cek.test.ts).
+// Finance groups (categories: every finance account sees every branch), the finance hold, and tablet promos. Needs TEST_DATABASE_URL (see cek.test.ts).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
@@ -56,7 +56,7 @@ test('grup finance & promo tablet', { skip: TEST_DATABASE_URL ? false : 'TEST_DA
     const r = await app.inject({ method, url, headers: { authorization: `Bearer ${tok}` }, ...(payload ? { payload } : {}) });
     return { status: r.statusCode, body: r.json() };
   };
-  const lihat = async (tok: string) => ((await call(tok, 'GET', '/api/finance/tx?status=menunggu_pembayaran')).body.rows as { id: string }[]).map((r) => r.id);
+  const lihat = async (tok: string, qs = '') => ((await call(tok, 'GET', `/api/finance/tx?status=menunggu_pembayaran${qs}`)).body.rows as { id: string }[]).map((r) => r.id);
 
   // Only admin pusat manages groups.
   assert.equal((await call(finA, 'POST', '/api/admin/finance-grup', { nama: 'X', cabang: [] })).status, 403);
@@ -67,12 +67,17 @@ test('grup finance & promo tablet', { skip: TEST_DATABASE_URL ? false : 'TEST_DA
   const fa = daftar.body.finance.find((f: any) => f.username === `fina-${x}`);
   assert.equal((await call(pusat, 'POST', `/api/admin/staff/${fa.id}/finance-grup`, { grup: g.body.id })).status, 200);
 
-  // Group finance: only branch A; finance pusat (no group): both.
-  const tA = await lihat(finA);
-  assert.ok(tA.includes(a.tx) && !tA.includes(b.tx));
-  // Branch A is held by a group with a finance account: finance pusat no longer sees it, only the rest.
-  const tP = await lihat(finPusat);
-  assert.ok(!tP.includes(a.tx) && tP.includes(b.tx));
+  // All access: every finance account sees every branch, in a group or not. The group is a filter.
+  for (const tok of [finA, finPusat]) {
+    const ids = await lihat(tok);
+    assert.ok(ids.includes(a.tx) && ids.includes(b.tx));
+  }
+  const tG = await lihat(finPusat, `&grup=${g.body.id}`);
+  assert.ok(tG.includes(a.tx) && !tG.includes(b.tx), 'saring grup');
+  const grupA = (await call(finA, 'GET', '/api/finance/grup')).body;
+  assert.equal(grupA.milik, g.body.id, 'saringan awal akun grup');
+  assert.equal(grupA.grup.find((r: any) => r.id === g.body.id).n_cabang, 1);
+  assert.equal((await call(finPusat, 'GET', '/api/finance/grup')).body.milik, null);
 
   // Cash payout: CS's at the counter, so not on Finance's to-do list while the counter still serves it. CS closed
   // the service without recording it: Finance's to settle, marked as left behind.
@@ -103,17 +108,29 @@ test('grup finance & promo tablet', { skip: TEST_DATABASE_URL ? false : 'TEST_DA
   assert.ok(!tanpaDemo.rows.some((r: any) => r.id === demoTx.id) && tanpaDemo.demoPerlu >= 1);
   const denganDemo = (await call(finPusat, 'GET', '/api/finance/tx?status=menunggu_pembayaran&demo=1')).body;
   assert.ok(denganDemo.rows.some((r: any) => r.id === demoTx.id) && denganDemo.demoPerlu === 0);
-  assert.equal((await call(finPusat, 'POST', `/api/finance/tx/${a.tx}/paid`, {})).status, 404);
-  assert.ok(!((await call(finPusat, 'GET', '/api/finance/branches')).body as any[]).some((r) => r.id === a.id));
-  assert.ok((await call(finPusat, 'GET', '/api/finance/tx')).body.dipegangGrup >= 1);
-  assert.deepEqual(((await call(finA, 'GET', '/api/finance/branches')).body as any[]).map((r) => r.id), [a.id]);
+  assert.ok(((await call(finA, 'GET', '/api/finance/branches')).body as any[]).some((r) => r.id === b.id));
   assert.equal((await call(finA, 'GET', '/api/finance/tx')).body.grup.nama, `Grup A ${x}`);
-  // History: group finance sees only its branches (also when asking for another one); finance pusat all.
+  // History: every finance account, every branch.
   const riwayat = async (tok: string, qs = '') => ((await call(tok, 'GET', `/api/transactions?${qs}`)).body as { id: string }[]).map((r) => r.id);
-  assert.ok((await riwayat(finA)).includes(a.tx) && !(await riwayat(finA)).includes(b.tx));
-  assert.deepEqual(await riwayat(finA, `branch=${b.id}`), []);
-  assert.deepEqual(await riwayat(finPusat, `branch=${b.id}&q=FG/B/${x}`), [b.tx]);
-  assert.deepEqual(await riwayat(finPusat, `branch=${a.id}`), []);
+  assert.deepEqual(await riwayat(finA, `branch=${b.id}&q=FG/B/${x}`), [b.tx]);
+  assert.deepEqual(await riwayat(finPusat, `branch=${a.id}&q=FG/A/${x}`), [a.tx]);
+
+  // The hold: finance A opens transaction A; finance pusat sees who holds it and cannot pay, sign or take it.
+  assert.deepEqual((await call(finA, 'POST', `/api/finance/tx/${a.tx}/pegang`)).body, { ok: true });
+  assert.deepEqual((await call(finA, 'POST', `/api/finance/tx/${a.tx}/pegang`)).body, { ok: true }, 'heartbeat');
+  assert.deepEqual((await call(finPusat, 'POST', `/api/finance/tx/${a.tx}/pegang`)).body, { ok: false, oleh: `FINA-${x}`.toUpperCase() });
+  const baris = (await call(finPusat, 'GET', `/api/finance/tx?status=menunggu_pembayaran&q=FG/A/${x}`)).body.rows[0];
+  assert.equal(baris.pegang_nama, `FINA-${x}`.toUpperCase());
+  const ditolak = await call(finPusat, 'POST', `/api/finance/tx/${a.tx}/paid`, { bukti: PNG });
+  assert.equal(ditolak.status, 409);
+  assert.match(JSON.stringify(ditolak.body), /dipegang/);
+  assert.equal((await call(finPusat, 'POST', `/api/finance/tx/${a.tx}/ttd-pusat`, { ttd: PNG })).status, 409);
+  // released: the other one may take it and pay; a hold idle past 15 minutes is free too
+  assert.equal((await call(finA, 'POST', `/api/finance/tx/${a.tx}/lepas`)).status, 200);
+  assert.deepEqual((await call(finPusat, 'POST', `/api/finance/tx/${a.tx}/pegang`)).body, { ok: true });
+  await q(`UPDATE transactions SET fin_pegang_at = now() - interval '16 minutes' WHERE id = $1`, [a.tx]);
+  assert.equal((await call(finA, 'POST', `/api/finance/tx/${a.tx}/paid`, { bukti: PNG })).status, 200, 'pegangan basi');
+  assert.equal((await one('SELECT fin_pegang_by FROM transactions WHERE id = $1', [a.tx])).fin_pegang_by, null, 'dilepas setelah dibayar');
   // Branch roles: their branch; they read the Google review status but do not record it.
   const hs = await akun(`hs-${x}`, 'headstore');
   const ck = await akun(`ck-${x}`, 'checker');
@@ -123,27 +140,24 @@ test('grup finance & promo tablet', { skip: TEST_DATABASE_URL ? false : 'TEST_DA
     assert.equal((await call(tok, 'POST', `/api/tx/${a.tx}/google-review`, { status: 'sudah' })).status, 403);
   }
   assert.deepEqual(await riwayat(hs, 'status=tidak_berlaku'), []);
-  // …nor pay or undo a payout of another branch.
-  assert.equal((await call(finA, 'POST', `/api/finance/tx/${b.tx}/paid`, {})).status, 404);
-  assert.equal((await call(finA, 'POST', `/api/finance/tx/${b.tx}/batal-bayar`, { alasan: 'salah bukti' })).status, 404);
 
-  // New payable transfers since the last look are returned for the notification.
+  // New payable transfers since the last look are returned for the notification, within the group filter.
   const now = (await call(finA, 'GET', '/api/finance/tx')).body.now;
-  assert.deepEqual((await call(finA, 'GET', `/api/finance/tx?sejak=${encodeURIComponent(now)}`)).body.baru, []);
+  assert.deepEqual((await call(finA, 'GET', `/api/finance/tx?grup=${g.body.id}&sejak=${encodeURIComponent(now)}`)).body.baru, []);
   const c = await cabang('C');
   await call(pusat, 'PUT', `/api/admin/finance-grup/${g.body.id}`, { nama: `Grup A ${x}`, cabang: [a.id, c.id] });
-  const baru = (await call(finA, 'GET', `/api/finance/tx?sejak=${encodeURIComponent(now)}`)).body.baru;
+  const baru = (await call(finA, 'GET', `/api/finance/tx?grup=${g.body.id}&sejak=${encodeURIComponent(now)}`)).body.baru;
   assert.deepEqual(baru.map((r: any) => r.id), [c.tx]);
 
   // A branch moves to the group that picks it last.
   const g2 = await call(pusat, 'POST', '/api/admin/finance-grup', { nama: `Grup C ${x}`, cabang: [c.id] });
   assert.equal(g2.body.pindah[0].grup, `Grup A ${x}`);
-  assert.ok(!(await lihat(finA)).includes(c.tx));
-  assert.ok((await lihat(finPusat)).includes(c.tx), 'grup tanpa akun finance tidak memisahkan cabangnya');
-  // Deleting the group makes its finance accounts finance pusat again.
+  assert.ok(!(await lihat(finA, `&grup=${g.body.id}`)).includes(c.tx));
+  assert.ok((await lihat(finA, `&grup=${g2.body.id}`)).includes(c.tx));
+  // Deleting the group: its accounts have no group any more, they still see everything.
   assert.equal((await call(pusat, 'DELETE', `/api/admin/finance-grup/${g.body.id}`)).status, 200);
+  assert.equal((await call(finA, 'GET', '/api/finance/grup')).body.milik, null);
   assert.ok((await lihat(finA)).includes(b.tx));
-  assert.ok((await lihat(finPusat)).includes(a.tx), 'cabang grup yang dihapus kembali ke finance pusat');
 
   // ---- raw device-camera photo: original kept privately, listed with the transaction ----
   const aktif = await one(

@@ -3,19 +3,17 @@
 // list transfers recorded as paid that no bank movement confirms yet.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { audit, one, q } from '../db.ts';
-import { HttpError, bad, cakupanFinance, staffOf } from './bersama.ts';
+import { HttpError, bad, staffOf } from './bersama.ts';
 import { FileMutasiError, bacaMutasi, cocokkanOtomatis, kunciMutasi, skor } from '../rekonsiliasi.ts';
 
 const UUID = /^[0-9a-f-]{36}$/;
 const tglOk = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
 
 export async function rekonsiliasiRoutes(app: FastifyInstance) {
-  /** The company's bank accounts are reconciled centrally: not by a group finance that sees only some branches. */
+  /** Every finance account (all access) and admin pusat. */
   const pusatOf = async (req: FastifyRequest) => {
     const s = staffOf(req);
     if (s.role !== 'finance' && s.role !== 'superadmin') throw new HttpError(403, 'Khusus finance');
-    const { grup } = await cakupanFinance(s);
-    if (grup) throw new HttpError(403, 'Rekonsiliasi bank dikerjakan finance pusat');
     return s;
   };
   const mutasiOf = async (id: string) => {
