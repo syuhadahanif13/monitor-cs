@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { DOC_SHORT, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rupiah, teksSni, terbilang, titikTampil, totalTx, type Ownership, type Transaction, identitas } from '@rajaemas/shared';
+import { DOC_SHORT, laporanPdfUrl, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rupiah, teksSni, terbilang, titikTampil, totalTx, type Ownership, type Transaction, identitas } from '@rajaemas/shared';
 import { api, fmtDate } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
 import { COMPANY } from '../../config';
@@ -133,7 +133,7 @@ function NotaJual({ tx }: { tx: NotaTx }) {
                   <td>{it.no}</td>
                   <td>
                     {it.reportUrl ? (
-                      <a href={it.reportUrl} target="_blank" rel="noreferrer" className="nota-item-link" title="Buka laporan uji XRF">
+                      <a href={laporanPdfUrl(it.reportUrl)} target="_blank" rel="noreferrer" className="nota-item-link" title="Buka laporan uji XRF">
                         {it.jenis} {it.nama}
                       </a>
                     ) : (
@@ -439,7 +439,7 @@ function NotaXrf({ tx }: { tx: Transaction }) {
         {foto.map(({ it, url, k }) => (
           <figure key={it.id}>
             {it.reportUrl ? (
-              <a href={it.reportUrl} target="_blank" rel="noreferrer" title="Buka laporan uji XRF">
+              <a href={laporanPdfUrl(it.reportUrl)} target="_blank" rel="noreferrer" title="Buka laporan uji XRF">
                 <TitikTembak src={url} kecil />
               </a>
             ) : (
@@ -472,7 +472,7 @@ function DokumenAnda({ tx }: { tx: Transaction }) {
         </li>
         {xrf.map((it) => (
           <li key={it.id}>
-            <a href={it.reportUrl!} target="_blank" rel="noreferrer">
+            <a href={laporanPdfUrl(it.reportUrl!)} target="_blank" rel="noreferrer">
               <span className="ms" aria-hidden>science</span> Laporan uji XRF item {it.no}
               {it.nama ? ` · ${it.nama}` : ''}
             </a>

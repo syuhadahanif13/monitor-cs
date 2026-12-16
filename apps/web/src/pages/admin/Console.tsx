@@ -48,6 +48,7 @@ import {
   identitas,
   type IdJenis,
   phaseStarted,
+  laporanPdfUrl,
 } from '@rajaemas/shared';
 import { api, fmtTime, getToken, setToken, useCounterLive, type AntrianCall, type UnassignedXrf } from '../../api';
 import { ELEMENT_NAMES } from '../../components/customer';
@@ -2607,14 +2608,14 @@ function DoneTx({
             )}
             Laporan XRF:{' '}
             {tx.items.map((it) => (
-              <a key={it.id} href={it.reportUrl!} target="_blank" style={{ marginRight: 8 }}>
+              <a key={it.id} href={laporanPdfUrl(it.reportUrl!)} target="_blank" style={{ marginRight: 8 }}>
                 Item {it.no}
               </a>
             ))}
           </p>
           <div className="row" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
             {tx.items.map((it) => (
-              <a key={it.id} className="btn ghost sm" style={{ textDecoration: 'none' }} href={`${it.reportUrl}?print=1`} target="_blank">
+              <a key={it.id} className="btn ghost sm" style={{ textDecoration: 'none' }} href={laporanPdfUrl(it.reportUrl!)} target="_blank">
                 <span className="ms" aria-hidden>print</span> Cetak laporan XRF item {it.no}
               </a>
             ))}

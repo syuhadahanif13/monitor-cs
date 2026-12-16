@@ -25,6 +25,7 @@ import {
   type Transaction,
   type TxJenis,
   type TxStatus,
+  laporanPdfUrl,
 } from '@rajaemas/shared';
 import { api, fmtDate } from '../../api';
 import { SuratMutasiIsi, type MutasiDoc } from '../customer/SuratMutasi';
@@ -529,7 +530,7 @@ function DetailItem({ tx, it, lacak }: { tx: DTx; it: DItem; lacak: () => void }
             </a>
           ))}
           {it.reportUrl && (
-            <a className="btn ghost sm" style={{ textDecoration: 'none', alignSelf: 'center' }} href={it.reportUrl} target="_blank" rel="noreferrer">
+            <a className="btn ghost sm" style={{ textDecoration: 'none', alignSelf: 'center' }} href={laporanPdfUrl(it.reportUrl)} target="_blank" rel="noreferrer">
               Laporan uji XRF
             </a>
           )}

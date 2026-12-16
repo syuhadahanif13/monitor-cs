@@ -28,7 +28,8 @@ import {
   finalPhase,
   kadarAcuan,
   karatAcuan,
-  phaseStarted, } from '@rajaemas/shared';
+  phaseStarted, laporanPdfUrl } from '@rajaemas/shared';
+import PdfHalaman from '../../components/PdfHalaman';
 import TidakJadi from '../../components/TidakJadi';
 import { api, useCounterLive } from '../../api';
 import { TABLET_KEY } from './Home';
@@ -1007,7 +1008,14 @@ function DocViewer({ url, title, onClose }: { url: string; title: string; onClos
           Tutup
         </button>
       </div>
-      <iframe src={url} title={title} />
+      {/\/pdf(\?|$)/.test(url) ? (
+        // a PDF (the XRF report): drawn page by page, Android WebViews do not show PDFs in a frame
+        <div className="docviewer-pdf">
+          <PdfHalaman url={url} gagal={() => window.open(url, '_blank')} />
+        </div>
+      ) : (
+        <iframe src={url} title={title} />
+      )}
     </div>
   );
 }
@@ -1083,7 +1091,7 @@ function Finished({ tx, post }: { tx: Transaction; post: (p: string, b: unknown)
     ...(tx.notaUrl ? [{ url: tx.notaUrl, title: 'Nota' }] : []),
     ...tx.documents.map((d) => ({ url: d.url, title: DOC_SHORT[d.kind] })),
     ...(tx.paidProofUrl ? [{ url: tx.paidProofUrl, title: 'Bukti transfer' }] : []),
-    ...tx.items.filter((it) => it.reportUrl).map((it) => ({ url: it.reportUrl!, title: tx.items.length > 1 ? `Laporan XRF · Barang ${it.no}` : 'Laporan XRF' })),
+    ...tx.items.filter((it) => it.reportUrl).map((it) => ({ url: laporanPdfUrl(it.reportUrl!), title: tx.items.length > 1 ? `Laporan XRF · Barang ${it.no}` : 'Laporan XRF' })),
   ];
   const hp = tx.customer.hp ? ` (${tx.customer.hp.replace(/\d(?=\d{4})/g, '•')})` : '';
   return (

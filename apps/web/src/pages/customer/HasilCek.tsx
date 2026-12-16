@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { beratBersih, finalPhase, gram, kadarAcuan, karat, labelAcuan, persen, type Item } from '@rajaemas/shared';
+import { beratBersih, laporanPdfUrl, finalPhase, gram, kadarAcuan, karat, labelAcuan, persen, type Item } from '@rajaemas/shared';
 import { api, fmtDate } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
 
@@ -76,7 +76,7 @@ export default function HasilCek() {
                     <dd>{labelAcuan(p)}</dd>
                   </dl>
                   {p.xrf.length > 0 && it.reportUrl && (
-                    <a className="noprint" href={it.reportUrl}>
+                    <a className="noprint" href={laporanPdfUrl(it.reportUrl)} target="_blank" rel="noreferrer">
                       Lihat laporan uji XRF
                     </a>
                   )}

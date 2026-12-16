@@ -595,7 +595,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
       notaUrl: notaUrlOf(r.id, r.status),
       hasilUrl: hasilUrlOf(r.id, r.status),
       documents: docs.map((d: any) => ({ kind: d.kind, no: d.no, url: docUrl(d.id) })),
-      xrf: xrf.map((i: any) => ({ no: i.no, nama: i.nama, url: `/laporan/${reportSlug(i.id)}` })), // items with an XRF result
+      xrf: xrf.map((i: any) => ({ no: i.no, nama: i.nama, url: `/api/public/laporan/${reportSlug(i.id)}/pdf` })), // items with an XRF result: the report PDF
     }));
   });
 

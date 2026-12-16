@@ -3472,3 +3472,5 @@ html body.cs-nav-bawah .topbar.topbar .where-peran { color: var(--fg-text-2); }
 .revisi-cs { margin: 0 0 16px; padding: 12px 14px; border-radius: 16px; background: #fff4dc; color: #6b4600; display: flex; flex-direction: column; gap: 8px; }
 .revisi-cs .ms { font-size: 18px; line-height: 18px; vertical-align: -4px; }
 .revisi-cs-item { display: flex; gap: 12px; align-items: center; justify-content: space-between; text-align: left; padding: 10px 12px; border: 0; border-radius: 12px; background: rgba(255, 255, 255, .8); cursor: pointer; font: inherit; color: var(--fg-title); }
+/* tablet document viewer: a PDF (XRF report) drawn page by page */
+.docviewer-pdf { flex: 1; overflow: auto; background: #f3f1f8; border-radius: 0 0 12px 12px; padding: 12px; -webkit-overflow-scrolling: touch; }
