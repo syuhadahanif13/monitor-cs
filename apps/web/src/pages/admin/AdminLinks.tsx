@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { gayaUtama, ingatPeran, peranTerakhir, setToken } from '../../api';
+import ChatWidget, { PERAN_CHAT } from '../../components/Chat';
 
 const COUNTER = ['cs', 'admin', 'superadmin'];
 const ADMIN = ['admin', 'superadmin'];
@@ -173,6 +174,7 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
           </nav>,
           document.body,
         )}
+      {role && PERAN_CHAT.includes(role) && <ChatWidget role={role} />}
       {menu &&
         !cs &&
         slot &&

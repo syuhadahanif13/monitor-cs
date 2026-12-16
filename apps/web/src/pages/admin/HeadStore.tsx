@@ -10,6 +10,7 @@ import BranchSwitch from '../../components/BranchSwitch';
 import MeteraiInfo from '../../components/Meterai';
 import { SignaturePad } from '../../components/SignaturePad';
 import AdminLinks from './AdminLinks';
+import { ChatTombol } from '../../components/Chat';
 import RevisiInfo from '../../components/RevisiInfo';
 
 const fmtDate = (iso: string) =>
@@ -285,6 +286,9 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
       <div className="card">
         <div className="body">
           {tx.revisi && <div style={{ marginBottom: 12 }}><RevisiInfo r={tx.revisi} /></div>}
+          <div style={{ marginBottom: 12 }}>
+            <ChatTombol txId={tx.id} label="Chat dengan Finance / CS tentang transaksi ini" />
+          </div>
           {tx.status === 'menunggu_validasi' && (
             <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
               <button className="btn sm" onClick={() => nav(`/revisi/${tx.id}`)}>

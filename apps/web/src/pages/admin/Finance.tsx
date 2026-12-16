@@ -8,6 +8,7 @@ import { api, fmtDate, getToken, unduh } from '../../api';
 import { RekeningBadge, TopBar, useToast } from '../../components/ui';
 import AdminLinks from './AdminLinks';
 import { SignaturePad } from '../../components/SignaturePad';
+import { ChatTombol } from '../../components/Chat';
 import RevisiInfo from '../../components/RevisiInfo';
 
 interface Row {
@@ -581,6 +582,9 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
           </>
         )}
 
+        <div style={{ marginTop: 10 }}>
+          <ChatTombol txId={row.id} label="Chat dengan cabang tentang transaksi ini" />
+        </div>
         {row.status === 'menunggu_pembayaran' && !row.paid_at && (
           <div className="fin-kembali">
             {!kembali ? (

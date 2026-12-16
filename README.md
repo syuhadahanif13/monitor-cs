@@ -19,6 +19,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 
 | Fitur | Ringkas | Bagian |
 |---|---|---|
+| Chat Finance ↔ Head Store ↔ CS | Tombol chat melayang dengan hitungan belum dibaca; dua pilihan ruang: **per transaksi** (tombol *Chat* di detail Finance, Head Store, halaman revisi) dan **per cabang** | [5.7b](#57b-chat-finance--head-store--cs) |
 | Revisi & rollback transaksi | Finance mengembalikan transaksi yang belum dibayar ke cabang (Head Store / CS) bila data tidak sesuai; Head Store merevisi sendiri atau meminta CS; CS hanya bisa mengubah data yang sudah diunggah selama revisi | [5.7a](#57a-revisi-transaksi-rollback) |
 | Grup finance & semua akses | Semua akun finance melihat dan membayar semua cabang; grup A (EMA) sampai I (tabel Mba Beti, 132 cabang) menjadi saringan di daftar dan unduhan | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | Transaksi dipegang satu finance | Transaksi yang dibuka finance A terkunci untuk finance lain (tampil *dipegang A*), lepas otomatis 15 menit tanpa kegiatan | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
@@ -616,6 +617,20 @@ CS membuat transaksi baru. Transaksi yang sudah dibayar tidak bisa direvisi (bat
 
 Setiap perubahan dicatat (apa, oleh siapa, kapan) di `transactions.revisi_ubah` dan audit log (`tx.revisi`,
 `revisi.ubah`). Finance melihat label *Direvisi* dan daftar perubahannya; Head Store juga.
+
+### 5.7b Chat Finance ↔ Head Store ↔ CS
+
+Tombol chat (kanan bawah) ada untuk Finance, admin pusat, Head Store, CS, dan admin cabang, dengan hitungan pesan
+belum dibaca. Panelnya punya dua pilihan di atas (pilihan terakhir diingat):
+
+- **Per transaksi** — satu ruang untuk satu transaksi, mis. menanyakan data yang tidak sesuai atau revisi. Dibuka dari
+  tombol *Chat* di detail transaksi (Finance, Head Store, halaman revisi) atau dari daftar ruang.
+- **Per cabang** — satu ruang per cabang untuk hal lain. Finance memilih cabang (*Mulai chat dengan cabang…*); Head
+  Store dan CS memakai ruang cabangnya sendiri.
+
+Finance dan admin pusat bisa membuka ruang semua cabang; Head Store, CS, dan admin cabang hanya cabangnya. Pesan
+masuk muncul dalam beberapa detik (ruang yang terbuka diperbarui tiap 4 detik, hitungan belum dibaca tiap 20 detik).
+Tabel `chat_pesan` dan `chat_baca` (migrasi `0012`), rute di `apps/server/src/routes/chat.ts`.
 
 ### 5.8 Identitas pelanggan: KTP & verifikasi Dukcapil (atau SIM / paspor)
 
@@ -1284,6 +1299,11 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | POST | `/api/revisi/:id/foto` | `{itemId, phase, image}` ganti foto barang |
 | POST | `/api/revisi/:id/bank` | `{bank, bankCode?, norek}` ganti rekening (dicek dengan nama KTP) |
 | POST | `/api/revisi/:id/selesai` | `{catatan?}` CS selesai merevisi → kembali ke Head Store |
+| GET | `/api/chat/belum` | `{tx, cabang, total}` pesan belum dibaca |
+| GET | `/api/chat/ruang` | `?jenis=tx\|cabang&q=` ruang yang berisi pesan, terbaru dulu, dengan hitungan belum dibaca |
+| GET | `/api/chat/pesan` | `?ruang=tx:<id>\|cabang:<id>&sejak=` pesan ruang (200 terakhir, atau setelah `sejak`); menandai dibaca |
+| POST | `/api/chat/pesan` | `{ruang, teks}` kirim pesan |
+| GET | `/api/chat/cabang` | Cabang yang bisa diajak chat (Finance: semua; cabang: miliknya) |
 | GET | `/api/admin/akun` | Admin pusat: semua akun (tanpa PIN), status sinkron data karyawan, karyawan yang menunggu akun |
 | POST | `/api/admin/akun/:id/pin` | Admin pusat: PIN acak baru, dikembalikan sekali |
 | POST | `/api/admin/akun/:id/nip` | Admin pusat: akun CS CRM = karyawan yang menunggu (`{ nip }`) |
@@ -1521,6 +1541,7 @@ Migrasi sesudah baseline:
 | `0009_rekonsiliasi_bank.sql` | `bank_impor`, `bank_mutasi` (mutasi rekening perusahaan dan pencocokannya) |
 | `0010_grup_finance_pegang.sql` | Grup finance A (EMA)–I + `finance_grup.jam`, cabangnya (dari kode); `transactions.fin_pegang_by/_nama/_at` |
 | `0011_revisi_transaksi.sql` | `transactions.revisi_ke/_dari/_alasan/_oleh/_at/_n/_ubah` |
+| `0012_chat.sql` | `chat_pesan` (ruang per transaksi / per cabang), `chat_baca` (terakhir dibaca per petugas) |
 
 Status transaksi jual: `aktif` → `menunggu_validasi` (Head Store) → `menunggu_pembayaran` → `lunas`, atau `batal`.
 Revisi mengembalikan `menunggu_pembayaran` ke `menunggu_validasi` selama belum dibayar.

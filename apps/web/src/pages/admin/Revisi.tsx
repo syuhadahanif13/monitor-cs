@@ -6,6 +6,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { BANK_CODES, identitas, rupiah, totalTx, type Phase, type Transaction } from '@rajaemas/shared';
 import { api, getToken } from '../../api';
 import { RekeningBadge, TopBar, useToast } from '../../components/ui';
+import { ChatTombol } from '../../components/Chat';
 import RevisiInfo from '../../components/RevisiInfo';
 import AdminLinks from './AdminLinks';
 
@@ -112,9 +113,12 @@ export default function Revisi() {
       <div className="page" style={{ maxWidth: 860 }}>
         <div className="page-title">
           <h1>Revisi {tx?.no ?? ''}</h1>
-          <button className="btn ghost sm" onClick={() => nav(kembali)}>
-            ← Kembali
-          </button>
+          <div className="row" style={{ gap: 8 }}>
+            {tx && <ChatTombol txId={tx.id} label="Chat" />}
+            <button className="btn ghost sm" onClick={() => nav(kembali)}>
+              ← Kembali
+            </button>
+          </div>
         </div>
         {galat ? (
           <div className="card">
