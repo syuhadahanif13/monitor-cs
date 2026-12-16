@@ -19,6 +19,12 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 
 | Fitur | Ringkas | Bagian |
 |---|---|---|
+| Revisi & rollback transaksi | Finance mengembalikan transaksi yang belum dibayar ke cabang (Head Store / CS) bila data tidak sesuai; Head Store merevisi sendiri atau meminta CS; CS hanya bisa mengubah data yang sudah diunggah selama revisi | [5.7a](#57a-revisi-transaksi-rollback) |
+| Grup finance & semua akses | Semua akun finance melihat dan membayar semua cabang; grup A (EMA) sampai I (tabel Mba Beti, 132 cabang) menjadi saringan di daftar dan unduhan | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
+| Transaksi dipegang satu finance | Transaksi yang dibuka finance A terkunci untuk finance lain (tampil *dipegang A*), lepas otomatis 15 menit tanpa kegiatan | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
+| Ekspor finance | Daftar pembayaran ke Excel dan PDF sesuai saringan (status, grup, cabang, periode, petugas); tercatat di audit | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
+| Rekonsiliasi bank (`/finance/rekonsiliasi`) | Impor mutasi rekening perusahaan (CSV/Excel), dicocokkan otomatis dengan pembayaran, cocok manual, tandai bukan pembayaran | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
+| API CRM kunjungan IONBIT | `GET /api/crm/v1/ionbit-visits`: nasabah mana datang ke outlet mana di tanggal berapa menurut CRM IONBIT (riwayat sejak Juli 2024) | [12](#12-referensi-api) · [panduan](docs/CRM-API.md) |
 | API CRM antrian | `GET /api/crm/v1/queue-calls`: data antrian yang diterima dari mesin antrian, ditautkan ke kunjungan dan pelanggan yang dilayani | [12](#12-referensi-api) · [panduan](docs/CRM-API.md) |
 | API CRM ulasan Google | `GET /api/crm/v1/google-reviews`: siapa yang sudah / belum mengulas di Google Maps, cabang, waktu, dan foto bukti dari CS | [12](#12-referensi-api) · [panduan](docs/CRM-API.md) |
 | WhatsApp semua dokumen | Pesan akhir memuat link setiap dokumen (nota, laporan XRF per item, surat-surat), bukan satu link nota | [5.11](#511-template-whatsapp) |
@@ -92,10 +98,10 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 |---|---|---|
 | **Admin pusat** (`superadmin`) | Ya (`/admin/login`) | Semua fitur admin di **cabang mana pun**: pilih cabang di app bar (konsol, Pengaturan, `/edge`). Hanya admin pusat yang bisa mengubah password akun admin pusat |
 | **Admin cabang** | Ya (`/admin/login`, username + PIN 6 digit) | Semua fitur CS + ubah harga emas, tambah counter & petugas, lihat token edge & QR pemasangan |
-| **CS / petugas** | Ya | Konsol transaksi (jual & beli LM), timbang, foto, XRF, timbangan air, pilih pengukuran untuk harga, bayar tunai, riwayat |
-| **Finance pusat** (`finance`) | Ya → langsung ke `/finance` | Pembayaran transfer ke penjual di **semua cabang**: unggah bukti, batalkan status dibayar (dengan alasan). Setiap pembayaran mencatat petugas finance yang melakukannya. Hanya admin pusat yang bisa membuat akun finance |
+| **CS / petugas** | Ya | Konsol transaksi (jual & beli LM), timbang, foto, XRF, timbangan air, pilih pengukuran untuk harga, bayar tunai, riwayat. Data transaksi yang sudah dikirim tidak bisa diubah CS, kecuali saat transaksi dikembalikan kepadanya untuk revisi ([5.7a](#57a-revisi-transaksi-rollback)) |
+| **Finance** (`finance`) | Ya → langsung ke `/finance` | **Semua akun finance melihat dan membayar semua cabang** (grup hanya saringan). Pembayaran transfer ke penjual: unggah bukti, batalkan status dibayar (dengan alasan), kembalikan ke cabang untuk revisi, tanda tangan Pusat di nota, ekspor Excel/PDF, rekonsiliasi bank. Setiap pembayaran mencatat petugas finance yang melakukannya. Hanya admin pusat yang bisa membuat akun finance dan mengatur grupnya |
 | **Checker emas** (`checker`) | Ya → langsung ke `/checker` | Melihat emas yang dibeli cabangnya dan mencetak label termal |
-| **Head Store** (`headstore`) | Ya → langsung ke `/headstore` | Kepala toko cabang. Memeriksa setiap transaksi jual cabangnya setelah pelanggan menandatangani BAST (hasil timbang & kadar awal → final, foto, identitas, rekening tujuan), lalu **Validasi** (naik ke Finance / CS tunai) atau **Tolak** dengan alasan (transaksi batal). Akun pribadi tiap Head Store / Vice Head dari data karyawan REI (username = NIP, mis. `ema.0223004`; lihat bagian *Head Store dari data karyawan REI*). Cabang tanpa akun pribadi memakai akun umum `headstore.<kode>`. Admin pusat membuat PIN-nya sekaligus (*Buat akun / PIN Head Store*, CSV diunduh sekali) |
+| **Head Store** (`headstore`) | Ya → langsung ke `/headstore` | Kepala toko cabang. Memeriksa setiap transaksi jual cabangnya setelah pelanggan menandatangani BAST (hasil timbang & kadar awal → final, foto, identitas, rekening tujuan), lalu **Validasi** (naik ke Finance / CS tunai) atau **Tolak** dengan alasan (transaksi batal). Bisa **merevisi** data transaksi yang menunggu validasinya, meminta CS merevisi, atau menarik transaksi yang sudah divalidasi tetapi belum dibayar ([5.7a](#57a-revisi-transaksi-rollback)). Akun pribadi tiap Head Store / Vice Head dari data karyawan REI (username = NIP, mis. `ema.0223004`; lihat bagian *Head Store dari data karyawan REI*). Cabang tanpa akun pribadi memakai akun umum `headstore.<kode>`. Admin pusat membuat PIN-nya sekaligus (*Buat akun / PIN Head Store*, CSV diunduh sekali) |
 | **Akun demo** (`staff.demo = true`) | Ya | Seperti CS, tetapi tanpa foto KTP & verifikasi Dukcapil, dan bisa **mengisi berat + XRF otomatis**. Transaksinya ditandai `demo` dan disembunyikan dari Finance secara bawaan. Untuk peragaan saja |
 | **Pelanggan / penjual** | **Tidak pernah login** | Hanya tablet di meja CS (dikenali dari token counter di URL), lalu nota & laporan dari QR (link bertanda tangan) |
 | **Edge** (laptop/mini PC/tablet) | Token agent per counter | Mengirim gambar kamera ke server |
@@ -565,10 +571,51 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
    tanda terima (`dibayar`) otomatis dianggap selesai saat server versi ini pertama kali jalan.
 3. Jika `WA_DIAL_*` lengkap (atau `WA_WEBHOOK_URL`) diisi, pelanggan menerima WhatsApp di setiap momen penting
    (lihat [5.11](#511-template-whatsapp)). Konsol juga punya tombol **Buka di WhatsApp** (wa.me) yang bekerja tanpa gateway.
-4. **Ulasan Google.** CS menandai pelanggan sudah mengulas dengan **memotret ulasan itu** sebagai bukti
+4. **Grup finance & akses.** Semua akun finance melihat dan membayar transaksi **semua cabang**. Grup finance
+   (`finance_grup`, diatur admin pusat di *Grup Finance*) adalah kategori cabang: A (EMA), B, C, D, E, F, G, H, I
+   beserta jam kerjanya, diisi dari tabel Mba Beti oleh migrasi `0010` (`apps/server/data/grup-finance.json`,
+   dicocokkan dengan kode cabang). Halaman Finance punya saringan **grup** di samping saringan cabang; akun yang
+   masuk grup mulai dari grupnya sendiri dan bisa memilih *Semua grup*. Saringan berlaku untuk daftar, ringkasan,
+   notifikasi transfer baru, dan ekspor.
+5. **Transaksi dipegang satu petugas.** Membuka transaksi di Finance mengambil *pegangan* (`fin_pegang_by`,
+   diperbarui tiap menit selama terbuka, dilepas saat ditutup). Finance lain melihat label *dipegang &lt;nama&gt;* dan
+   tidak bisa membayar, menandatangani, membatalkan, atau mengembalikannya (server menolak dengan 409). Pegangan
+   yang 15 menit tanpa kegiatan dianggap lepas.
+6. **Ekspor.** Tombol *Excel* dan *PDF* mengunduh daftar sesuai saringan (status, grup, cabang, cari, petugas,
+   periode tanggal transaksi / dibayar), tanpa batas 300 baris; setiap ekspor tercatat di audit.
+7. **Rekonsiliasi bank** (`/finance/rekonsiliasi`): mutasi rekening perusahaan diimpor dari CSV/Excel internet
+   banking (kolom dikenali dari judulnya, impor ulang tidak menggandakan) lalu dicocokkan otomatis dengan pembayaran
+   (jumlah sama, maks. 3 hari, nama / nomor rekening di keterangan). Sisanya dicocokkan manual, dilepas, atau
+   ditandai bukan pembayaran; daftar transfer yang dibayar tanpa mutasi ikut ditampilkan.
+8. **Ulasan Google.** CS menandai pelanggan sudah mengulas dengan **memotret ulasan itu** sebagai bukti
    (`transactions.google_review_bukti_path`); tanpa foto, status *sudah* ditolak. Pelanggan yang pernah mengulas
    (di Monitoring CS atau menurut CRM IONBIT) tercatat di `customers.google_review_sudah`, jadi transaksi barunya
    langsung berstatus *sudah*.
+
+### 5.7a Revisi transaksi (rollback)
+
+Transaksi jual yang **belum dibayar** bisa dikembalikan ke cabang bila datanya kurang atau tidak sesuai
+(`apps/server/src/routes/revisi.ts`, migrasi `0011`).
+
+1. **Finance** menekan *Kembalikan ke cabang*, menulis apa yang salah, dan memilih **ke Head Store** atau
+   **langsung ke CS**. Transaksi kembali *menunggu validasi Head Store*: validasi Head Store dan tanda tangan Pusat
+   dihapus, jadi tidak bisa dibayar sampai divalidasi lagi.
+2. **Head Store** melihat label *Perlu revisi* dan alasannya, lalu:
+   - **Revisi data** — memperbaiki sendiri di halaman revisi (`/revisi/:id`), atau
+   - **Minta CS merevisi** — tanpa alasan baru, alasan dan nama pengirim dari Finance tetap tertulis, atau
+   - **Tarik untuk revisi** — untuk transaksi yang sudah divalidasi tetapi belum dibayar.
+   Selama CS merevisi, tombol Validasi terkunci.
+3. **CS** melihat spanduk *transaksi dikembalikan untuk revisi* di konsol. Hanya selama itu CS bisa mengubah
+   data yang sudah diunggah; setelah *Revisi selesai · kirim ke Head Store* datanya terkunci lagi.
+4. Head Store memvalidasi ulang (tanda tangan lagi), dan transaksi muncul lagi di daftar *Perlu dibayar*.
+
+Yang bisa diubah saat revisi: **nomor HP dan alamat** pelanggan, **foto identitas**, **foto barang** (cek awal /
+validasi), dan **rekening tujuan** (dicek lagi ke bank dengan nama KTP; yang tidak cocok ditolak). **Berat, kadar,
+dan harga tidak bisa diubah** karena sudah disetujui penjual; bila itu yang salah, Head Store menolak transaksi dan
+CS membuat transaksi baru. Transaksi yang sudah dibayar tidak bisa direvisi (batalkan status dibayar dulu bila perlu).
+
+Setiap perubahan dicatat (apa, oleh siapa, kapan) di `transactions.revisi_ubah` dan audit log (`tx.revisi`,
+`revisi.ubah`). Finance melihat label *Direvisi* dan daftar perubahannya; Head Store juga.
 
 ### 5.8 Identitas pelanggan: KTP & verifikasi Dukcapil (atau SIM / paspor)
 
@@ -1210,14 +1257,33 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 
 | Metode | Path | Keterangan |
 |---|---|---|
-| GET | `/api/finance/tx` | `?status=&branch=&q=&demo=&oleh=` → `{ringkasan, rekap (per petugas finance), rows}` transaksi jual menunggu bayar / dibayar / lunas |
-| GET | `/api/finance/branches` | Semua cabang |
-| POST | `/api/finance/tx/:id/paid` | `{bukti}` tandai dibayar (bukti wajib untuk transfer) |
+| GET | `/api/finance/tx` | `?grup=&status=&branch=&q=&demo=&oleh=&dari=&sampai=&tgl=tx\|bayar&sejak=` → `{grup (milik akun), ringkasan, rekap (per petugas finance), baru, rows}` transaksi jual menunggu bayar / dibayar / lunas; tiap baris memuat `pegang_by`/`pegang_nama` dan data revisi |
+| GET | `/api/finance/export` | Saringan yang sama + `format=xlsx\|pdf` → berkas unduhan (tercatat di audit `finance.export`) |
+| GET | `/api/finance/grup` | `{milik, grup: [{id, nama, jam, n_cabang}]}` grup finance untuk saringan |
+| GET | `/api/finance/branches` | Semua cabang + `grup_id` |
+| POST | `/api/finance/tx/:id/pegang` | Ambil / perbarui pegangan → `{ok}` atau `{ok: false, oleh}` bila dipegang finance lain |
+| POST | `/api/finance/tx/:id/lepas` | Lepas pegangan sendiri |
+| POST | `/api/finance/tx/:id/paid` | `{bukti}` tandai dibayar (bukti wajib untuk transfer); 409 bila dipegang finance lain |
 | POST | `/api/finance/tx/:id/batal-bayar` | `{alasan}` kembalikan ke menunggu pembayaran |
+| POST | `/api/finance/tx/:id/ttd-pusat` | `{ttd}` tanda tangan Pusat di nota |
+| POST | `/api/finance/tx/:id/kembalikan` | `{alasan, ke: headstore\|cs}` kembalikan ke cabang untuk revisi |
+| GET | `/api/finance/rekonsiliasi` | Mutasi rekening + status cocok (`?rekening=&status=&dari=&sampai=&q=`) |
+| POST | `/api/finance/rekonsiliasi/impor` | `{rekening, file (data URL), namaFile?, tahun?}` impor mutasi CSV/Excel |
+| POST | `/api/finance/rekonsiliasi/cocokkan` | Cocokkan otomatis |
+| GET | `/api/finance/rekonsiliasi/:id/kandidat` | Pembayaran yang mungkin cocok dengan satu mutasi |
+| POST | `/api/finance/rekonsiliasi/:id/cocok` · `/lepas` · `/abaikan` | Cocok manual, lepas, tandai bukan pembayaran |
 | GET | `/api/headstore/tx?tab=perlu\|divalidasi\|ditolak&q=&demo=` | Head Store: transaksi jual cabang + ringkasan yang menunggu validasi |
 | GET | `/api/headstore/tx/:id` | Head Store: detail transaksi |
 | POST | `/api/headstore/tx/:id/validasi` | `{catatan?}` → naik ke Finance (transfer) / CS (tunai) |
 | POST | `/api/headstore/tx/:id/tolak` | `{alasan}` → transaksi batal |
+| POST | `/api/headstore/tx/:id/kembalikan` | `{ke: cs\|headstore, alasan?}` minta CS merevisi / tarik transaksi yang sudah divalidasi |
+| GET | `/api/revisi` | CS & Head Store: transaksi cabang yang sedang direvisi (CS: hanya yang diserahkan ke CS) |
+| GET | `/api/revisi/:id` | Detail transaksi untuk direvisi |
+| POST | `/api/revisi/:id/pelanggan` | `{hp?, alamat?}` |
+| POST | `/api/revisi/:id/ktp` | `{image}` ganti foto identitas |
+| POST | `/api/revisi/:id/foto` | `{itemId, phase, image}` ganti foto barang |
+| POST | `/api/revisi/:id/bank` | `{bank, bankCode?, norek}` ganti rekening (dicek dengan nama KTP) |
+| POST | `/api/revisi/:id/selesai` | `{catatan?}` CS selesai merevisi → kembali ke Head Store |
 | GET | `/api/admin/akun` | Admin pusat: semua akun (tanpa PIN), status sinkron data karyawan, karyawan yang menunggu akun |
 | POST | `/api/admin/akun/:id/pin` | Admin pusat: PIN acak baru, dikembalikan sekali |
 | POST | `/api/admin/akun/:id/nip` | Admin pusat: akun CS CRM = karyawan yang menunggu (`{ nip }`) |
@@ -1450,8 +1516,14 @@ Migrasi sesudah baseline:
 | `0004_pelanggan_ionbit.sql` | `customers.ionbit_id`, `customers.google_review_sudah` |
 | `0005_edge_headstore.sql` | `edge_logins.id`, `edge_logins.counter_id` (counter edge akun Head Store) |
 | `0006_meterai_saksi.sql` | `meterai.saksi_di_pdf` (PDF bermeterai memuat TTD petugas) |
+| `0007_antrian_crm.sql` | Panggilan antrian untuk API CRM `/queue-calls` |
+| `0008_kunjungan_ionbit.sql` | `ionbit_kunjungan` (kunjungan nasabah dari transaksi CRM IONBIT) dan `ionbit_tarik` (status penarikan) |
+| `0009_rekonsiliasi_bank.sql` | `bank_impor`, `bank_mutasi` (mutasi rekening perusahaan dan pencocokannya) |
+| `0010_grup_finance_pegang.sql` | Grup finance A (EMA)–I + `finance_grup.jam`, cabangnya (dari kode); `transactions.fin_pegang_by/_nama/_at` |
+| `0011_revisi_transaksi.sql` | `transactions.revisi_ke/_dari/_alasan/_oleh/_at/_n/_ubah` |
 
-Status transaksi: `aktif` → `menunggu_pembayaran` → `dibayar` → `lunas`, atau `batal`.
+Status transaksi jual: `aktif` → `menunggu_validasi` (Head Store) → `menunggu_pembayaran` → `lunas`, atau `batal`.
+Revisi mengembalikan `menunggu_pembayaran` ke `menunggu_validasi` selama belum dibayar.
 
 ## 15. Struktur folder
 
