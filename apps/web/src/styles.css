@@ -3447,3 +3447,6 @@ html body.cs-nav-bawah .topbar.topbar .where-peran { color: var(--fg-text-2); }
 .rk-sama { color: #166534; white-space: nowrap; }
 .rk-beda { color: var(--c-text-2, #525252); white-space: nowrap; }
 .rk-beda small { font-weight: 400; }
+/* bottom menu: an item grows with a longer label (Finance "Pembayaran", "Rekonsiliasi"), CS items keep their width */
+.cs-nav-item { width: auto; min-width: 84px; padding: 0 14px; box-sizing: border-box; white-space: nowrap; }
+.cs-nav.lipat .cs-nav-item { width: auto; min-width: 64px; }
