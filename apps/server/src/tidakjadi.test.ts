@@ -163,7 +163,9 @@ test('Beli brand lain + alasan tidak jadi sampai ke API CRM', { skip: TEST_DATAB
   await q(`INSERT INTO xrf_measurements (counter_id, item_id, phase, au, elements, measured_at, row_hash) VALUES ($1, $2, 'awal', 75, '[]', now(), 'uji')`, [counter.id, x1.id]);
   const { xrf } = (await call(cs, 'GET', '/api/transactions')).body.find((r: any) => r.id === d);
   assert.deepEqual(xrf.map((i: any) => [i.no, i.nama]), [[1, 'Cincin']]);
-  assert.equal((await call(null, 'GET', `/api/public${xrf[0].url}`)).body.item.id, x1.id);
+  // the link opens the report PDF; the same report as data sits at the path without /pdf
+  assert.match(xrf[0].url, /^\/api\/public\/laporan\/.+\/pdf$/);
+  assert.equal((await call(null, 'GET', xrf[0].url.replace(/\/pdf$/, ''))).body.item.id, x1.id);
 
   // ---- data lama: batal sebelum kolom ini ada, diisi dari audit log saat server mulai ----
   const e = await mulai('jual', 'cek', 'batal');
