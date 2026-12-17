@@ -15,9 +15,9 @@
 // Bukan crm.ts: itu API keluar untuk tim CRM; modul ini menarik data DARI CRM.
 import type { PoolClient } from 'pg';
 import { one, pool, q, audit } from './db.ts';
-import { randomToken } from './auth.ts';
 import { lewatiOutlet, matchOutlets, namaCabangCrm, namaOutlet } from './crmmatch.ts';
 import { csDariKaryawan } from './karyawancs.ts';
+import { buatCounterAwal } from './counterawal.ts';
 
 const base = (process.env.CRM_API_URL ?? '').trim().replace(/\/+$/, '');
 export const CRM_API_URL = !base ? '' : /\/api\/v\d+$/.test(base) ? base : base + '/api/v1';
@@ -274,7 +274,7 @@ async function syncBranches(c: PoolClient, outlets: CrmOutlet[], ch: SyncChanges
           o.id,
         ])
       ).rows[0];
-      await c.query(`INSERT INTO counters (branch_id, nama, display_token, agent_token) VALUES ($1, 'Counter 1', $2, $3)`, [b.id, randomToken(), randomToken()]);
+      await buatCounterAwal(c, b.id);
       rows.push(b);
       ch.created.push(`${kode} (${o.name})`);
     }

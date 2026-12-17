@@ -1,8 +1,9 @@
 // First start on an empty database (fresh Docker deploy): create the branch, its first counter
 // and the first admin, so `docker compose up` is enough — no manual seed step.
 // Never creates default logins: the admin comes from ADMIN_USERNAME / ADMIN_PASSWORD in .env.
-import { one, q } from './db.ts';
-import { hashPin, randomToken } from './auth.ts';
+import { one, pool, q } from './db.ts';
+import { hashPin } from './auth.ts';
+import { COUNTER_DEFAULT, buatCounterAwal } from './counterawal.ts';
 
 export async function bootstrap(log: (msg: string) => void) {
   let branch = await one<{ id: string }>('SELECT id FROM branches WHERE NOT gudang ORDER BY kode LIMIT 1');
@@ -21,12 +22,8 @@ export async function bootstrap(log: (msg: string) => void) {
   }
   const hasCounter = await one('SELECT 1 FROM counters WHERE branch_id = $1 LIMIT 1', [branch!.id]);
   if (!hasCounter) {
-    await q(`INSERT INTO counters (branch_id, nama, display_token, agent_token) VALUES ($1, 'Counter 1', $2, $3)`, [
-      branch!.id,
-      randomToken(),
-      randomToken(),
-    ]);
-    log('[bootstrap] Counter 1 dibuat');
+    await buatCounterAwal(pool, branch!.id);
+    log(`[bootstrap] Counter 1–${COUNTER_DEFAULT} dibuat`);
   }
   const hasAdmin = await one("SELECT 1 FROM staff WHERE role = 'admin' LIMIT 1");
   if (!hasAdmin) {

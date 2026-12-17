@@ -30,9 +30,9 @@
 import type { PoolClient } from 'pg';
 import { audit, pool, q } from './db.ts';
 import { words } from './crmmatch.ts';
-import { randomToken } from './auth.ts';
 import { batasNonaktif } from './crmsource.ts';
 import { csDariKaryawan, diToko, isCsKaryawan, kunciNip, pasangkanCs, PERAN_KARYAWAN, peranKaryawan, type PeranKaryawan } from './karyawancs.ts';
+import { buatCounterAwal } from './counterawal.ts';
 
 const apiUrl = () => (process.env.KARYAWAN_API_URL ?? '').trim() || 'https://api-rei-a.vercel.app/api/v1/employees';
 const apiKey = () => (process.env.KARYAWAN_API_KEY ?? '').trim();
@@ -228,7 +228,7 @@ async function buatCabang(c: PoolClient, nama: string, branches: { kode: string 
   const b = (
     await c.query('INSERT INTO branches (kode, nama, nama_karyawan) VALUES ($1, $2, $2) RETURNING id, kode, nama', [kode, nama])
   ).rows[0] as { id: string; kode: string; nama: string };
-  await c.query(`INSERT INTO counters (branch_id, nama, display_token, agent_token) VALUES ($1, 'Counter 1', $2, $3)`, [b.id, randomToken(), randomToken()]);
+  await buatCounterAwal(c, b.id);
   return b;
 }
 

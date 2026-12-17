@@ -3,11 +3,12 @@
 // admin cabang (username admin.<kode>, PIN 6 digit acak). Cabang yang kodenya sudah ada dilewati,
 // jadi aman dijalankan ulang. PIN akun baru ditulis ke file CSV (--out), tidak ke log.
 //
-//   npm -w apps/server run seed:cabang -- --out=../../akun-admin-cabang.csv [--counters=3] [--dry-run]
+//   npm -w apps/server run seed:cabang -- --out=../../akun-admin-cabang.csv [--counters=5] [--dry-run]
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { pool } from './db.ts';
-import { hashPin, randomToken } from './auth.ts';
+import { hashPin } from './auth.ts';
+import { COUNTER_DEFAULT, buatCounterAwal } from './counterawal.ts';
 
 interface Cabang {
   no: number;
@@ -22,7 +23,7 @@ interface Cabang {
 
 const arg = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=').slice(1).join('=');
 const out = arg('out');
-const counters = Math.max(1, Math.min(10, Number(arg('counters') ?? 3)));
+const counters = Math.max(1, Math.min(10, Number(arg('counters') ?? COUNTER_DEFAULT)));
 const dryRun = process.argv.includes('--dry-run');
 if (!out && !dryRun) {
   console.error('Wajib --out=<file.csv> untuk menyimpan PIN akun admin cabang (atau --dry-run).');
@@ -59,14 +60,7 @@ try {
         [kode, b.nama, b.alamat, b.wilayahKarat, b.wilayahBeli],
       )
     ).rows[0];
-    for (let i = 1; i <= counters; i++) {
-      await c.query('INSERT INTO counters (branch_id, nama, display_token, agent_token) VALUES ($1,$2,$3,$4)', [
-        branch.id,
-        `Counter ${i}`,
-        randomToken(),
-        randomToken(),
-      ]);
-    }
+    await buatCounterAwal(c, branch.id, counters);
     const pin = String(crypto.randomInt(100000, 1000000));
     await c.query(`INSERT INTO staff (branch_id, nama, username, pin_hash, role) VALUES ($1,$2,$3,$4,'admin')`, [
       branch.id,

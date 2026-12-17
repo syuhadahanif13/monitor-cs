@@ -156,7 +156,11 @@ test('sinkron karyawan: akun pribadi, akun umum, pilihan admin, pengaman', { ski
   assert.ok(park, 'cabang baru dibuat');
   assert.notEqual(park.id, bravo.id);
   assert.equal(park.nama, `Bravo${x} Park`);
-  assert.ok(await one(`SELECT 1 FROM counters WHERE branch_id = $1`, [park.id]), 'cabang baru punya Counter 1');
+  assert.deepEqual(
+    (await q(`SELECT nama FROM counters WHERE branch_id = $1 ORDER BY nama`, [park.id])).map((r) => r.nama),
+    ['Counter 1', 'Counter 2', 'Counter 3', 'Counter 4', 'Counter 5'],
+    'cabang baru punya 5 counter',
+  );
   assert.equal((await akun(4)).branch_id, park.id);
   assert.equal(await aktif(umumA), false, 'akun umum cabang yang punya akun pribadi dinonaktifkan');
   assert.equal(await aktif(umumB), true);
