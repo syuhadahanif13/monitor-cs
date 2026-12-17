@@ -22,6 +22,8 @@
 // (sub-division Finance) and checkers (Admin Checker / Pengecekan Emas) get personal accounts, finance and checkers at the
 // head office (PST). Someone who moves to another role keeps the account with the new role; someone with no role any more
 // is switched off. Old CRM CS accounts no employee matches are switched off. Admin pusat and admin cabang stay app accounts.
+// Finance accounts are only added from the data: once made, the data never corrects them (name, role, branch) nor
+// switches them off — admin pusat keeps them (2026-12-17).
 //
 // Guards: an incomplete answer (fewer records than total), zero Head Stores, or a sync that would switch off more than
 // max(10, 10%) active personal accounts changes nothing (admin pusat can force the last one).
@@ -30,7 +32,7 @@ import { audit, pool, q } from './db.ts';
 import { words } from './crmmatch.ts';
 import { randomToken } from './auth.ts';
 import { batasNonaktif } from './crmsource.ts';
-import { csDariKaryawan, diToko, financeTetap, isCsKaryawan, kunciNip, pasangkanCs, PERAN_KARYAWAN, peranKaryawan, type PeranKaryawan } from './karyawancs.ts';
+import { csDariKaryawan, diToko, isCsKaryawan, kunciNip, pasangkanCs, PERAN_KARYAWAN, peranKaryawan, type PeranKaryawan } from './karyawancs.ts';
 
 const apiUrl = () => (process.env.KARYAWAN_API_URL ?? '').trim() || 'https://api-rei-a.vercel.app/api/v1/employees';
 const apiKey = () => (process.env.KARYAWAN_API_KEY ?? '').trim();
@@ -412,11 +414,12 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
     if (branchId) todo.push({ k, branchId, role });
   }
   // Without the CS part, CS accounts linked to a NIP are not this sync's business. Admin pusat / admin cabang accounts
-  // that carry a NIP are not either.
-  const mine = (s: { nip: string | null; role: string }) => !!s.nip && PERAN_KARYAWAN.includes(s.role as PeranKaryawan) && (withCs || s.role !== 'cs');
+  // that carry a NIP are not either. Finance accounts neither (admin pusat, 2026-12-17): the employee data does not
+  // correct them — name, role and branch stay as set, and they are never switched off. It only adds new ones.
+  const mine = (s: { nip: string | null; role: string }) =>
+    !!s.nip && PERAN_KARYAWAN.includes(s.role as PeranKaryawan) && s.role !== 'finance' && (withCs || s.role !== 'cs');
   const active = staff.filter((s) => mine(s) && s.active).length;
-  // Finance kept by NIP (FINANCE_NIP) stays on even when the employee data leaves them out.
-  const drop = staff.filter((s) => mine(s) && s.active && !keep.has(kunciNip(s.nip)) && !financeTetap(s.nip));
+  const drop = staff.filter((s) => mine(s) && s.active && !keep.has(kunciNip(s.nip)));
   if (!force && drop.length > batasNonaktif(active)) throw new SyncHeld(drop.length, active);
 
   const menunggu: Menunggu[] = [];
@@ -425,6 +428,7 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
     const jabatan = teks(k.kategori_jabatan);
     const s = byNip.get(kunciNip(k.nip));
     if (s) {
+      if (s.role === 'finance') continue; // finance accounts: not corrected from the employee data (see mine)
       // The role follows the employee data (CS → Head Store, Frontliner → Finance, …); an admin account keeps its role.
       const nextRole = PERAN_KARYAWAN.includes(s.role) ? role : s.role;
       if (s.nama !== nama || s.branch_id !== branchId || !s.active || s.jabatan !== jabatan || s.role !== nextRole) {

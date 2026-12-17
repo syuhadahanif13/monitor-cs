@@ -52,8 +52,9 @@ test('mutasi & pelacakan per barang', { skip: TEST_DATABASE_URL ? false : 'TEST_
     (
       await one(
         `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, jenis, step, status, total, hs_validated_at, hs_validated_nama, completed_at)
-         VALUES ($1,$2,$3,$4,'{"nama":"UJI"}',2000000,'jual','selesai',$5,3000000,$6,'HS UJI', now()) RETURNING id`,
-        [no, A, counter, cs, status, hs ? new Date() : null],
+         VALUES ($1,$2,$3,$4,'{"nama":"UJI"}',2000000,'jual','selesai',$5,3000000,CASE WHEN $6 THEN now() END,'HS UJI', now()) RETURNING id`,
+        // the database clock, like created_at: a test machine's clock may differ from the database's
+        [no, A, counter, cs, status, hs],
       )
     ).id as string;
   const lunas = await tx('lunas', `MU/1/${x}`, true);

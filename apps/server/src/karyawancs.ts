@@ -44,14 +44,7 @@ export interface KaryawanPeran extends KaryawanLike {
 }
 /** NIP as a key: case and spaces ignored ("EMA. 1124010" = "ema.1124010"). */
 export const kunciNip = (nip: unknown) => String(nip ?? '').replace(/\s+/g, '').toUpperCase();
-/**
- * Finance staff the employee data does not mark as finance (admin pusat, 2026-12-17; accounts made by migration 0015):
- * always finance at the head office, and never switched off by the sync while they are missing from the data.
- */
-export const FINANCE_NIP = ['EMA.1124010', 'EMA.0925018', 'EMA.0924001', 'EMA.1225017'];
-export const financeTetap = (nip: unknown) => FINANCE_NIP.includes(kunciNip(nip));
 export function peranKaryawan(k: KaryawanPeran): PeranKaryawan | null {
-  if (financeTetap(k.nip)) return 'finance';
   if (HEAD.includes(norm(k.kategori_jabatan))) return 'headstore';
   if (norm(k.sub_divisi) === norm(SUB_DIVISI_CS)) return 'cs';
   if (norm(k.cabang) === 'finance' && (FINANCE.includes(norm(k.sub_divisi)) || (!norm(k.sub_divisi) && FINANCE_PIMPINAN.includes(norm(k.kategori_jabatan)))))
