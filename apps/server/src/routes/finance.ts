@@ -122,7 +122,7 @@ export async function financeRoutes(app: FastifyInstance) {
     const masukMenunggu = (
       await one(
         `SELECT count(*)::int AS n FROM transactions t WHERE t.jenis = 'beli' AND t.status = 'menunggu_pembayaran' AND t.masuk_diajukan_at IS NOT NULL
-            AND ($1 OR NOT t.demo) AND ($2::uuid[] IS NULL OR t.branch_id = ANY($2))`,
+            AND t.hs_validated_at IS NOT NULL AND ($1 OR NOT t.demo) AND ($2::uuid[] IS NULL OR t.branch_id = ANY($2))`,
         [f.demo === '1', cakupan],
       )
     ).n;

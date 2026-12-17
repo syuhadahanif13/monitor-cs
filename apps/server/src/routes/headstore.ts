@@ -1,4 +1,5 @@
-// Head Store: validasi transaksi jual cabangnya sebelum Finance membayar.
+// Head Store: validasi transaksi jual cabangnya sebelum Finance membayar, dan pembayaran beli emas yang dicatat CS
+// sebelum Finance memverifikasi uang masuk.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { ALASAN_HEAD_STORE } from '@rajaemas/shared';
 import { audit, one, q } from '../db.ts';
@@ -19,9 +20,12 @@ export async function headStoreRoutes(app: FastifyInstance) {
   };
   const hsTx = async (s: StaffSession, id: string) => {
     const t = /^[0-9a-f-]{36}$/.test(id) ? await one('SELECT * FROM transactions WHERE id = $1 AND branch_id = $2', [id, s.branchId]) : null;
-    if (!t || t.jenis === 'beli') throw new HttpError(404, 'Transaksi tidak ditemukan');
+    if (!t) throw new HttpError(404, 'Transaksi tidak ditemukan');
     return t;
   };
+  // Beli emas: the CS recorded the buyer's payment; the Head Store checks it before Finance verifies the money came in.
+  const BELI_PERLU = "t.jenis = 'beli' AND t.status = 'menunggu_pembayaran' AND t.masuk_diajukan_at IS NOT NULL AND t.hs_validated_at IS NULL";
+  const JUAL_PERLU = "t.jenis <> 'beli' AND t.status = 'menunggu_validasi'";
 
   app.get('/api/headstore/tx', async (req) => {
     const s = headStoreOf(req);
@@ -31,25 +35,26 @@ export async function headStoreRoutes(app: FastifyInstance) {
     const demo = tab === 'perlu' || f.demo === '1';
     const where =
       tab === 'perlu'
-        ? "t.status = 'menunggu_validasi'"
+        ? `((${JUAL_PERLU}) OR (${BELI_PERLU}))`
         : tab === 'divalidasi'
           ? 't.hs_validated_at IS NOT NULL'
           : "t.status = 'batal' AND EXISTS (SELECT 1 FROM audit_log a WHERE a.tx_id = t.id AND a.action = 'hs.tolak')";
     const rows = await q(
-      `SELECT t.id, t.no, t.status, t.total, t.bank, t.pembayaran, t.demo, t.created_at, t.hs_validated_at, t.hs_validated_nama, t.paid_at,
-              t.revisi_ke, t.revisi_dari, t.revisi_alasan, t.revisi_n,
+      `SELECT t.id, t.no, t.jenis, t.status, t.total, t.bank, t.pembayaran, t.demo, t.created_at, t.hs_validated_at, t.hs_validated_nama, t.paid_at,
+              t.revisi_ke, t.revisi_dari, t.revisi_alasan, t.revisi_n, t.masuk_diajukan_at, t.masuk_verif_at,
               t.customer->>'nama' AS nama, c.nama AS counter, st.nama AS staff,
               (SELECT d.signed_at FROM documents d WHERE d.tx_id = t.id AND d.kind = 'persetujuan') AS signed_at,
-              (SELECT count(*) FROM items i WHERE i.tx_id = t.id)::int AS n_item
+              CASE WHEN t.jenis = 'beli' THEN (SELECT count(*) FROM beli_items x WHERE x.tx_id = t.id)
+                   ELSE (SELECT count(*) FROM items i WHERE i.tx_id = t.id) END::int AS n_item
          FROM transactions t JOIN counters c ON c.id = t.counter_id JOIN staff st ON st.id = t.staff_id
-        WHERE t.branch_id = $1 AND t.jenis <> 'beli' AND ${where} AND ($3 OR NOT t.demo)
+        WHERE t.branch_id = $1 AND ${where} AND ($3 OR NOT t.demo)
           AND ($2::text IS NULL OR t.no ILIKE '%' || $2 || '%' OR t.customer->>'nama' ILIKE '%' || $2 || '%')
-        ORDER BY ${tab === 'perlu' ? 't.created_at ASC' : 'COALESCE(t.hs_validated_at, t.completed_at, t.created_at) DESC'} LIMIT 200`,
+        ORDER BY ${tab === 'perlu' ? 'COALESCE(t.masuk_diajukan_at, t.created_at) ASC' : 'COALESCE(t.hs_validated_at, t.completed_at, t.created_at) DESC'} LIMIT 200`,
       [s.branchId, f.q?.trim() || null, demo],
     );
     const perlu = await one(
-      `SELECT count(*)::int AS n, COALESCE(sum(total), 0)::bigint AS total FROM transactions
-        WHERE branch_id = $1 AND jenis <> 'beli' AND status = 'menunggu_validasi'`,
+      `SELECT count(*)::int AS n, COALESCE(sum(t.total), 0)::bigint AS total FROM transactions t
+        WHERE t.branch_id = $1 AND ((${JUAL_PERLU}) OR (${BELI_PERLU}))`,
       [s.branchId],
     );
     return { tab, perlu: { n: perlu.n, total: Number(perlu.total) }, rows: rows.map((r) => ({ ...r, total: Number(r.total) })) };
@@ -67,6 +72,7 @@ export async function headStoreRoutes(app: FastifyInstance) {
   app.post('/api/headstore/tx/:id/validasi', async (req) => {
     const s = headStoreOf(req);
     const t = await hsTx(s, (req.params as { id: string }).id);
+    if (t.jenis === 'beli') return validasiBeli(s, t, (req.body as any)?.catatan);
     if (t.status !== 'menunggu_validasi') throw bad('Transaksi tidak sedang menunggu validasi Head Store');
     // Nota signatures in order: customer → CS → Head Store.
     if (t.revisi_ke === 'cs') throw bad('Transaksi sedang direvisi CS — tunggu CS selesai merevisi');
@@ -115,11 +121,61 @@ export async function headStoreRoutes(app: FastifyInstance) {
   app.post('/api/headstore/tx/:id/tolak', async (req) => {
     const s = headStoreOf(req);
     const t = await hsTx(s, (req.params as { id: string }).id);
+    // Beli: money may already be on the company account — send it back to the CS instead; Finance settles any refund.
+    if (t.jenis === 'beli') throw bad('Transaksi beli tidak ditolak di sini — kirim ke CS untuk revisi');
     if (t.status !== 'menunggu_validasi') throw bad('Transaksi tidak sedang menunggu validasi Head Store');
     const alasan = String((req.body as any)?.alasan ?? '').trim().slice(0, 300);
     if (alasan.length < 5) throw bad('Tulis alasan penolakan');
     await batalkan(t, { ...ALASAN_HEAD_STORE, alasan: ALASAN_HEAD_STORE.label, catatan: alasan }, 'head_store', s.nama);
     await audit(t.id, `${s.nama} (Head Store)`, 'hs.tolak', { alasan });
+    await publishTx(t.counter_id);
+    return { ok: true };
+  });
+  // Beli: the payment the CS recorded is checked (order, serial numbers, proof); it goes on to Finance, which verifies
+  // the money came in before the bars are handed over. No signature: the beli nota has no Head Store line.
+  async function validasiBeli(s: StaffSession, t: any, catatanIn: unknown) {
+    if (t.status !== 'menunggu_pembayaran' || !t.masuk_diajukan_at || t.hs_validated_at) throw bad('Transaksi tidak sedang menunggu validasi Head Store');
+    const catatan = String(catatanIn ?? '').trim().slice(0, 300) || null;
+    const r = await q(
+      `UPDATE transactions SET hs_validated_at = now(), hs_validated_by = $2, hs_validated_nama = $3, hs_catatan = $4
+        WHERE id = $1 AND status = 'menunggu_pembayaran' AND masuk_diajukan_at IS NOT NULL AND hs_validated_at IS NULL RETURNING id`,
+      [t.id, s.sid, s.nama, catatan],
+    );
+    if (!r.length) throw bad('Transaksi tidak sedang menunggu validasi Head Store');
+    await audit(t.id, `${s.nama} (Head Store)`, 'hs.validasi', { catatan, total: Number(t.total), metode: t.pembayaran?.metode ?? null, beli: true });
+    await publishTx(t.counter_id);
+    return { ok: true };
+  }
+
+  // Beli: send the recorded payment back to the CS (wrong proof, wrong amount…) — the record is dropped with the reason,
+  // like Finance's "belum masuk"; or, already validated but not yet verified by Finance, pull the validation back.
+  app.post('/api/headstore/tx/:id/beli-kembalikan', async (req) => {
+    const s = headStoreOf(req);
+    const t = await hsTx(s, (req.params as { id: string }).id);
+    if (t.jenis !== 'beli' || t.status !== 'menunggu_pembayaran' || !t.masuk_diajukan_at) throw bad('Transaksi tidak sedang menunggu validasi Head Store');
+    const ke = (req.body as any)?.ke === 'headstore' ? 'headstore' : 'cs';
+    const alasan = String((req.body as any)?.alasan ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    if (alasan.length < 3) throw bad('Tulis alasannya');
+    if (ke === 'headstore') {
+      const r = await q(
+        `UPDATE transactions SET hs_validated_at = NULL, hs_validated_by = NULL, hs_validated_nama = NULL, hs_catatan = NULL
+          WHERE id = $1 AND status = 'menunggu_pembayaran' AND hs_validated_at IS NOT NULL AND masuk_verif_at IS NULL RETURNING id`,
+        [t.id],
+      );
+      if (!r.length) throw bad('Validasi tidak bisa ditarik — Finance sudah memverifikasi atau transaksi belum divalidasi');
+      await audit(t.id, `${s.nama} (Head Store)`, 'hs.tarik', { alasan, beli: true });
+    } else {
+      const r = await q(
+        `UPDATE transactions SET masuk_diajukan_at = NULL, masuk_diajukan_by = NULL, masuk_diajukan_nama = NULL, paid_proof_path = NULL,
+                pembayaran = CASE WHEN pembayaran ? 'metode' THEN jsonb_build_object('metode', pembayaran->'metode') ELSE pembayaran END,
+                hs_validated_at = NULL, hs_validated_by = NULL, hs_validated_nama = NULL, hs_catatan = NULL,
+                masuk_ditolak_at = now(), masuk_ditolak_nama = $2, masuk_ditolak_alasan = $3
+          WHERE id = $1 AND status = 'menunggu_pembayaran' AND masuk_diajukan_at IS NOT NULL AND masuk_verif_at IS NULL RETURNING id`,
+        [t.id, `${s.nama} (Head Store)`, alasan],
+      );
+      if (!r.length) throw bad('Status transaksi sudah berubah — muat ulang halaman');
+      await audit(t.id, `${s.nama} (Head Store)`, 'masuk.tolak', { alasan, metode: t.pembayaran?.metode ?? null, headStore: true });
+    }
     await publishTx(t.counter_id);
     return { ok: true };
   });

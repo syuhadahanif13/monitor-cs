@@ -89,7 +89,7 @@ export default function Checker() {
           </>
         }
       />
-      <div className="page">
+      <div className="page chk-hal">
         <div className="page-title">
           <h1>Checker emas</h1>
         </div>
@@ -122,17 +122,22 @@ export default function Checker() {
         {tab === 'barang' && (
         <>
         <div className="row" style={{ flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 16 }}>
-          <input className="in" style={{ width: 280 }} placeholder="Cari kode barang / no. transaksi / penjual" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <label className="muted" style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 14 }}>
-            <input type="checkbox" checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> hanya yang belum dicetak
+          <div className="rw-cari">
+            <span className="ms" aria-hidden>
+              search
+            </span>
+            <input placeholder="Cari kode barang atau no. transaksi" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Cari barang" />
+          </div>
+          <label className="chk-cek">
+            <input type="checkbox" checked={onlyNew} onChange={(e) => setOnlyNew(e.target.checked)} /> Hanya yang belum dicetak
           </label>
           <span className="grow" />
           <button
-            className="btn gold"
+            className="btn gold chk-cetak"
             disabled={!picked.size}
             onClick={() => setPrinting(all.filter((l) => picked.has(l.it.id)))}
           >
-            <span className="ms" aria-hidden>print</span> Cetak {picked.size || ''} label terpilih
+            <span className="ms" aria-hidden>print</span> Cetak label terpilih{picked.size ? ` (${picked.size})` : ''}
           </button>
         </div>
         <div className="card">
@@ -214,10 +219,16 @@ export default function Checker() {
                         )}
                       </td>
                       <td data-label="Label">
-                        {it.labelPrintedAt ? <span className="pill ok">✓ {fmtDate(it.labelPrintedAt)}</span> : <span className="pill wait">Belum</span>}
+                        {it.labelPrintedAt ? (
+                          <span className="pill ok" title={`Dicetak ${fmtDate(it.labelPrintedAt)}`}>
+                            Sudah
+                          </span>
+                        ) : (
+                          <span className="pill wait">Belum</span>
+                        )}
                       </td>
                       <td>
-                        <button className="btn ghost sm" onClick={() => setPrinting([{ tx, it }])}>
+                        <button className="btn ghost sm chk-cetak-satu" onClick={() => setPrinting([{ tx, it }])}>
                           <span className="ms" aria-hidden>print</span> Cetak
                         </button>
                       </td>

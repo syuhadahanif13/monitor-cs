@@ -641,7 +641,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
     const belumBayar = t.jenis === 'beli' && t.status === 'menunggu_pembayaran';
     if (t.status !== 'aktif' && !belumBayar) throw bad('Transaksi tidak aktif');
     // The payment was recorded and Finance is checking it: money may already be on the account, so Finance decides first.
-    if (belumBayar && t.masuk_diajukan_at) throw bad('Pembayaran sedang diverifikasi Finance — minta Finance menandai "belum masuk" dulu bila pembeli tidak jadi');
+    if (belumBayar && t.masuk_diajukan_at) throw bad('Pembayaran sedang diverifikasi Head Store / Finance — minta pembayaran dikembalikan ke CS dulu bila pembeli tidak jadi');
     const b = await batalkan(t, cleanAlasan(t.jenis, req.body, true), 'petugas', s.nama);
     await audit(id, s.nama, 'tx.cancel', { ...b, alasan: teksPembatalan(b), status: t.status });
     stopWeighing(t.counter_id);

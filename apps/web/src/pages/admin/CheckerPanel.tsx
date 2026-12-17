@@ -92,13 +92,14 @@ export function CheckerDashboard({ toast, keMutasi }: { toast: (m: string) => vo
         <button className={`chk-stat ${d.mutasiMasuk ? 'live' : ''}`} onClick={() => keMutasi()}>
           <span className="muted">Mutasi masuk menunggu diterima</span>
           <b>{d.mutasiMasuk}</b>
-          <span>buka mutasi →</span>
+          <span className="chk-buka">Buka mutasi</span>
         </button>
       </div>
 
+      <div className="chk-dua chk-atas">
       <PanelPenerimaan rows={d.penerimaan} hari={d.hari} semuaCabang={d.semuaCabang} buka={keMutasi} />
 
-      <div className="card" style={{ marginTop: 16 }}>
+      <div className="card">
         <header>
           Antrean pemeriksaan <small>transaksi berjalan, urut dari yang paling awal</small>
         </header>
@@ -147,8 +148,10 @@ export function CheckerDashboard({ toast, keMutasi }: { toast: (m: string) => vo
         )}
       </div>
 
-      <div className="row" style={{ marginTop: 16, alignItems: 'center', gap: 8 }}>
-        <b>Periode</b>
+      </div>
+
+      <div className="row chk-periode" style={{ marginTop: 16, alignItems: 'center', gap: 8 }}>
+        <span>Periode</span>
         {[7, 14, 30].map((n) => (
           <button key={n} className={`chip ${hari === n ? 'on' : ''}`} onClick={() => setHari(n)}>
             {n} hari
@@ -547,7 +550,7 @@ function PanelPenerimaan({ rows, hari, semuaCabang, buka }: { rows: Penerimaan[]
   const selisih = jumlah((r) => r.selisih);
   const tidak = jumlah((r) => r.n_tidak);
   return (
-    <div className="card" style={{ marginTop: 16 }}>
+    <div className="card">
       <header>
         Penerimaan mutasi <small>surat yang menunggu diterima, dan yang diterima dalam {hari} hari terakhir</small>
       </header>
@@ -678,7 +681,7 @@ export function CheckerMutasi({ toast, onLacak, awal }: { toast: (m: string) => 
           </button>
         ))}
         <span className="grow" />
-        <button className="btn gold" onClick={() => setBuat(true)}>
+        <button className="btn gold chk-cetak" onClick={() => setBuat(true)}>
           + Buat surat mutasi
         </button>
       </div>

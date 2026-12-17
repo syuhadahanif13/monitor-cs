@@ -280,7 +280,7 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
           {tx.status === 'dibayar' && 'Serah terima'}
           {tx.status === 'lunas' && 'Selesai'}
           <span className={`pill ${tx.status === 'lunas' ? 'ok' : 'live'}`}>
-            {tx.status === 'dibayar' ? 'Menunggu serah terima' : menungguFinance ? 'Menunggu verifikasi Finance' : STATUS_LABEL[tx.status]}
+            {tx.status === 'dibayar' ? 'Menunggu serah terima' : menungguFinance ? (tx.headStore ? 'Menunggu verifikasi Finance' : 'Menunggu validasi Head Store') : STATUS_LABEL[tx.status]}
           </span>
         </header>
         <div className="body">
@@ -290,13 +290,13 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                 hourglass_top
               </span>
               <div>
-                <b>Menunggu Finance memastikan uang sudah masuk</b>
+                <b>{tx.headStore ? 'Menunggu Finance memastikan uang sudah masuk' : 'Menunggu Head Store memvalidasi, lalu Finance memastikan uang masuk'}</b>
                 <p>
                   Pembayaran {tx.pembayaran ? METODE_BAYAR_LABEL[tx.pembayaran.metode].toLowerCase() : ''} {rupiah(total)} dicatat
                   {tx.masuk?.diajukanOleh ? ` oleh ${tx.masuk.diajukanOleh}` : ''} pukul{' '}
                   {new Date(tx.masuk!.diajukanAt!).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
                   {tx.pembayaran?.diterima && tx.pembayaran.diterima > total ? ` · kembalian ${rupiah(tx.pembayaran.diterima - total)}` : ''}.{' '}
-                  <b>Jangan serahkan logam mulia dulu</b> — halaman ini dan tablet pembeli berlanjut ke serah terima begitu Finance memverifikasinya.
+                  <b>Jangan serahkan logam mulia dulu</b> — halaman ini dan tablet pembeli berlanjut ke serah terima begitu Head Store dan Finance memverifikasinya.
                 </p>
                 {tx.paidProofUrl && (
                   <a href={tx.paidProofUrl} target="_blank" rel="noreferrer">
@@ -386,7 +386,7 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                 onClick={() =>
                   run(
                     () => api(`/api/tx/${tx.id}/paid`, { body: { metode, bukti: metode === 'transfer' ? bukti : undefined, diterima: metode === 'tunai' && uang ? uang : undefined } }),
-                    'Pembayaran dicatat — menunggu verifikasi Finance',
+                    'Pembayaran dicatat — menunggu validasi Head Store dan Finance',
                   )
                 }
               >

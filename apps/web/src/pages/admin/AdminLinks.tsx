@@ -84,6 +84,14 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
     document.body.classList.toggle('cs-nav-bawah', cs);
     return () => document.body.classList.remove('cs-nav-bawah');
   }, [cs]);
+  // Head Store and Finance (Figma "Headstore monitoring", "Finance monitoring"): the menu sits in the header as a row of pills, the name and a logout
+  // button on the right; narrow screens keep the bottom menu.
+  const atas = peran === 'headstore' || peran === 'finance';
+  useLayoutEffect(() => {
+    document.body.classList.toggle('hs-nav-atas', atas);
+    return () => document.body.classList.remove('hs-nav-atas');
+  }, [atas]);
+  const menuIsi = (NAV_BAWAH[peran] ?? CS_NAV).filter((i) => !i.roles || i.roles.includes(role ?? ''));
   const keluar = () => {
     setToken(null);
     nav('/admin/login');
@@ -117,7 +125,14 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
   }, [cs]);
   return (
     <>
-      {cs ? (
+      {atas ? (
+        <span className="hs-akun">
+          <span className="hs-nama">{nama || (peran === 'finance' ? 'Finance' : 'Head Store')}</span>
+          <button type="button" className="hs-keluar" title="Keluar" aria-label="Keluar" onClick={keluar}>
+            <img src="/figma-cs/keluar.svg" alt="" width={20} height={20} />
+          </button>
+        </span>
+      ) : cs ? (
         <details className="cs-akun" ref={akunRef}>
           <summary title="Akun">{nama || 'Akun'}</summary>
           <div className="cs-akun-menu">
@@ -161,7 +176,7 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
               setLipat(false);
             }}
           >
-            {(NAV_BAWAH[peran] ?? CS_NAV).filter((i) => !i.roles || i.roles.includes(role ?? '')).map((i) => (
+            {menuIsi.map((i) => (
               <NavLink key={i.to} to={i.to} end={i.end} className="cs-nav-item">
                 {i.icon ? (
                   <i aria-hidden style={{ WebkitMaskImage: `url(/figma-cs/${i.icon}.svg)`, maskImage: `url(/figma-cs/${i.icon}.svg)` }} />
@@ -177,6 +192,18 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
           document.body,
         )}
       {role && PERAN_CHAT.includes(role) && <ChatWidget role={role} />}
+      {atas &&
+        slot &&
+        createPortal(
+          <nav className="hs-topnav" aria-label="Menu">
+            {menuIsi.map((i) => (
+              <NavLink key={i.to} to={i.to} end={i.end} className="hs-topnav-item">
+                {i.label}
+              </NavLink>
+            ))}
+          </nav>,
+          slot,
+        )}
       {menu &&
         !cs &&
         slot &&

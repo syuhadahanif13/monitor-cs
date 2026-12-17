@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import AdminLinks from './AdminLinks';
 import { GOOGLE_REVIEW_LABEL, JENIS_TX_LABEL, STATUS_LABEL, hasNota, rupiah, stepLabel, teksPembatalan, type GoogleReview, type TxJenis, type TxStatus } from '@rajaemas/shared';
@@ -54,7 +55,7 @@ interface FotoMentah {
 }
 
 /** Raw device-camera photos of a transaction: private, so opened with the login (fetch → blob). */
-function FotoAsli({ txId, n }: { txId: string; n: number }) {
+function FotoAsli({ txId, n, cls = 'btn ghost sm' }: { txId: string; n: number; cls?: string }) {
   const [list, setList] = useState<FotoMentah[] | null>(null);
   const [err, setErr] = useState('');
   const buka = async (f: FotoMentah) => {
@@ -72,14 +73,14 @@ function FotoAsli({ txId, n }: { txId: string; n: number }) {
   };
   if (!list)
     return (
-      <button className="btn ghost sm" onClick={() => api<FotoMentah[]>(`/api/tx/${txId}/foto-mentah`).then(setList, (e) => setErr(e.message))}>
+      <button className={cls} onClick={() => api<FotoMentah[]>(`/api/tx/${txId}/foto-mentah`).then(setList, (e) => setErr(e.message))}>
         Foto asli ({n})
       </button>
     );
   return (
     <div className="foto-asli">
       {list.map((f) => (
-        <button key={f.id} className="btn ghost sm" title={`${(f.bytes / 1024 / 1024).toLocaleString('id-ID', { maximumFractionDigits: 1 })} MB · ${f.oleh ?? ''} · ${new Date(f.created_at).toLocaleString('id-ID')}`} onClick={() => buka(f)}>
+        <button key={f.id} className={cls} title={`${(f.bytes / 1024 / 1024).toLocaleString('id-ID', { maximumFractionDigits: 1 })} MB · ${f.oleh ?? ''} · ${new Date(f.created_at).toLocaleString('id-ID')}`} onClick={() => buka(f)}>
           {f.jenis === 'identitas' ? 'Asli identitas' : `Asli emas ${f.item_no ?? ''}${f.phase === 'validasi' ? ' (validasi)' : ''}`}
         </button>
       ))}
@@ -89,7 +90,7 @@ function FotoAsli({ txId, n }: { txId: string; n: number }) {
 }
 
 /** The ID photo kept with the transaction: private, so opened with the login (fetch → blob). */
-function LihatKtp({ txId }: { txId: string }) {
+function LihatKtp({ txId, cls = 'btn ghost sm' }: { txId: string; cls?: string }) {
   const [err, setErr] = useState('');
   const buka = async () => {
     const w = window.open('', '_blank');
@@ -105,7 +106,7 @@ function LihatKtp({ txId }: { txId: string }) {
     }
   };
   return (
-    <button className="btn ghost sm" onClick={buka} title={err || 'Foto KTP / SIM / paspor pelanggan'}>
+    <button className={cls} onClick={buka} title={err || 'Foto KTP / SIM / paspor pelanggan'}>
       Foto identitas{err && ' · gagal'}
     </button>
   );
@@ -119,7 +120,7 @@ interface FotoTabletRow {
 }
 
 /** Front-camera photos from the customer tablet, one per step (admin only; private, fetched with the login). */
-function FotoTablet({ txId, n, jenis }: { txId: string; n: number; jenis: TxJenis }) {
+function FotoTablet({ txId, n, jenis, cls = 'btn ghost sm' }: { txId: string; n: number; jenis: TxJenis; cls?: string }) {
   const [list, setList] = useState<(FotoTabletRow & { blob?: string })[] | null>(null);
   const [besar, setBesar] = useState<string | null>(null);
   const tutupBesar = useCallback(() => setBesar(null), []);
@@ -145,7 +146,7 @@ function FotoTablet({ txId, n, jenis }: { txId: string; n: number; jenis: TxJeni
   };
   if (!list)
     return (
-      <button className="btn ghost sm" onClick={muat}>
+      <button className={cls} onClick={muat}>
         Foto tablet ({n}){err && ` · ${err}`}
       </button>
     );
@@ -281,8 +282,6 @@ export default function Riwayat() {
     const t = setTimeout(() => load(), cari ? 300 : 0);
     return () => clearTimeout(t);
   }, [cari, status, branch, petugas, jenis, dari, sampai]);
-  // staff of the chosen branch (and admin pusat / roaming checkers, who serve anywhere)
-  const petugasPilihan = staffList.filter((x) => !branch || x.branchId === branch || x.role === 'superadmin' || x.role === 'checker');
   const adaFilter = !!(cari || status || branch || petugas || jenis || dari || sampai);
   const reset = () => {
     setCari('');
@@ -300,78 +299,39 @@ export default function Riwayat() {
     await api(`/api/tx/${id}/google-review`, { body: { status, bukti: bukti ?? undefined } }).catch((e) => alert(e.message));
     load();
   };
+  const nFilter = [status, branch, petugas, jenis, dari || sampai].filter(Boolean).length;
+  const [panel, setPanel] = useState(false);
   return (
     <>
-      <TopBar where={me ? <BranchSwitch role={me.staff.role} nama={lintas ? 'Finance' : me.branch.nama} /> : undefined} right={<AdminLinks role={role}  nama={me?.staff.nama} />} />
-      <div className="page">
-        <div className="page-head">
-          <h1>Riwayat transaksi</h1>
-          <p className="muted">{SUB[role ?? ''] ?? 'Semua transaksi cabang ini'}, terbaru di atas. Buka nota untuk melihat detail & tanda tangan.</p>
-        </div>
-        <div className="row riwayat-filter">
-          <input className="in" placeholder="Cari no. transaksi, nama, atau no. HP pelanggan" value={cari} onChange={(e) => setCari(e.target.value)} />
-          <select className="in" value={status} onChange={(e) => setStatus(e.target.value)}>
-            {STATUS_FILTER.map((x) => (
-              <option key={x.key} value={x.key}>
-                {x.label}
-              </option>
-            ))}
-          </select>
-          {lintas && (
-            <select
-              className="in"
-              value={branch}
-              onChange={(e) => {
-                setBranch(e.target.value);
-                setPetugas('');
-              }}
-              aria-label="Cabang"
-            >
-              <option value="">Semua cabang ({branches.length})</option>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.nama.replace(/^RAJA EMAS\s*-\s*/i, '')}
-                </option>
-              ))}
-            </select>
-          )}
-          <select className="in" value={petugas} onChange={(e) => setPetugas(e.target.value)} aria-label="Petugas">
-            <option value="">Semua petugas ({petugasPilihan.length})</option>
-            {petugasPilihan.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.nama}
-                {x.active ? '' : ' (nonaktif)'}
-              </option>
-            ))}
-          </select>
-          <select className="in" value={jenis} onChange={(e) => setJenis(e.target.value)} aria-label="Jenis transaksi">
-            <option value="">Semua jenis</option>
-            {Object.entries(JENIS_TX_LABEL).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
-          </select>
-          <label className="riwayat-tgl">
-            <span className="muted">Dari</span>
-            <input className="in" type="date" value={dari} max={sampai || undefined} onChange={(e) => setDari(e.target.value)} />
-          </label>
-          <label className="riwayat-tgl">
-            <span className="muted">Sampai</span>
-            <input className="in" type="date" value={sampai} min={dari || undefined} onChange={(e) => setSampai(e.target.value)} />
-          </label>
+      <TopBar where={me ? <BranchSwitch role={me.staff.role} nama={lintas ? 'Finance' : me.branch.nama} /> : undefined} right={<AdminLinks role={role} nama={me?.staff.nama} />} />
+      <div className="page rw">
+        <h1 className="rw-judul">Riwayat transaksi</h1>
+        <div className="rw-alat">
+          <div className="rw-cari">
+            <span className="ms" aria-hidden>
+              search
+            </span>
+            <input placeholder="Cari no., nama, atau no. HP" value={cari} onChange={(e) => setCari(e.target.value)} aria-label="Cari transaksi" />
+          </div>
+          <button type="button" className={`rw-filter-btn ${nFilter ? 'on' : ''}`} onClick={() => setPanel(true)}>
+            <img src="/figma-cs/filter.svg" alt="" width={18} height={18} />
+            Filter
+            {nFilter > 0 && <span className="rw-badge">{nFilter}</span>}
+          </button>
           {adaFilter && (
-            <button className="btn ghost sm" onClick={reset}>
-              Hapus filter
+            <button type="button" className="btn-teks" onClick={reset}>
+              Reset filter
             </button>
           )}
+          <span className="grow" />
+          <span className="rw-sub">{SUB[role ?? ''] ?? 'Semua transaksi cabang ini'}, terbaru di atas</span>
         </div>
-        <div className="card">
+        <div className="rw-kartu">
           <table className="items stackable riwayat">
             <thead>
               <tr>
                 <th>Waktu</th>
-                <th>No</th>
+                <th>No. transaksi</th>
                 {lintas && <th>Cabang</th>}
                 <th>Pelanggan</th>
                 <th>Petugas</th>
@@ -384,100 +344,84 @@ export default function Riwayat() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
-                <tr key={r.id}>
-                  <td data-label="Waktu">{new Date(r.created_at).toLocaleString('id-ID')}</td>
-                  <td data-label="No">
-                    {r.no}
-                    <div className="muted" style={{ fontSize: 12 }}>{JENIS_TX_LABEL[r.jenis] ?? r.jenis}</div>
-                  </td>
-                  {lintas && <td data-label="Cabang">{r.branch.replace(/^RAJA EMAS\s*-\s*/i, '')}</td>}
-                  <td data-label="Pelanggan" className="m-title"><b>{r.nama}</b></td>
-                  <td data-label="Petugas">{r.staff}</td>
-                  <td data-label="Status">
-                    <span className={`pill ${r.status === 'lunas' || r.status === 'dicek' ? 'ok' : r.status === 'batal' ? 'bad' : 'live'}`}>{STATUS_LABEL[r.status] ?? r.status}</span>
-                    {r.demo && (
-                      <span className="pill" style={{ marginLeft: 4 }} title="Transaksi akun demo: tidak masuk Perlu dibayar Finance kecuali transaksi demo ditampilkan">
-                        Demo
-                      </span>
-                    )}
-                    {r.invalid_at && (
-                      <div style={{ marginTop: 4 }} title={r.invalid_alasan ?? ''}>
-                        <span className="pill bad">Tidak berlaku</span>
+              {rows.map((r) => {
+                const w = new Date(r.created_at);
+                const warna = r.invalid_at || r.status === 'batal' ? 'bad' : r.status === 'lunas' || r.status === 'dicek' ? 'ok' : r.status === 'aktif' ? 'live' : 'wait';
+                return (
+                  <tr key={r.id}>
+                    <td data-label="Waktu" className="rw-waktu">
+                      {w.toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                      <br />
+                      {w.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+                    </td>
+                    <td data-label="No. transaksi">
+                      <span className="rw-no">{r.no}</span>
+                      <div className="rw-kecil">{JENIS_TX_LABEL[r.jenis] ?? r.jenis}</div>
+                    </td>
+                    {lintas && <td data-label="Cabang">{r.branch.replace(/^RAJA EMAS\s*-\s*/i, '')}</td>}
+                    <td data-label="Pelanggan" className="m-title">
+                      <b>{r.nama}</b>
+                    </td>
+                    <td data-label="Petugas" className="rw-abu">{r.staff}</td>
+                    <td data-label="Status">
+                      <span className={`rw-status ${warna}`}>{r.invalid_at ? 'Tidak berlaku' : STATUS_LABEL[r.status] ?? r.status}</span>
+                      {r.invalid_at && <div className="rw-kecil" title={r.invalid_alasan ?? ''}>{STATUS_LABEL[r.status] ?? r.status} · diinvalidasi</div>}
+                      {r.demo && (
+                        <span className="hsv-tag" style={{ marginTop: 4 }} title="Transaksi akun demo: tidak masuk Perlu dibayar Finance kecuali transaksi demo ditampilkan">
+                          Demo
+                        </span>
+                      )}
+                    </td>
+                    <td data-label="Alasan tidak jadi" className="alasan">
+                      {r.status === 'batal' ? (
+                        <>
+                          {teksPembatalan({ kode: r.batal_kode, alasan: r.batal_alasan, catatan: r.batal_catatan }) ?? <span className="rw-abu">Tidak dicatat</span>}
+                          {r.batal_oleh && <div className="rw-kecil">Oleh {(OLEH[r.batal_oleh] ?? r.batal_oleh).toLowerCase()}</div>}
+                        </>
+                      ) : (
+                        <span className="rw-abu">–</span>
+                      )}
+                    </td>
+                    <td className="num" data-label="Total">
+                      {r.jenis === 'cek' || r.status === 'batal' ? <span className="rw-abu">–</span> : <b>{rupiah(r.total)}</b>}
+                    </td>
+                    <td data-label="Rating" className="rw-rating">
+                      {r.rating ? '★'.repeat(r.rating) : <span className="rw-abu">–</span>}
+                    </td>
+                    <td data-label="Ulasan Google">
+                      {!counter ? (
+                        <span className={r.google_review === 'belum' ? 'rw-abu' : 'rw-hijau'}>{GOOGLE_REVIEW_LABEL[r.google_review] ?? r.google_review}</span>
+                      ) : hasNota(r.status) || r.hasilUrl ? (
+                        <select className="in in-kecil" value={r.google_review} onChange={(e) => setReview(r.id, e.target.value as GoogleReview)}>
+                          {(Object.keys(GOOGLE_REVIEW_LABEL) as GoogleReview[]).map((g) => (
+                            <option key={g} value={g}>
+                              {GOOGLE_REVIEW_LABEL[g]}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="rw-abu">–</span>
+                      )}
+                      {r.googleReviewBuktiUrl && (
+                        <a className="ulasan-bukti" href={r.googleReviewBuktiUrl} target="_blank" rel="noreferrer" title="Bukti ulasan">
+                          <img src={r.googleReviewBuktiUrl} alt="Bukti ulasan Google" />
+                        </a>
+                      )}
+                    </td>
+                    <td data-label="Dokumen">
+                      <div className="rw-dok">
+                        <LihatMenu r={r} admin={role === 'admin' || role === 'superadmin'} />
+                        {counter && (r.status === 'lunas' || r.status === 'dicek' || (r.jenis === 'beli' && r.status === 'dibayar')) && !r.invalid_at && (
+                          <KirimWa r={r} bebas={role === 'admin' || role === 'superadmin'} />
+                        )}
                       </div>
-                    )}
-                  </td>
-                  <td data-label="Alasan tidak jadi" className="alasan">
-                    {r.status === 'batal' ? (
-                      <>
-                        {teksPembatalan({ kode: r.batal_kode, alasan: r.batal_alasan, catatan: r.batal_catatan }) ?? <span className="muted">Tidak dicatat</span>}
-                        {r.batal_oleh && <div className="muted" style={{ fontSize: 12 }}>Oleh {OLEH[r.batal_oleh] ?? r.batal_oleh}</div>}
-                      </>
-                    ) : (
-                      <span className="muted">–</span>
-                    )}
-                  </td>
-                  <td className="num" data-label="Total">{r.jenis === 'cek' ? <span className="muted">–</span> : rupiah(r.total)}</td>
-                  <td data-label="Rating" style={{ color: 'var(--gold)' }}>{r.rating ? '★'.repeat(r.rating) : <span className="muted">–</span>}</td>
-                  <td data-label="Ulasan Google">
-                    {!counter ? (
-                      <span className={r.google_review === 'belum' ? 'muted' : undefined}>{GOOGLE_REVIEW_LABEL[r.google_review] ?? r.google_review}</span>
-                    ) : hasNota(r.status) || r.hasilUrl ? (
-                      <select
-                        className="in in-kecil"
-                        value={r.google_review}
-                        onChange={(e) => setReview(r.id, e.target.value as GoogleReview)}
-                      >
-                        {(Object.keys(GOOGLE_REVIEW_LABEL) as GoogleReview[]).map((g) => (
-                          <option key={g} value={g}>
-                            {GOOGLE_REVIEW_LABEL[g]}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <span className="muted">–</span>
-                    )}
-                    {r.googleReviewBuktiUrl && (
-                      <a className="ulasan-bukti" href={r.googleReviewBuktiUrl} target="_blank" rel="noreferrer" title="Bukti ulasan">
-                        <img src={r.googleReviewBuktiUrl} alt="Bukti ulasan Google" />
-                      </a>
-                    )}
-                  </td>
-                  <td data-label="Dokumen">
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {hasNota(r.status) && (
-                        <a className="btn ghost sm" style={{ textDecoration: 'none' }} href={r.notaUrl} target="_blank">
-                          Nota
-                        </a>
-                      )}
-                      {r.hasilUrl && (
-                        <a className="btn ghost sm" style={{ textDecoration: 'none' }} href={r.hasilUrl} target="_blank">
-                          Hasil cek
-                        </a>
-                      )}
-                      {r.xrf.map((x) => (
-                        <a key={x.no} className="btn ghost sm" style={{ textDecoration: 'none' }} href={x.url} target="_blank" title={`Laporan uji XRF item ${x.no}: ${x.nama}`}>
-                          {r.xrf.length > 1 ? `Uji XRF ${x.no}` : 'Uji XRF'}
-                        </a>
-                      ))}
-                      {counter && (r.status === 'lunas' || r.status === 'dicek' || (r.jenis === 'beli' && r.status === 'dibayar')) && !r.invalid_at && (
-                        <KirimWa r={r} bebas={role === 'admin' || role === 'superadmin'} />
-                      )}
-                      {r.ada_ktp && <LihatKtp txId={r.id} />}
-                      {r.foto_mentah > 0 && <FotoAsli txId={r.id} n={r.foto_mentah} />}
-                      {(role === 'admin' || role === 'superadmin') && r.foto_tablet > 0 && <FotoTablet txId={r.id} n={r.foto_tablet} jenis={r.jenis} />}
-                      {r.documents.map((d) => (
-                        <a key={d.no} className="btn ghost sm" style={{ textDecoration: 'none' }} href={d.url} target="_blank" title={d.no}>
-                          {d.kind === 'kepemilikan' ? 'Kepemilikan' : d.kind === 'pembelian' ? 'Pembelian' : 'Persetujuan'}
-                        </a>
-                      ))}
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
-          {!rows.length && !memuat && <p className="muted" style={{ padding: 16, margin: 0 }}>Tidak ada transaksi.</p>}
+          {!rows.length && <p className="rw-abu" style={{ padding: 16, margin: 0 }}>{memuat ? 'Memuat…' : 'Tidak ada transaksi.'}</p>}
         </div>
         {!habis && rows.length > 0 && (
           <div style={{ textAlign: 'center', marginTop: 12 }}>
@@ -487,6 +431,223 @@ export default function Riwayat() {
           </div>
         )}
       </div>
+      {panel && (
+        <PanelFilter
+          awal={{ status, branch, petugas, jenis, dari, sampai }}
+          lintas={lintas}
+          branches={branches}
+          staff={staffList}
+          onClose={() => setPanel(false)}
+          onApply={(f) => {
+            setStatus(f.status);
+            setBranch(f.branch);
+            setPetugas(f.petugas);
+            setJenis(f.jenis);
+            setDari(f.dari);
+            setSampai(f.sampai);
+            setPanel(false);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+interface Saring {
+  status: string;
+  branch: string;
+  petugas: string;
+  jenis: string;
+  dari: string;
+  sampai: string;
+}
+const KOSONG: Saring = { status: '', branch: '', petugas: '', jenis: '', dari: '', sampai: '' };
+
+/** Filter as a side panel (Figma "Headstore monitoring"): choices apply only on "Terapkan". */
+function PanelFilter({
+  awal,
+  lintas,
+  branches,
+  staff,
+  onClose,
+  onApply,
+}: {
+  awal: Saring;
+  lintas: boolean;
+  branches: { id: string; nama: string }[];
+  staff: { id: string; nama: string; role: string; active: boolean; branchId: string }[];
+  onClose: () => void;
+  onApply: (f: Saring) => void;
+}) {
+  const [f, setF] = useState(awal);
+  const ubah = (k: keyof Saring) => (e: { target: { value: string } }) => setF((x) => ({ ...x, [k]: e.target.value, ...(k === 'branch' ? { petugas: '' } : {}) }));
+  // staff of the chosen branch (and admin pusat / roaming checkers, who serve anywhere)
+  const pilihan = staff.filter((x) => !f.branch || x.branchId === f.branch || x.role === 'superadmin' || x.role === 'checker');
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, []);
+  return createPortal(
+    <div className="rw-latar" onClick={onClose}>
+      <aside className="rw-panel" role="dialog" aria-modal="true" aria-label="Filter" onClick={(e) => e.stopPropagation()}>
+        <div className="rw-panel-kepala">
+          <h2>Filter</h2>
+          <button type="button" className="cs-tutup" aria-label="Tutup" onClick={onClose}>
+            <img src="/figma-cs/tutup.svg" alt="" width={20} height={20} />
+          </button>
+        </div>
+        <div className="rw-panel-isi">
+          <label>
+            <span>Status</span>
+            <select className="in" value={f.status} onChange={ubah('status')}>
+              {STATUS_FILTER.map((x) => (
+                <option key={x.key} value={x.key}>
+                  {x.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {lintas && (
+            <label>
+              <span>Cabang</span>
+              <select className="in" value={f.branch} onChange={ubah('branch')}>
+                <option value="">Semua cabang ({branches.length})</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.nama.replace(/^RAJA EMAS\s*-\s*/i, '')}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label>
+            <span>Petugas</span>
+            <select className="in" value={f.petugas} onChange={ubah('petugas')}>
+              <option value="">Semua petugas</option>
+              {pilihan.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.nama}
+                  {x.active ? '' : ' (nonaktif)'}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>Jenis</span>
+            <select className="in" value={f.jenis} onChange={ubah('jenis')}>
+              <option value="">Semua jenis</option>
+              {Object.entries(JENIS_TX_LABEL).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="rw-tgl">
+            <span>Tanggal transaksi</span>
+            <div>
+              <input className="in" type="date" aria-label="Dari tanggal" value={f.dari} max={f.sampai || undefined} onChange={ubah('dari')} />
+              <span>–</span>
+              <input className="in" type="date" aria-label="Sampai tanggal" value={f.sampai} min={f.dari || undefined} onChange={ubah('sampai')} />
+            </div>
+          </div>
+        </div>
+        <div className="rw-panel-kaki">
+          <button type="button" className="btn ghost" onClick={() => setF(KOSONG)}>
+            Reset
+          </button>
+          <button type="button" className="btn" onClick={() => onApply(f)}>
+            Terapkan
+          </button>
+        </div>
+      </aside>
+    </div>,
+    document.body,
+  );
+}
+
+/** "Lihat (n)": every document and photo of a transaction in one menu, grouped. Opened over the table (portal),
+ *  so the card's scrolling does not cut it off. */
+function LihatMenu({ r, admin }: { r: Row; admin: boolean }) {
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const L = 'rw-menu-item';
+  const grup: ReactNode[][] = [
+    [
+      hasNota(r.status) && (
+        <a key="nota" className={L} href={r.notaUrl} target="_blank" rel="noreferrer">
+          Nota
+        </a>
+      ),
+      r.hasilUrl && (
+        <a key="hasil" className={L} href={r.hasilUrl} target="_blank" rel="noreferrer">
+          Hasil cek
+        </a>
+      ),
+      r.ada_ktp && <LihatKtp key="ktp" txId={r.id} cls={L} />,
+    ].filter(Boolean),
+    [
+      ...r.xrf.map((x) => (
+        <a key={`xrf${x.no}`} className={L} href={x.url} target="_blank" rel="noreferrer" title={`Laporan uji XRF item ${x.no}: ${x.nama}`}>
+          {r.xrf.length > 1 ? `Uji XRF ${x.no}` : 'Uji XRF'}
+        </a>
+      )),
+      r.foto_mentah > 0 && <FotoAsli key="asli" txId={r.id} n={r.foto_mentah} cls={L} />,
+      admin && r.foto_tablet > 0 && <FotoTablet key="tablet" txId={r.id} n={r.foto_tablet} jenis={r.jenis} cls={L} />,
+    ].filter(Boolean),
+    r.documents.map((d) => (
+      <a key={d.no} className={L} href={d.url} target="_blank" rel="noreferrer" title={d.no}>
+        {d.kind === 'kepemilikan' ? 'Kepemilikan' : d.kind === 'pembelian' ? 'Pembelian' : 'Persetujuan'}
+      </a>
+    )),
+  ].filter((g) => g.length);
+  const n = grup.reduce((s, g) => s + g.length, 0);
+  useEffect(() => {
+    if (!pos) return;
+    const tutup = (e: Event) => {
+      if (e.type === 'mousedown' && (menu.current?.contains(e.target as Node) || btn.current?.contains(e.target as Node))) return;
+      if (e.type === 'scroll' && menu.current?.contains(e.target as Node)) return;
+      setPos(null);
+    };
+    document.addEventListener('mousedown', tutup);
+    window.addEventListener('scroll', tutup, true);
+    window.addEventListener('resize', tutup);
+    return () => {
+      document.removeEventListener('mousedown', tutup);
+      window.removeEventListener('scroll', tutup, true);
+      window.removeEventListener('resize', tutup);
+    };
+  }, [pos]);
+  if (!n) return <span className="rw-abu">–</span>;
+  return (
+    <>
+      <button
+        ref={btn}
+        type="button"
+        className="rw-lihat"
+        aria-expanded={!!pos}
+        onClick={() => {
+          if (pos) return setPos(null);
+          const b = btn.current!.getBoundingClientRect();
+          setPos({ top: b.bottom + 6, left: Math.max(8, Math.min(b.right - 220, window.innerWidth - 228)) });
+        }}
+      >
+        <img src="/figma-cs/dokumen.svg" alt="" width={16} height={16} />
+        Lihat ({n})
+      </button>
+      {pos &&
+        createPortal(
+          <div ref={menu} className="rw-menu" role="menu" style={{ top: pos.top, left: pos.left }}>
+            {grup.map((g, i) => (
+              <div key={i} className="rw-menu-grup">
+                {g}
+              </div>
+            ))}
+          </div>,
+          document.body,
+        )}
     </>
   );
 }

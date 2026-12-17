@@ -1,15 +1,18 @@
 // Finance (pusat = every branch, or one finance_grup's branches): sell transactions once the seller signed the agreement and the branch's
 // Head Store validated them. Finance pays out (uploads the transfer proof — the transaction is then done
 // and the seller gets WhatsApp) and can undo a payout recorded by mistake.
+// Layout from Figma "Finance monitoring": a list on the left (tabs, search, branch), the transaction on the right.
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { STATUS_LABEL, rupiah, type Revisi, type Transaction, type TxStatus } from '@rajaemas/shared';
 import { api, fmtDate, getToken, unduh } from '../../api';
 import { RekeningBadge, TopBar, useToast } from '../../components/ui';
 import AdminLinks from './AdminLinks';
 import { SignaturePad } from '../../components/SignaturePad';
-import { ChatTombol } from '../../components/Chat';
+import { bukaChat } from '../../components/Chat';
 import RevisiInfo from '../../components/RevisiInfo';
+import { Dialog } from './HeadStore';
 
 interface Row {
   id: string;
@@ -74,78 +77,51 @@ interface Data {
   rekap: Rekap[];
   rows: Row[];
 }
-// Transfer payouts per finance officer: those who paid something as rows (largest first, a bar for their share),
-// the rest folded into one line of names. Clicking a row filters the list below by that officer.
-function RekapPetugas({ rekap, oleh, setOleh, cakupan }: { rekap: Rekap[]; oleh: string; setOleh: (v: string) => void; cakupan: string }) {
-  const [semua, setSemua] = useState(false);
+
+const cabangPendek = (n: string) => n.replace(/^RAJA EMAS\s*-\s*/i, '');
+const tglPendek = (iso: string) => new Date(iso).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Jakarta' });
+const tglJam = (iso: string) =>
+  new Date(iso).toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' });
+const namaDepan = (n: string | null) => (n ?? '').split(/\s+/)[0] || '–';
+const PERAN_LABEL: Record<string, string> = { finance: 'Finance', superadmin: 'Admin pusat', cs: 'CS', admin: 'Admin cabang' };
+
+/** Transfer payouts per finance officer, folded to one line; open, a card per officer who paid something.
+ *  A card opens Selesai filtered to that officer (again: the filter is cleared). */
+function RekapPetugas({ rekap, oleh, pilih }: { rekap: Rekap[]; oleh: string; pilih: (id: string) => void }) {
+  const [buka, setBuka] = useState(false);
   const aktif = rekap.filter((r) => r.n > 0).sort((a, b) => b.total - a.total || b.n - a.n);
-  const kosong = rekap.filter((r) => r.n === 0);
-  const maks = aktif[0]?.total || 1;
   const totalN = aktif.reduce((s, r) => s + r.n, 0);
   const totalRp = aktif.reduce((s, r) => s + r.total, 0);
-  const inisial = (n: string) =>
-    n
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((w) => w[0])
-      .join('');
   return (
-    <div className="card fin-rekap-card" style={{ marginTop: 16 }}>
-      <header>
+    <section className={`fin2-rekap ${buka ? 'buka' : ''}`}>
+      <button type="button" className="fin2-rekap-kepala" onClick={() => setBuka(!buka)} aria-expanded={buka}>
         <span>
-          Pembayaran transfer per petugas finance
-          <small>dibayar & selesai · {cakupan} · tanpa tunai</small>
+          <b>Pembayaran per petugas</b> · selesai {totalN} transaksi · {rupiah(totalRp)}
         </span>
-        <span className="fin-rekap-sum">
-          <b>{rupiah(totalRp)}</b>
-          <span className="muted">
-            {totalN} transaksi · {aktif.length} petugas
-          </span>
-        </span>
-      </header>
-      {aktif.length ? (
-        <ul className="fin-rekap-list">
-          {aktif.map((r) => (
-            <li key={r.id}>
-              <button className={oleh === r.id ? 'on' : ''} onClick={() => setOleh(oleh === r.id ? '' : r.id)} aria-pressed={oleh === r.id}>
-                <span className="fin-av" aria-hidden>
-                  {inisial(r.nama)}
-                </span>
-                <span className="fin-who">
+        <img src="/figma-cs/chevron-bawah.svg" alt="" width={20} height={20} />
+      </button>
+      {buka &&
+        (aktif.length ? (
+          <div className="fin2-rekap-isi">
+            {aktif.map((r) => (
+              <button key={r.id} type="button" className={`fin2-petugas ${oleh === r.id ? 'on' : ''}`} onClick={() => pilih(r.id)} aria-pressed={oleh === r.id}>
+                <span>
                   <b>{r.nama}</b>
-                  <span className="muted">
-                    {r.username}
-                    {r.terakhir ? ` · terakhir ${fmtDate(r.terakhir)}` : ''}
+                  <span>
+                    {r.n} transaksi{r.n_hari_ini > 0 ? ` · +${r.n_hari_ini} hari ini` : ''}
                   </span>
                 </span>
-                <span className="fin-bar" aria-hidden>
-                  <i style={{ width: `${Math.max(4, (r.total / maks) * 100)}%` }} />
+                <span>
+                  <span>{PERAN_LABEL[r.role] ?? r.role}</span>
+                  <b>{rupiah(r.total)}</b>
                 </span>
-                <span className="fin-n">
-                  {r.n} transaksi
-                  {r.n_hari_ini > 0 && <em>+{r.n_hari_ini} hari ini</em>}
-                </span>
-                <b className="fin-rp">{rupiah(r.total)}</b>
               </button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="muted fin-rekap-empty">Belum ada pembayaran transfer pada periode ini.</p>
-      )}
-      {!!kosong.length && (
-        <div className="fin-rekap-kosong">
-          <button type="button" onClick={() => setSemua(!semua)} aria-expanded={semua}>
-            <span className="ms" aria-hidden>
-              {semua ? 'expand_less' : 'expand_more'}
-            </span>
-            {kosong.length} petugas belum ada pembayaran
-          </button>
-          {semua && <p className="muted">{kosong.map((r) => r.nama).join(' · ')}</p>}
-        </div>
-      )}
-    </div>
+            ))}
+          </div>
+        ) : (
+          <p className="fin2-rekap-kosong">Belum ada pembayaran transfer pada periode ini.</p>
+        ))}
+    </section>
   );
 }
 
@@ -193,12 +169,21 @@ const fileToDataUrl = (f: File) =>
     r.readAsDataURL(f);
   });
 
+interface Saring {
+  grup: string;
+  tgl: 'tx' | 'bayar';
+  dari: string;
+  sampai: string;
+  demo: boolean;
+}
+
 export default function Finance() {
   const nav = useNavigate();
   const [me, setMe] = useState<{ staff: { id: string; nama: string; role: string } } | null>(null);
   const [branches, setBranches] = useState<{ id: string; nama: string; grup_id: string | null }[]>([]);
   // group = category filter; an account in a group starts on its own group ('' = all branches, null = not loaded)
   const [grupList, setGrupList] = useState<{ id: string; nama: string; jam: string | null; n_cabang: number }[]>([]);
+  const [grupMilik, setGrupMilik] = useState('');
   const [grup, setGrup] = useState<string | null>(null);
   const [status, setStatus] = useState('menunggu_pembayaran');
   const [branch, setBranch] = useState('');
@@ -208,7 +193,7 @@ export default function Finance() {
   const [dari, setDari] = useState('');
   const [sampai, setSampai] = useState('');
   const [tgl, setTgl] = useState<'tx' | 'bayar'>('tx');
-  const [mengekspor, setMengekspor] = useState('');
+  const [panel, setPanel] = useState(false);
   const [data, setData] = useState<Data | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [toast, showToast] = useToast();
@@ -243,7 +228,7 @@ export default function Finance() {
     api('/api/me').then(setMe, () => nav('/admin/login?next=/finance'));
     api<{ id: string; nama: string; grup_id: string | null }[]>('/api/finance/branches').then(setBranches, () => {});
     api<{ milik: string | null; grup: { id: string; nama: string; jam: string | null; n_cabang: number }[] }>('/api/finance/grup').then(
-      (g) => (setGrupList(g.grup), setGrup(g.milik ?? '')),
+      (g) => (setGrupList(g.grup), setGrupMilik(g.milik ?? ''), setGrup(g.milik ?? '')),
       () => setGrup(''),
     );
   }, []);
@@ -253,16 +238,10 @@ export default function Finance() {
     const t = setInterval(load, 15_000); // payouts change at the counters too
     return () => clearInterval(t);
   }, [saringan]);
-  const ekspor = async (format: 'xlsx' | 'pdf') => {
-    setMengekspor(format);
-    try {
-      await unduh(`/api/finance/export?${saringan}&format=${format}`, `Pembayaran-penjual.${format}`);
-    } catch (e: any) {
-      showToast(e.message);
-    } finally {
-      setMengekspor('');
-    }
-  };
+  // the first transaction of the list is open; another one once the open one leaves the list
+  useEffect(() => {
+    if (data && !data.rows.some((r) => r.id === sel)) setSel(data.rows[0]?.id ?? null);
+  }, [data]);
 
   const row = data?.rows.find((r) => r.id === sel) ?? null;
   const rs = data?.ringkasan ?? {};
@@ -271,26 +250,45 @@ export default function Finance() {
     document.title = `${perlu ? `(${perlu}) ` : ''}Finance · Raja Emas`;
   }, [perlu]);
   const grupNama = grupList.find((g) => g.id === grup)?.nama;
-  const wilayah = data?.grup ? `Finance · grup ${data.grup.nama}` : 'Finance';
   const cabangPilihan = grup ? branches.filter((b) => b.grup_id === grup) : branches;
+  const nFilter = (grup !== grupMilik ? 1 : 0) + (dari || sampai ? 1 : 0) + (demo ? 1 : 0);
+  const n = (k: string) => (k ? (rs[k as TxStatus]?.n ?? 0) : Object.values(rs).reduce((a, v) => a + (v?.n ?? 0), 0));
 
   return (
     <>
-      <TopBar
-        where={<b>{wilayah}</b>}
-        right={<AdminLinks role={me?.staff.role ?? 'finance'} nama={me?.staff.nama} />}
-      />
-      <div className="page">
-        <div className="page-title">
+      <TopBar where={<span>{data?.grup ? `Grup ${data.grup.nama}` : grupNama ? `Grup ${grupNama}` : 'Semua cabang'}</span>} right={<AdminLinks role={me?.staff.role ?? 'finance'} nama={me?.staff.nama} />} />
+      <div className="page hsv fin2">
+        <div className="hsv-judul">
           <h1>Pembayaran ke penjual</h1>
+          {data && (
+            <span className="hsv-ringkas" role="status">
+              <span className="ms" aria-hidden>
+                info
+              </span>
+              {perlu ? (
+                <span>
+                  {perlu} perlu dibayar · <b>{rupiah(rs.menunggu_pembayaran?.total ?? 0)}</b>
+                </span>
+              ) : (
+                <span>Tidak ada yang perlu dibayar</span>
+              )}
+            </span>
+          )}
+          <span className="grow" />
           {bisaNotif && izinNotif === 'default' && (
-            <button className="btn ghost sm" onClick={() => Notification.requestPermission().then(setIzinNotif)}>
-              <span className="ms" aria-hidden>notifications</span> Aktifkan notifikasi
+            <button className="btn ghost fin2-notif" onClick={() => Notification.requestPermission().then(setIzinNotif)}>
+              <span className="ms" aria-hidden>
+                notifications
+              </span>
+              Aktifkan notifikasi
             </button>
           )}
           {izinNotif === 'granted' && (
-            <span className="muted" style={{ fontSize: 13 }}>
-              <span className="ms" aria-hidden style={{ fontSize: 16, verticalAlign: -3 }}>notifications_active</span> Notifikasi aktif
+            <span className="fin2-notif-aktif">
+              <span className="ms" aria-hidden>
+                notifications_active
+              </span>
+              Notifikasi aktif
             </span>
           )}
         </div>
@@ -306,198 +304,281 @@ export default function Finance() {
             <span className="btn sm">Verifikasi</span>
           </button>
         )}
-        <div className="fin-stats">
-          {(['menunggu_pembayaran', 'lunas'] as TxStatus[]).map((k) => (
-            <button key={k} className={`fin-stat ${status === k ? 'on' : ''}`} onClick={() => setStatus(k)}>
-              <span className="muted">{TABS.find((t) => t.key === k)!.label}</span>
-              <b>{rs[k]?.n ?? 0}</b>
-              <span>{rupiah(rs[k]?.total ?? 0)}</span>
-            </button>
-          ))}
-        </div>
         {!!data?.rekap.length && (
           <RekapPetugas
             rekap={data.rekap}
             oleh={oleh}
-            setOleh={setOleh}
-            cakupan={branch ? 'cabang terpilih' : grupNama ? `cabang grup ${grupNama}` : 'semua cabang'}
+            pilih={(id) => (oleh === id ? setOleh('') : (setOleh(id), setStatus('lunas')))}
           />
         )}
-        <div className="row" style={{ flexWrap: 'wrap', gap: 10, alignItems: 'center', margin: '16px 0' }}>
-          <div className="chips" style={{ margin: 0 }}>
-            {TABS.map((t) => (
-              <button key={t.key} className={`chip ${status === t.key ? 'on' : ''}`} onClick={() => setStatus(t.key)}>
-                {t.label}
-              </button>
-            ))}
-          </div>
-          <select
-            className="in"
-            style={{ width: 270 }}
-            value={grup ?? ''}
-            onChange={(e) => (setGrup(e.target.value), setBranch(''))}
-            aria-label="Grup cabang"
-          >
-            <option value="">Semua grup</option>
-            {grupList.map((g) => (
-              <option key={g.id} value={g.id}>
-                Grup {g.nama} · {g.n_cabang} cabang{g.id === data?.grup?.id ? ' (grup saya)' : ''}
-              </option>
-            ))}
-          </select>
-          <select className="in" style={{ width: 240 }} value={branch} onChange={(e) => setBranch(e.target.value)}>
-            <option value="">{grupNama ? `Semua cabang grup ${grupNama}` : 'Semua cabang'}</option>
-            {cabangPilihan.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.nama}
-              </option>
-            ))}
-          </select>
-          <input className="in" style={{ width: 240 }} placeholder="Cari no. transaksi / nama" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <select className="in" style={{ width: 220 }} value={oleh} onChange={(e) => setOleh(e.target.value)} aria-label="Dibayar oleh">
-            <option value="">Dibayar oleh: semua</option>
-            {(data?.rekap ?? []).map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.nama}
-              </option>
-            ))}
-          </select>
-          <label className="muted" style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>
-            <input type="checkbox" checked={demo} onChange={(e) => setDemo(e.target.checked)} /> tampilkan transaksi demo
-          </label>
-        </div>
-        <div className="fin-periode">
-          <span className="fin-periode-label">Periode</span>
-          <select className="in" value={tgl} onChange={(e) => setTgl(e.target.value as 'tx' | 'bayar')} aria-label="Tanggal yang disaring">
-            <option value="tx">Tanggal transaksi</option>
-            <option value="bayar">Tanggal dibayar</option>
-          </select>
-          <input className="in" type="date" value={dari} max={sampai || undefined} onChange={(e) => setDari(e.target.value)} aria-label="Dari tanggal" />
-          <span className="muted">s.d.</span>
-          <input className="in" type="date" value={sampai} min={dari || undefined} onChange={(e) => setSampai(e.target.value)} aria-label="Sampai tanggal" />
-          {PERIODE.map((p) => {
-            const on = dari === p.dari() && sampai === p.sampai();
-            return (
-              <button key={p.label} type="button" className={`chip ${on ? 'on' : ''}`} onClick={() => (setDari(p.dari()), setSampai(p.sampai()))}>
-                {p.label}
-              </button>
-            );
-          })}
-          {(dari || sampai) && (
-            <button type="button" className="chip" onClick={() => (setDari(''), setSampai(''))}>
-              Semua tanggal
-            </button>
-          )}
-          <span className="grow" />
-          <button type="button" className="btn ghost sm" disabled={!!mengekspor} onClick={() => void ekspor('xlsx')} title="Unduh daftar sesuai filter sebagai Excel">
-            <span className="ms" aria-hidden>table_view</span> {mengekspor === 'xlsx' ? 'Menyiapkan…' : 'Excel'}
-          </button>
-          <button type="button" className="btn ghost sm" disabled={!!mengekspor} onClick={() => void ekspor('pdf')} title="Unduh daftar sesuai filter sebagai PDF">
-            <span className="ms" aria-hidden>picture_as_pdf</span> {mengekspor === 'pdf' ? 'Menyiapkan…' : 'PDF'}
-          </button>
-        </div>
-        {!demo && !!data?.demoPerlu && (
-          <div className="muted" style={{ fontSize: 13, margin: '-4px 0 12px' }}>
-            Ada {data.demoPerlu} transaksi demo (akun CS demo) yang menunggu pembayaran dan tidak dihitung di atas.{' '}
-            <a href="#" onClick={(e) => (e.preventDefault(), setDemo(true))}>
-              Tampilkan transaksi demo
-            </a>
-          </div>
-        )}
 
-        <div className="row" style={{ alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
-          <div className="card fin-table-wrap" style={{ flex: 2, minWidth: 520 }}>
-            {!data ? (
-              <div className="body muted">Memuat…</div>
-            ) : !data.rows.length ? (
-              <div className="body muted">Tidak ada transaksi.</div>
-            ) : (
-              <table className="items stackable">
-                <thead>
-                  <tr>
-                    <th>Transaksi</th>
-                    <th>Penjual</th>
-                    <th>Cabang</th>
-                    <th>Dibayar ke</th>
-                    <th className="num">Jumlah</th>
-                    <th>Status</th>
-                    <th>Dibayar oleh</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.rows.map((r) => (
-                    <tr key={r.id} className={sel === r.id ? 'sel' : ''} onClick={() => setSel(r.id)} style={{ cursor: 'pointer' }}>
-                      <td data-label="Transaksi">
-                        <b>{r.no}</b>
-                        {r.demo && <span className="pill live" style={{ marginLeft: 6 }}>DEMO</span>}
-                        {r.revisi_n > 0 && <span className="pill revisi" style={{ marginLeft: 6 }}>Direvisi{r.revisi_n > 1 ? ` ${r.revisi_n}×` : ''}</span>}
-                        {r.pegang_nama && r.pegang_by !== me?.staff.id && (
-                          <div className="fin-pegang">
-                            <span className="ms" aria-hidden>lock</span> dipegang {r.pegang_nama}
-                          </div>
-                        )}
-                        <div className="muted" style={{ fontSize: 12 }}>{fmtDate(r.signed_at ?? r.created_at)}</div>
-                      </td>
-                      <td data-label="Penjual">{r.nama}</td>
-                      <td data-label="Cabang" className="fin-cabang">
-                        {r.branch.replace(/^RAJA EMAS\s*-\s*/i, '')}
-                        <div className="muted" style={{ fontSize: 12 }}>
-                          {r.counter} · {r.staff}
-                        </div>
-                      </td>
-                      <td data-label="Dibayar ke">
-                        {r.bank ? (
-                          <>
-                            {r.bank.bank} <b>{r.bank.norek}</b>
-                            <div>
-                              <RekeningBadge v={r.bank.validasi} compact />
-                            </div>
-                          </>
-                        ) : (
-                          <b>Tunai di counter</b>
-                        )}
-                      </td>
-                      <td className="num" data-label="Jumlah">
-                        <b>{rupiah(r.total)}</b>
-                      </td>
-                      <td data-label="Status">
-                        <span className={`pill ${r.status === 'lunas' ? 'ok' : r.status === 'dibayar' ? 'live' : 'bad'}`}>{STATUS_LABEL[r.status]}</span>
-                      </td>
-                      <td data-label="Dibayar oleh">
-                        {r.paid_by_nama ?? <span className="muted">–</span>}
-                        {r.paid_at && <div className="muted" style={{ fontSize: 12 }}>{fmtDate(r.paid_at)}</div>}
-                      </td>
-                    </tr>
+        <div className="hsv-grid fin2-grid">
+          <section className="hsv-kartu hsv-antrian" aria-label="Daftar transaksi">
+            <div className="hsv-tab" role="tablist">
+              {TABS.map((t) => (
+                <button key={t.key} type="button" role="tab" aria-selected={status === t.key} className={status === t.key ? 'on' : ''} onClick={() => setStatus(t.key)}>
+                  {t.label}
+                  {data ? <span> ({n(t.key)})</span> : null}
+                </button>
+              ))}
+            </div>
+            <div className="fin2-alat">
+              <div className="hsv-cari">
+                <span className="ms" aria-hidden>
+                  search
+                </span>
+                <input placeholder="Cari no. transaksi atau nama" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Cari transaksi" />
+              </div>
+              <button type="button" className={`fin2-filter ${nFilter ? 'on' : ''}`} onClick={() => setPanel(true)} title="Grup, periode, demo, unduh" aria-label="Filter lain">
+                <img src="/figma-cs/filter.svg" alt="" width={20} height={20} />
+                {!!nFilter && <span>{nFilter}</span>}
+              </button>
+            </div>
+            <div className={`fin2-pilih ${status === 'menunggu_pembayaran' ? '' : 'dua'}`}>
+              <select className="in" value={branch} onChange={(e) => setBranch(e.target.value)} aria-label="Cabang">
+                <option value="">Semua cabang ({cabangPilihan.length})</option>
+                {cabangPilihan.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {cabangPendek(b.nama)}
+                  </option>
+                ))}
+              </select>
+              {status !== 'menunggu_pembayaran' && (
+                <select className="in" value={oleh} onChange={(e) => setOleh(e.target.value)} aria-label="Dibayar oleh">
+                  <option value="">Dibayar oleh: semua</option>
+                  {(data?.rekap ?? []).map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.nama}
+                    </option>
                   ))}
-                </tbody>
-              </table>
+                </select>
+              )}
+            </div>
+            {!demo && !!data?.demoPerlu && (
+              <p className="fin2-demo">
+                {data.demoPerlu} transaksi demo disembunyikan ·{' '}
+                <button type="button" className="btn-teks" onClick={() => setDemo(true)}>
+                  Tampilkan
+                </button>
+              </p>
             )}
-          </div>
-          <div style={{ flex: 1, minWidth: 340 }}>
-            {row ? <Detail key={row.id} row={row} onDone={(m) => (showToast(m), load())} onError={showToast} /> : <div className="card"><div className="body muted">Pilih transaksi untuk membayar atau melihat bukti.</div></div>}
-          </div>
+            <div className="hsv-daftar">
+              {!data ? (
+                <p className="hsv-kosong">Memuat…</p>
+              ) : !data.rows.length ? (
+                <p className="hsv-kosong">{query || branch || oleh ? 'Tidak ada transaksi yang cocok.' : status === 'menunggu_pembayaran' ? 'Tidak ada yang perlu dibayar.' : 'Belum ada transaksi.'}</p>
+              ) : (
+                data.rows.map((r) => (
+                  <button key={r.id} type="button" className={`hsv-baris ${sel === r.id ? 'sel' : ''}`} onClick={() => setSel(r.id)} aria-current={sel === r.id}>
+                    <span className="hsv-baris-atas">
+                      <b>{r.nama}</b>
+                      <b>{rupiah(r.total)}</b>
+                    </span>
+                    <span className="hsv-baris-bawah">
+                      <span className="grow fin2-sub">
+                        {cabangPendek(r.branch)} ·{' '}
+                        {r.paid_at ? `dibayar${r.paid_by_nama ? ` ${namaDepan(r.paid_by_nama)}` : ''} ${tglPendek(r.paid_at)}` : r.bank ? r.bank.bank : 'Tunai'}
+                      </span>
+                      {r.paid_at && !r.bank && <span className="hsv-tag">Tunai</span>}
+                      {r.revisi_n > 0 && <span className="hsv-tag info">Direvisi{r.revisi_n > 1 ? ` ${r.revisi_n}×` : ''}</span>}
+                      {r.demo && <span className="hsv-tag">Demo</span>}
+                      {r.pegang_nama && r.pegang_by !== me?.staff.id && (
+                        <span className="hsv-tag" title={`Sedang dipegang ${r.pegang_nama}`}>
+                          <span className="ms" aria-hidden style={{ fontSize: 14 }}>
+                            lock
+                          </span>
+                          {namaDepan(r.pegang_nama)}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </section>
+          <section className="hsv-kartu hsv-detail" aria-label="Detail transaksi">
+            {row ? (
+              <Detail key={row.id} row={row} onDone={(m) => (showToast(m), load())} onError={showToast} />
+            ) : (
+              <p className="hsv-kosong tengah">{data ? 'Pilih transaksi di daftar.' : 'Memuat…'}</p>
+            )}
+          </section>
         </div>
       </div>
+      {panel && (
+        <PanelFilter
+          awal={{ grup: grup ?? '', tgl, dari, sampai, demo }}
+          grupMilik={grupMilik}
+          grupList={grupList}
+          saringan={saringan}
+          onError={showToast}
+          onClose={() => setPanel(false)}
+          onApply={(f) => {
+            if (f.grup !== grup) setBranch('');
+            setGrup(f.grup);
+            setTgl(f.tgl);
+            setDari(f.dari);
+            setSampai(f.sampai);
+            setDemo(f.demo);
+            setPanel(false);
+          }}
+        />
+      )}
       {toast}
     </>
   );
 }
 
+/** Less-used filters (group, period, demo) and the download of the list, in a side panel like Riwayat's. */
+function PanelFilter({
+  awal,
+  grupMilik,
+  grupList,
+  saringan,
+  onApply,
+  onClose,
+  onError,
+}: {
+  awal: Saring;
+  grupMilik: string;
+  grupList: { id: string; nama: string; n_cabang: number }[];
+  saringan: string;
+  onApply: (f: Saring) => void;
+  onClose: () => void;
+  onError: (m: string) => void;
+}) {
+  const [f, setF] = useState(awal);
+  const [mengekspor, setMengekspor] = useState('');
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, []);
+  const ekspor = async (format: 'xlsx' | 'pdf') => {
+    setMengekspor(format);
+    try {
+      await unduh(`/api/finance/export?${saringan}&format=${format}`, `Pembayaran-penjual.${format}`);
+    } catch (e: any) {
+      onError(e.message);
+    } finally {
+      setMengekspor('');
+    }
+  };
+  return createPortal(
+    <div className="rw-latar" onClick={onClose}>
+      <aside className="rw-panel" role="dialog" aria-modal="true" aria-label="Filter" onClick={(e) => e.stopPropagation()}>
+        <div className="rw-panel-kepala">
+          <h2>Filter</h2>
+          <button type="button" className="cs-tutup" aria-label="Tutup" onClick={onClose}>
+            <img src="/figma-cs/tutup.svg" alt="" width={20} height={20} />
+          </button>
+        </div>
+        <div className="rw-panel-isi">
+          <label>
+            <span>Grup cabang</span>
+            <select className="in" value={f.grup} onChange={(e) => setF({ ...f, grup: e.target.value })}>
+              <option value="">Semua grup</option>
+              {grupList.map((g) => (
+                <option key={g.id} value={g.id}>
+                  Grup {g.nama} · {g.n_cabang} cabang{g.id === grupMilik ? ' (grup saya)' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>Periode menurut</span>
+            <select className="in" value={f.tgl} onChange={(e) => setF({ ...f, tgl: e.target.value as 'tx' | 'bayar' })}>
+              <option value="tx">Tanggal transaksi</option>
+              <option value="bayar">Tanggal dibayar</option>
+            </select>
+          </label>
+          <div className="rw-tgl">
+            <span>Tanggal</span>
+            <div>
+              <input className="in" type="date" aria-label="Dari tanggal" value={f.dari} max={f.sampai || undefined} onChange={(e) => setF({ ...f, dari: e.target.value })} />
+              <span>–</span>
+              <input className="in" type="date" aria-label="Sampai tanggal" value={f.sampai} min={f.dari || undefined} onChange={(e) => setF({ ...f, sampai: e.target.value })} />
+            </div>
+            <div className="fin2-periode">
+              {PERIODE.map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  className={`chip ${f.dari === p.dari() && f.sampai === p.sampai() ? 'on' : ''}`}
+                  onClick={() => setF({ ...f, dari: p.dari(), sampai: p.sampai() })}
+                >
+                  {p.label}
+                </button>
+              ))}
+              <button type="button" className={`chip ${!f.dari && !f.sampai ? 'on' : ''}`} onClick={() => setF({ ...f, dari: '', sampai: '' })}>
+                Semua
+              </button>
+            </div>
+          </div>
+          <label className="fin2-cek">
+            <input type="checkbox" checked={f.demo} onChange={(e) => setF({ ...f, demo: e.target.checked })} /> Tampilkan transaksi demo
+          </label>
+          <div className="rw-tgl">
+            <span>Unduh daftar (filter yang sedang dipakai)</span>
+            <div>
+              <button type="button" className="btn ghost fin2-unduh" disabled={!!mengekspor} onClick={() => void ekspor('xlsx')}>
+                <span className="ms" aria-hidden>
+                  table_view
+                </span>
+                {mengekspor === 'xlsx' ? 'Menyiapkan…' : 'Excel'}
+              </button>
+              <button type="button" className="btn ghost fin2-unduh" disabled={!!mengekspor} onClick={() => void ekspor('pdf')}>
+                <span className="ms" aria-hidden>
+                  picture_as_pdf
+                </span>
+                {mengekspor === 'pdf' ? 'Menyiapkan…' : 'PDF'}
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="rw-panel-kaki">
+          <button type="button" className="btn ghost" onClick={() => setF({ grup: grupMilik, tgl: 'tx', dari: '', sampai: '', demo: false })}>
+            Reset
+          </button>
+          <button type="button" className="btn" onClick={() => onApply(f)}>
+            Terapkan
+          </button>
+        </div>
+      </aside>
+    </div>,
+    document.body,
+  );
+}
+
+function Salin({ teks, label }: { teks: string; label: string }) {
+  const [ok, setOk] = useState(false);
+  return (
+    <button
+      type="button"
+      className="fin2-salin"
+      title={ok ? 'Tersalin' : label}
+      aria-label={label}
+      onClick={() => navigator.clipboard.writeText(teks).then(() => (setOk(true), setTimeout(() => setOk(false), 1500)))}
+    >
+      <span className="ms" aria-hidden>
+        {ok ? 'check' : 'content_copy'}
+      </span>
+    </button>
+  );
+}
+
+type Dlg = null | 'bayar' | 'kirim' | 'batal';
+
 function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => void; onError: (msg: string) => void }) {
-  const [bukti, setBukti] = useState<string | null>(null);
+  const [bukti, setBukti] = useState<{ url: string; nama: string; ukuran: number } | null>(null);
   const [ttd, setTtd] = useState<string | null>(null);
   const [tandaTangan, setTandaTangan] = useState(false);
+  const [padKe, setPadKe] = useState(0);
   const [busy, setBusy] = useState(false);
-  // send back to the branch: reason + to whom (Head Store checks it first, or straight to the CS)
-  const [kembali, setKembali] = useState(false);
-  const [alasanKembali, setAlasanKembali] = useState('');
-  const [keKembali, setKeKembali] = useState<'headstore' | 'cs'>('headstore');
+  const [dlg, setDlg] = useState<Dlg>(null);
+  const [alasan, setAlasan] = useState('');
+  const [ke, setKe] = useState<'cs' | 'headstore'>('cs');
   const fileRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    setBukti(null);
-    setTtd(null);
-    setTandaTangan(false);
-  }, [row.id]);
   // Take the hold while this transaction is open (renewed every minute), release it when leaving. Held by someone
   // else: the actions stay locked until they release it or their hold goes idle.
   const [lain, setLain] = useState<string | null>(null);
@@ -521,6 +602,7 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
     setBusy(true);
     try {
       await fn();
+      setDlg(null);
       onDone(msg);
     } catch (e: any) {
       onError(e.message);
@@ -528,254 +610,367 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
       setBusy(false);
     }
   };
+  const tutup = () => (setDlg(null), setAlasan(''));
   const cash = !row.bank;
-  return (
-    <div className="card">
-      <header>
-        {row.no} <span className={`pill ${row.status === 'lunas' ? 'ok' : row.status === 'dibayar' ? 'live' : 'bad'}`}>{STATUS_LABEL[row.status]}</span>
-      </header>
-      <div className="body">
-        {row.revisi_at && row.revisi_dari && (
-          <div style={{ marginBottom: 12 }}>
-            <RevisiInfo
-              r={{ ke: row.revisi_ke, dari: row.revisi_dari, alasan: row.revisi_alasan ?? '', oleh: row.revisi_oleh, at: row.revisi_at, n: row.revisi_n, ubah: row.revisi_ubah }}
-            />
-          </div>
-        )}
-        {lain && (
-          <div className="banner warn" style={{ marginBottom: 12 }}>
-            <span className="ms" aria-hidden>lock</span>
-            <span>
-              Sedang dipegang <b>{lain}</b>. Pembayaran, tanda tangan, dan pembatalan terkunci sampai dilepas (otomatis setelah 15 menit tanpa kegiatan).
-            </span>
-          </div>
-        )}
-        <div className="total-card" style={{ marginBottom: 12 }}>
-          <div className="eyebrow">Dibayarkan ke {row.nama}</div>
-          <div className="big">{rupiah(row.total)}</div>
-          {row.bank ? (
-            <div style={{ fontSize: 15 }}>
-              {row.bank.bank} · <b style={{ letterSpacing: 1 }}>{row.bank.norek}</b> a.n. {row.bank.atasNama}
-              <div style={{ marginTop: 6 }}>
-                <RekeningBadge v={row.bank.validasi} />
-              </div>
-              <div>
-                <button className="btn gold sm" style={{ marginTop: 8 }} onClick={() => navigator.clipboard.writeText(row.bank!.norek)}>
-                  Salin nomor rekening
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div>
-              Penjual memilih tunai — dibayar CS di counter {row.counter}.
-              {row.tunai_ditinggal && row.status === 'menunggu_pembayaran' && (
-                <div className="error" style={{ marginTop: 6 }}>
-                  CS sudah menutup layanan sebelum penyerahan uang tunai dicatat. Pastikan uang sudah diterima penjual, lalu tandai sudah dibayar.
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-        <dl className="kv" style={{ fontSize: 14 }}>
-          <dt>Cabang</dt>
-          <dd>
-            {row.branch} · {row.counter}
-          </dd>
-          <dt>CS</dt>
-          <dd>{row.staff}</dd>
-          <dt>HP penjual</dt>
-          <dd>{row.hp || '–'}</dd>
-          <dt>Disetujui</dt>
-          <dd>{fmtDate(row.signed_at ?? row.created_at)}</dd>
-          {row.hs_validated_at && (
-            <>
-              <dt>Head Store</dt>
-              <dd>
-                ✓ {row.hs_validated_nama} · {new Date(row.hs_validated_at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}
-              </dd>
-            </>
-          )}
-          {row.paid_at && (
-            <>
-              <dt>Dibayar</dt>
-              <dd>
-                {new Date(row.paid_at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}
-                {row.paid_by_nama && (
-                  <>
-                    {' '}
-                    oleh <b>{row.paid_by_nama}</b>
-                  </>
-                )}
-              </dd>
-            </>
-          )}
-          {row.received_at && (
-            <>
-              <dt>Tanda terima</dt>
-              <dd>{fmtDate(row.received_at)}</dd>
-            </>
-          )}
-        </dl>
+  const perlu = row.status === 'menunggu_pembayaran';
+  const dibayar = (row.status === 'dibayar' || row.status === 'lunas') && !!row.paid_at;
+  const [kelas, label] =
+    row.status === 'menunggu_pembayaran'
+      ? ['wait', 'Perlu dibayar']
+      : row.status === 'lunas'
+        ? ['ok', 'Selesai']
+        : row.status === 'dibayar'
+          ? ['info', STATUS_LABEL.dibayar]
+          : row.status === 'batal'
+            ? ['bad', STATUS_LABEL.batal]
+            : ['', STATUS_LABEL[row.status]];
+  const pdf = (u: string) => /\.pdf(\?|$)/i.test(u) || u.startsWith('data:application/pdf');
 
-        {row.status === 'menunggu_pembayaran' && (
-          <>
-            <div
-              className="panel"
-              style={{ minHeight: 120, cursor: 'pointer', background: '#fffaf0', color: 'var(--ink)', border: '2px dashed var(--gold)', marginTop: 12 }}
-              onClick={() => fileRef.current?.click()}
-            >
-              {bukti && bukti.startsWith('data:image') ? (
-                <img src={bukti} alt="Bukti transfer" style={{ objectFit: 'contain' }} />
-              ) : (
-                <div style={{ textAlign: 'center' }}>
-                  <div style={{ fontSize: 26 }}>🧾</div>
-                  <b>{bukti ? 'PDF bukti dipilih' : cash ? 'Foto bukti serah terima uang (wajib)' : 'Pilih bukti transfer (JPG, PNG, PDF)'}</b>
-                </div>
-              )}
-            </div>
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/jpeg,image/png,application/pdf"
-              hidden
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
-                if (f) setBukti(await fileToDataUrl(f));
-                e.target.value = '';
-              }}
-            />
-            <button
-              className="btn gold"
-              style={{ marginTop: 10, width: '100%' }}
-              disabled={terkunci || busy || !bukti}
-              onClick={() => act(() => api(`/api/finance/tx/${row.id}/paid`, { body: { bukti: bukti ?? undefined } }), 'Dibayar — transaksi selesai, penjual menerima WhatsApp')}
-            >
-              {cash ? 'Tandai sudah dibayar tunai' : 'Simpan bukti & tandai dibayar'}
+  const ttdPusat = (
+    <div className="fin2-blok">
+      <div className="fin2-blok-judul">Tanda tangan Pusat di nota</div>
+      {row.pusat_ttd_at ? (
+        <p className="fin2-ok">
+          <span className="ms" aria-hidden>
+            check
+          </span>
+          Ditandatangani {row.pusat_ttd_nama} · {tglJam(row.pusat_ttd_at)}
+        </p>
+      ) : !row.hs_validated_at ? (
+        <p className="fin2-teks">Bisa setelah Head Store memvalidasi.</p>
+      ) : tandaTangan ? (
+        <>
+          <div className="fin2-pad-kepala">
+            <span>Tanda tangan Pusat</span>
+            <button type="button" className="btn-teks" onClick={() => (setTtd(null), setPadKe(padKe + 1))}>
+              Ulangi
             </button>
-          </>
+          </div>
+          <div className="fin2-pad">
+            <SignaturePad key={padKe} onChange={setTtd} />
+          </div>
+          <div className="fin2-pad-aksi">
+            <button type="button" className="btn ghost" onClick={() => (setTandaTangan(false), setTtd(null))}>
+              Batal
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={terkunci || busy || !ttd}
+              onClick={() => act(() => api(`/api/finance/tx/${row.id}/ttd-pusat`, { body: { ttd } }), 'Nota ditandatangani Pusat')}
+            >
+              Simpan tanda tangan
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="fin2-teks">Belum ditandatangani.</p>
+          <button type="button" className="btn ghost fin2-pil" disabled={terkunci} onClick={() => setTandaTangan(true)}>
+            <span className="ms" aria-hidden>
+              signature
+            </span>
+            Tanda tangani sebagai Pusat
+          </button>
+        </>
+      )}
+    </div>
+  );
+
+  return (
+    <>
+      <div className="hsv-isi">
+        <div className="hsv-kepala">
+          <span className="grow">
+            {row.no} · {cabangPendek(row.branch)} · {row.counter} · CS {row.staff}
+            {row.hp ? ` · HP ${row.hp}` : ''}
+          </span>
+          {row.demo && <span className="hsv-tag">Demo</span>}
+          <span className={`hsv-status ${kelas}`}>{label}</span>
+        </div>
+        <h2 className="hsv-nama">{row.nama}</h2>
+        {lain && (
+          <div className="hsv-info bad">
+            <b>
+              <span className="ms" aria-hidden>
+                lock
+              </span>
+              Sedang dipegang {lain}
+            </b>
+            <span>Pembayaran, tanda tangan, dan pembatalan terkunci sampai dilepas (otomatis setelah 15 menit tanpa kegiatan).</span>
+          </div>
+        )}
+        {row.revisi_at && row.revisi_dari && (
+          <RevisiInfo r={{ ke: row.revisi_ke, dari: row.revisi_dari, alasan: row.revisi_alasan ?? '', oleh: row.revisi_oleh, at: row.revisi_at, n: row.revisi_n, ubah: row.revisi_ubah }} />
         )}
 
-        <div style={{ marginTop: 10 }}>
-          <ChatTombol txId={row.id} label="Chat dengan cabang tentang transaksi ini" />
-        </div>
-        {row.status === 'menunggu_pembayaran' && !row.paid_at && (
-          <div className="fin-kembali">
-            {!kembali ? (
-              <button className="btn ghost sm" disabled={terkunci || busy} onClick={() => setKembali(true)}>
-                <span className="ms" aria-hidden>undo</span> Kembalikan ke cabang (data tidak sesuai)
-              </button>
+        <div className="fin2-jumlah">
+          <div>
+            <div className="hsv-label">{cash ? (dibayar ? 'Dibayar tunai' : 'Dibayar tunai di counter') : 'Jumlah transfer'}</div>
+            <div className="fin2-baris">
+              <span className="hsv-angka">{rupiah(row.total)}</span>
+              {!cash && <Salin teks={String(row.total)} label="Salin jumlah" />}
+            </div>
+          </div>
+          <div>
+            {row.bank ? (
+              <>
+                <div className="hsv-label">Rekening tujuan</div>
+                <div className="fin2-baris">
+                  <b className="fin2-rek">
+                    {row.bank.bank} · {row.bank.norek}
+                  </b>
+                  <Salin teks={row.bank.norek} label="Salin nomor rekening" />
+                </div>
+                <div className="fin2-an">
+                  a.n. {row.bank.atasNama} <RekeningBadge v={row.bank.validasi} compact />
+                </div>
+              </>
             ) : (
               <>
-                <label className="f">Apa yang tidak sesuai atau kurang?</label>
-                <textarea
-                  className="in"
-                  rows={2}
-                  maxLength={300}
-                  value={alasanKembali}
-                  onChange={(e) => setAlasanKembali(e.target.value)}
-                  placeholder="mis. nama rekening beda dengan KTP, foto barang buram"
-                  style={{ width: '100%' }}
-                />
-                <div className="chips" style={{ margin: '8px 0' }}>
-                  <button type="button" className={`chip ${keKembali === 'headstore' ? 'on' : ''}`} onClick={() => setKeKembali('headstore')}>
-                    Ke Head Store
-                  </button>
-                  <button type="button" className={`chip ${keKembali === 'cs' ? 'on' : ''}`} onClick={() => setKeKembali('cs')}>
-                    Langsung ke CS
-                  </button>
-                </div>
-                <div className="row" style={{ gap: 8 }}>
-                  <button
-                    className="btn sm"
-                    disabled={terkunci || busy || alasanKembali.trim().length < 5}
-                    onClick={() =>
-                      act(
-                        () => api(`/api/finance/tx/${row.id}/kembalikan`, { body: { alasan: alasanKembali, ke: keKembali } }),
-                        `${row.no} dikembalikan ke ${keKembali === 'cs' ? 'CS' : 'Head Store'} untuk revisi`,
-                      )
-                    }
-                  >
-                    Kembalikan
-                  </button>
-                  <button className="btn ghost sm" onClick={() => setKembali(false)}>
-                    Batal
-                  </button>
-                </div>
-                <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>
-                  Transaksi kembali menunggu validasi Head Store; setelah diperbaiki dan divalidasi lagi, muncul lagi di daftar perlu dibayar.
-                </p>
+                <div className="hsv-label">Dibayar di</div>
+                <b className="fin2-rek">
+                  {cabangPendek(row.branch)} · {row.counter}
+                </b>
+                <div className="fin2-an">oleh {dibayar && row.paid_by_nama ? row.paid_by_nama : `${row.staff} (CS)`}</div>
               </>
             )}
           </div>
-        )}
-        {row.paidProofUrl && (
-          // the proof itself on the page (a PDF stays a link): cash paid by CS at the counter, or a transfer
-          <div className="fin-bukti">
-            <span className="muted">
-              Bukti {cash ? 'serah terima tunai' : 'transfer'}
-              {row.paid_by_nama ? ` · ${row.paid_by_nama}` : ''}
+        </div>
+
+        {row.hs_validated_at && (
+          <div className="fin2-hs">
+            <span className="ms" aria-hidden>
+              check
             </span>
-            {/\.pdf(\?|$)/i.test(row.paidProofUrl) ? (
-              <a href={row.paidProofUrl} target="_blank" rel="noreferrer">
-                Buka bukti (PDF)
-              </a>
-            ) : (
-              <a href={row.paidProofUrl} target="_blank" rel="noreferrer">
-                <img src={row.paidProofUrl} alt={`Bukti ${cash ? 'serah terima tunai' : 'transfer'}`} />
-              </a>
-            )}
+            Disetujui head store · {row.hs_validated_nama} · {tglJam(row.hs_validated_at)}
           </div>
         )}
-        {(row.status === 'dibayar' || row.status === 'lunas') && row.paid_at && !row.received_at && (
-          <button
-            className="btn ghost sm"
-            disabled={terkunci || busy}
-            onClick={() => {
-              const alasan = prompt('Alasan membatalkan status dibayar (mis. transfer gagal, salah bukti)?');
-              if (alasan) act(() => api(`/api/finance/tx/${row.id}/batal-bayar`, { body: { alasan } }), 'Kembali ke: menunggu pembayaran');
-            }}
-          >
-            Batalkan status dibayar
-          </button>
-        )}
-        <div className="ttd-pusat">
-          <b>Tanda tangan Pusat di nota</b>{' '}
-          {row.pusat_ttd_at ? (
-            <span className="pill ok">
-              ✓ {row.pusat_ttd_nama} · {new Date(row.pusat_ttd_at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}
-            </span>
-          ) : !row.hs_validated_at ? (
-            <span className="muted">setelah Head Store memvalidasi</span>
-          ) : tandaTangan ? (
-            <>
-              <div style={{ marginTop: 8 }}>
-                <SignaturePad onChange={setTtd} />
+
+        {perlu && (
+          <>
+            {cash && row.tunai_ditinggal && (
+              <p className="error" style={{ margin: 0 }}>
+                CS sudah menutup layanan sebelum penyerahan uang tunai dicatat. Pastikan uang sudah diterima penjual, lalu tandai sudah dibayar.
+              </p>
+            )}
+            {cash && !row.tunai_ditinggal && <p className="fin2-teks">Penjual memilih tunai — dibayar CS di counter {row.counter}.</p>}
+            <div className="fin2-blok">
+              <div className="fin2-blok-judul">
+                {cash ? 'Foto bukti serah terima uang' : 'Bukti pembayaran'}
+                <span className="wajib">*</span>
               </div>
-              <div className="row" style={{ gap: 8, marginTop: 8 }}>
-                <button
-                  className="btn sm"
-                  disabled={terkunci || busy || !ttd}
-                  onClick={() => act(() => api(`/api/finance/tx/${row.id}/ttd-pusat`, { body: { ttd } }), 'Nota ditandatangani Pusat')}
-                >
-                  Simpan tanda tangan
+              {bukti ? (
+                <div className="fin2-file">
+                  <span className="fin2-file-ikon">
+                    <span className="ms" aria-hidden>
+                      {pdf(bukti.url) ? 'picture_as_pdf' : 'image'}
+                    </span>
+                  </span>
+                  <span className="grow">
+                    <b>{bukti.nama}</b>
+                    <span>{Math.max(1, Math.round(bukti.ukuran / 1024))} KB</span>
+                  </span>
+                  <button type="button" className="btn-teks garis" onClick={() => fileRef.current?.click()}>
+                    Ganti
+                  </button>
+                </div>
+              ) : (
+                <button type="button" className="fin2-unggah" disabled={terkunci} onClick={() => fileRef.current?.click()}>
+                  <span className="ms" aria-hidden>
+                    upload
+                  </span>
+                  <b>{cash ? 'Unggah foto serah terima' : 'Unggah bukti pembayaran'}</b>
+                  <span>JPG, PNG, atau PDF</span>
                 </button>
-                <button className="btn ghost sm" onClick={() => setTandaTangan(false)}>
+              )}
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/jpeg,image/png,application/pdf"
+                hidden
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (f) setBukti({ url: await fileToDataUrl(f), nama: f.name, ukuran: f.size });
+                  e.target.value = '';
+                }}
+              />
+            </div>
+            {row.pusat_ttd_at && ttdPusat}
+          </>
+        )}
+
+        {!perlu && cash && dibayar && !row.paidProofUrl && <p className="fin2-teks">Transaksi tunai dibayar CS di counter.</p>}
+        {!perlu && (
+          <div className="fin2-dua">
+            {row.paidProofUrl ? (
+              <div className="fin2-blok">
+                <div className="fin2-blok-judul">{cash ? 'Bukti serah terima' : 'Bukti pembayaran'}</div>
+                <a className="fin2-thumb" href={row.paidProofUrl} target="_blank" rel="noreferrer" title="Buka bukti">
+                  {pdf(row.paidProofUrl) ? (
+                    <span className="ms" aria-hidden>
+                      receipt_long
+                    </span>
+                  ) : (
+                    <img src={row.paidProofUrl} alt={`Bukti ${cash ? 'serah terima tunai' : 'transfer'}`} />
+                  )}
+                </a>
+              </div>
+            ) : null}
+            {(dibayar || row.pusat_ttd_at) && ttdPusat}
+          </div>
+        )}
+      </div>
+
+      <footer className="hsv-kaki">
+        {perlu ? (
+          <>
+            <button type="button" className="btn-teks" onClick={() => bukaChat(`tx:${row.id}`)}>
+              <span className="ms" aria-hidden>
+                chat
+              </span>
+              Chat cabang
+            </button>
+            <span className="grow" />
+            {!row.paid_at && (
+              <button className="btn ghost hsv-tombol" disabled={terkunci || busy} onClick={() => setDlg('kirim')}>
+                Kirim ke CS untuk revisi
+              </button>
+            )}
+            <button className="btn hsv-tombol" disabled={terkunci || busy || !bukti} title={!bukti ? 'Unggah bukti dulu' : undefined} onClick={() => setDlg('bayar')}>
+              Tandai sudah dibayar
+            </button>
+          </>
+        ) : (
+          <>
+            <span className="grow fin2-kaki-teks">
+              {row.paid_at ? (
+                <>
+                  Dibayar {tglJam(row.paid_at)}
+                  {row.paid_by_nama && (
+                    <>
+                      {' '}
+                      oleh <b>{row.paid_by_nama}</b>
+                    </>
+                  )}
+                  {row.received_at && <> · tanda terima {fmtDate(row.received_at)}</>}
+                </>
+              ) : (
+                STATUS_LABEL[row.status]
+              )}
+            </span>
+            <button type="button" className="btn-teks" onClick={() => bukaChat(`tx:${row.id}`)}>
+              <span className="ms" aria-hidden>
+                chat
+              </span>
+              Chat
+            </button>
+            {dibayar && !row.received_at && (
+              <button className="btn-teks bahaya" disabled={terkunci || busy} onClick={() => setDlg('batal')}>
+                Batalkan status dibayar
+              </button>
+            )}
+            <a className="btn ghost fin2-pil" href={row.notaUrl} target="_blank" rel="noreferrer">
+              Buka nota
+            </a>
+          </>
+        )}
+      </footer>
+
+      {dlg === 'bayar' && (
+        <Dialog judul="Tandai sudah dibayar?" onClose={tutup}>
+          <p>
+            {row.bank
+              ? `Pastikan Anda sudah mentransfer ${rupiah(row.total)} ke ${row.bank.bank} ${row.bank.norek} a.n. ${row.bank.atasNama}.`
+              : `Pastikan uang tunai ${rupiah(row.total)} sudah diterima ${row.nama}.`}{' '}
+            Bukti pembayaran akan disimpan dan transaksi pindah ke Selesai. Penjual menerima WhatsApp.
+          </p>
+          <div className="hsv-dlg-aksi">
+            <button className="btn ghost" onClick={tutup}>
+              Batal
+            </button>
+            <button
+              className="btn"
+              disabled={busy || !bukti}
+              onClick={() => act(() => api(`/api/finance/tx/${row.id}/paid`, { body: { bukti: bukti?.url } }), 'Dibayar — transaksi selesai, penjual menerima WhatsApp')}
+            >
+              Ya, sudah dibayar
+            </button>
+          </div>
+        </Dialog>
+      )}
+
+      {(dlg === 'kirim' || dlg === 'batal') && (
+        <Dialog judul={dlg === 'kirim' ? 'Kirim ke CS untuk revisi?' : 'Batalkan status dibayar?'} onClose={tutup}>
+          <p>
+            {dlg === 'kirim'
+              ? ke === 'cs'
+                ? 'CS akan memperbaiki data. Setelah divalidasi Head Store lagi, transaksi kembali ke daftar Perlu dibayar.'
+                : 'Head Store memeriksa dan memvalidasi ulang, lalu transaksi kembali ke daftar Perlu dibayar.'
+              : 'Transaksi kembali ke daftar Perlu dibayar. Pakai bila transfer gagal atau bukti yang diunggah salah.'}
+          </p>
+          <div>
+            <label className="f">
+              Alasan<span className="wajib">*</span>
+            </label>
+            <textarea
+              className="in"
+              rows={3}
+              autoFocus
+              maxLength={dlg === 'kirim' ? 300 : 200}
+              placeholder={dlg === 'kirim' ? 'Contoh: nomor rekening tidak terdaftar di bank' : 'Contoh: transfer gagal, salah unggah bukti'}
+              value={alasan}
+              onChange={(e) => setAlasan(e.target.value)}
+            />
+          </div>
+          {dlg === 'kirim' && (
+            <div className="fin2-ke" role="radiogroup" aria-label="Dikirim ke">
+              <span>Dikirim ke</span>
+              <label>
+                <input type="radio" name="ke" checked={ke === 'cs'} onChange={() => setKe('cs')} /> CS
+              </label>
+              <label>
+                <input type="radio" name="ke" checked={ke === 'headstore'} onChange={() => setKe('headstore')} /> Head Store dulu
+              </label>
+            </div>
+          )}
+          <div className="hsv-dlg-aksi">
+            {dlg === 'kirim' ? (
+              <>
+                <button className="btn ghost" onClick={tutup}>
                   Batal
                 </button>
-              </div>
-            </>
-          ) : (
-            <button className="btn ghost sm" disabled={terkunci} onClick={() => setTandaTangan(true)}>
-              Tanda tangani sebagai Pusat
-            </button>
-          )}
-        </div>
-        <p style={{ marginBottom: 0 }}>
-          <a href={row.notaUrl} target="_blank">
-            Buka nota
-          </a>
-        </p>
-      </div>
-    </div>
+                <button
+                  className="btn"
+                  disabled={busy || alasan.trim().length < 5}
+                  title={alasan.trim().length < 5 ? 'Tulis alasannya (minimal 5 huruf)' : undefined}
+                  onClick={() =>
+                    act(
+                      () => api(`/api/finance/tx/${row.id}/kembalikan`, { body: { alasan, ke } }),
+                      `${row.no} dikembalikan ke ${ke === 'cs' ? 'CS' : 'Head Store'} untuk revisi`,
+                    )
+                  }
+                >
+                  {ke === 'cs' ? 'Kirim ke CS' : 'Kirim ke Head Store'}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  className="btn ghost bahaya"
+                  disabled={busy || alasan.trim().length < 5}
+                  onClick={() => act(() => api(`/api/finance/tx/${row.id}/batal-bayar`, { body: { alasan } }), 'Kembali ke: menunggu pembayaran')}
+                >
+                  Ya, batalkan
+                </button>
+                <button className="btn" onClick={tutup}>
+                  Kembali
+                </button>
+              </>
+            )}
+          </div>
+        </Dialog>
+      )}
+    </>
   );
 }

@@ -110,6 +110,7 @@ export async function revisiRoutes(app: FastifyInstance) {
     const id = (req.params as { id: string }).id;
     const t = UUID.test(id) ? await one('SELECT * FROM transactions WHERE id = $1 AND branch_id = $2', [id, s.branchId]) : null;
     if (!t) throw new HttpError(404, 'Transaksi tidak ditemukan');
+    if (t.jenis === 'beli') throw bad('Transaksi beli dikembalikan lewat validasi Head Store');
     const b = (req.body ?? {}) as { ke?: string; alasan?: string };
     const ke = b.ke === 'headstore' ? 'headstore' : 'cs';
     // Passing a revision on to the CS without a new reason keeps who sent it back and why (e.g. Finance's request);

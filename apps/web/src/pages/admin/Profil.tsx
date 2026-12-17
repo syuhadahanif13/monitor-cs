@@ -121,7 +121,7 @@ export default function ProfilPage() {
                   {p.namaDari && <small>{DARI[p.namaDari]} — tidak bisa diubah di sini.</small>}
                 </label>
                 <label>
-                  Email
+                  Email (opsional)
                   <input
                     className="in"
                     type="email"
@@ -131,7 +131,7 @@ export default function ProfilPage() {
                     onChange={(e) => setEmail(e.target.value)}
                     autoComplete="email"
                   />
-                  <small>{p.emailDari ? `${DARI[p.emailDari]} — tidak bisa diubah di sini.` : 'Opsional. Bisa dipakai untuk login selain username.'}</small>
+                  <small>{p.emailDari ? `${DARI[p.emailDari]} — tidak bisa diubah di sini.` : 'Bisa dipakai untuk login selain username.'}</small>
                 </label>
                 <dl className="profil-info">
                   <dt>Username</dt>
@@ -147,20 +147,26 @@ export default function ProfilPage() {
                   <dt>Cabang</dt>
                   <dd>{namaCabang(p.cabang)}</dd>
                 </dl>
-                <button className="btn block" disabled={!berubah || simpan}>
+                <button className="btn block profil-simpan" disabled={!berubah || simpan}>
                   {simpan ? 'Menyimpan…' : 'Simpan perubahan'}
                 </button>
               </div>
             </form>
 
             <form className="card profil-form" onSubmit={simpanPin}>
-              <header>PIN login</header>
-              <div className="body">
-                {!gantiPin ? (
-                  <button type="button" className="btn ghost block" onClick={() => setGantiPin(true)}>
+              <header className="profil-pin-kepala">
+                <span>
+                  PIN login
+                  <small>Dipakai untuk masuk ke akun ini.</small>
+                </span>
+                {!gantiPin && (
+                  <button type="button" className="btn ghost profil-ganti" onClick={() => setGantiPin(true)}>
                     Ganti PIN
                   </button>
-                ) : (
+                )}
+              </header>
+              <div className="body" hidden={!gantiPin}>
+                {gantiPin && (
                   <>
                     <label>
                       PIN lama

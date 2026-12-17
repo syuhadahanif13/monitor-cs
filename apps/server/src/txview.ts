@@ -328,7 +328,7 @@ function buildTimeline(logs: any[], items: Item[], jenis: Transaction['jenis']):
               : 'Pembayaran transfer Anda diterima — bukti transfer tersimpan',
             fileUrl(d.bukti),
           );
-          if (d.menungguFinance) push('info', 'Pembayaran sedang diverifikasi Finance');
+          if (d.menungguFinance) push('info', 'Pembayaran sedang diverifikasi Head Store dan Finance');
           break;
         }
         push('info', d.metode === 'tunai' ? 'Dana dibayarkan tunai oleh petugas — transaksi selesai' : 'Dana telah ditransfer ke rekening Anda — transaksi selesai', fileUrl(d.bukti));
@@ -337,10 +337,10 @@ function buildTimeline(logs: any[], items: Item[], jenis: Transaction['jenis']):
         push('info', `Finance memastikan pembayaran ${d.metode === 'tunai' ? 'tunai' : 'transfer'} sudah masuk — logam mulia siap diserahkan`);
         break;
       case 'masuk.tolak':
-        push('koreksi', `Pembayaran belum diterima Finance${d.alasan ? ` — ${d.alasan}` : ''}; pembayaran dicatat ulang`);
+        push('koreksi', `Pembayaran ${d.headStore ? 'dikembalikan Head Store' : 'belum diterima Finance'}${d.alasan ? ` — ${d.alasan}` : ''}; pembayaran dicatat ulang`);
         break;
       case 'hs.validasi':
-        push('info', 'Transaksi divalidasi Head Store — dana diteruskan untuk dibayarkan');
+        push('info', beli ? 'Pembayaran divalidasi Head Store — menunggu Finance memastikan uang masuk' : 'Transaksi divalidasi Head Store — dana diteruskan untuk dibayarkan');
         break;
       case 'hs.tolak':
         push('koreksi', `Transaksi tidak disetujui Head Store${d.alasan ? ` — ${d.alasan}` : ''}`);

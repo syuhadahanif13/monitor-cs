@@ -12,7 +12,7 @@ export default function BranchSwitch({ role, nama }: { role?: string; nama: stri
   useEffect(() => {
     if (PILIH.includes(role ?? '')) api<typeof list>('/api/admin/branches').then(setList).catch(() => {});
   }, [role]);
-  if (!PILIH.includes(role ?? '') || !list) return <>{nama}</>;
+  if (!PILIH.includes(role ?? '') || !list) return <>{nama.replace(/^RAJA EMAS\s*-\s*/i, '')}</>;
   return (
     <select
       className="branch-switch"
