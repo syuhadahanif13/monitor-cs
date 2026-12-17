@@ -5,6 +5,7 @@ import { api, fmtDate } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
 import { COMPANY } from '../../config';
 import { TitikTembak } from '../../components/customer';
+import RekeningBeli from '../../components/RekeningBeli';
 
 export default function Nota() {
   const { slug = '' } = useParams();
@@ -354,6 +355,7 @@ function NotaBeli({ tx }: { tx: Transaction }) {
         <div className="muted" style={{ textAlign: 'right', fontStyle: 'italic', fontSize: 13 }}>
           {terbilang(total)} rupiah
         </div>
+        <RekeningBeli rekening={tx.rekeningBeli} judul="Rekening perusahaan untuk pembayaran transfer" />
         <p style={{ fontSize: 14 }}>
           {tx.paidAt
             ? `Pembayaran ${m ? METODE_BAYAR_LABEL[m].toLowerCase() : ''} diterima ${new Date(tx.paidAt).toLocaleString('id-ID')}${tx.pembayaran?.diterima && tx.pembayaran.diterima > total ? ` (uang diterima ${rupiah(tx.pembayaran.diterima)}, kembalian ${rupiah(tx.pembayaran.diterima - total)})` : ''}.`

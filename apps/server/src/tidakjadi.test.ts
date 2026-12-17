@@ -116,6 +116,16 @@ test('Beli brand lain + alasan tidak jadi sampai ke API CRM', { skip: TEST_DATAB
       ['Toko Lokal', null, 0.5, 1_100_000, true],
     ],
   );
+  // Company account on the nota: branch without a finance group → PT Raja Emas Indonesia; LM Raja Emas → LM REI account.
+  const { rekeningBeli } = await import('@rajaemas/shared');
+  assert.deepEqual(tx.rekeningBeli, [{ bank: 'BCA', norek: '8693069988', atasNama: 'PT Raja Emas Indonesia', untuk: 'lain', jumlah: 46_166_800 + 12_500_000 + 1_100_000 }]);
+  const grupA = { bank: 'BCA', norek: '8693633999', atasNama: 'PT Emas Murni Asli' };
+  assert.deepEqual(
+    rekeningBeli([{ jenis: 'LM Raja Emas', harga: 2_000_000 }, { jenis: 'LM Antam', harga: 3_000_000 }, { jenis: 'lm raja emas', harga: 1_000_000 }], grupA).map((r) => [r.norek, r.untuk, r.jumlah]),
+    [['8694991111', 'lm_rei', 3_000_000], ['8693633999', 'lain', 3_000_000]],
+  );
+  const ga = await one(`SELECT rekening FROM finance_grup WHERE nama = 'A (EMA)'`);
+  if (ga) assert.deepEqual(ga.rekening, grupA, 'migrasi 0014: rekening grup A');
   assert.equal((await call(cs, 'POST', `/api/tx/${a}/step`, { step: 'persetujuan' })).status, 400, 'nomor seri masih kurang');
   const seri = (i: number, serial: string) => call(cs, 'PATCH', `/api/beli/${tx.beli[i].id}`, { serial });
   assert.equal((await seri(0, SN)).status, 200);

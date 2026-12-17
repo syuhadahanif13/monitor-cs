@@ -6,6 +6,7 @@ import { BRAND_LAIN, LM_RAJA_EMAS, METODE_BAYAR_LABEL, STATUS_LABEL, gramasi, ku
 import { api } from '../../api';
 import TidakJadi from '../../components/TidakJadi';
 import { TtdCs } from '../../components/TtdCs';
+import RekeningBeli from '../../components/RekeningBeli';
 
 type Run = (fn: () => Promise<unknown>, ok?: string) => void;
 
@@ -350,6 +351,7 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                 </>
               ) : (
                 <>
+                  <RekeningBeli rekening={tx.rekeningBeli} judul="Pembeli transfer ke" />
                   <div
                     className="panel"
                     style={{ minHeight: 110, marginTop: 10, cursor: 'pointer', background: '#fffaf0', color: 'var(--ink)', border: '2px dashed var(--gold)' }}

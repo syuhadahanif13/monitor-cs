@@ -30,7 +30,7 @@ import { audit, pool, q } from './db.ts';
 import { words } from './crmmatch.ts';
 import { randomToken } from './auth.ts';
 import { batasNonaktif } from './crmsource.ts';
-import { csDariKaryawan, diToko, isCsKaryawan, pasangkanCs, PERAN_KARYAWAN, peranKaryawan, type PeranKaryawan } from './karyawancs.ts';
+import { csDariKaryawan, diToko, financeTetap, isCsKaryawan, kunciNip, pasangkanCs, PERAN_KARYAWAN, peranKaryawan, type PeranKaryawan } from './karyawancs.ts';
 
 const apiUrl = () => (process.env.KARYAWAN_API_URL ?? '').trim() || 'https://api-rei-a.vercel.app/api/v1/employees';
 const apiKey = () => (process.env.KARYAWAN_API_KEY ?? '').trim();
@@ -373,10 +373,10 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
 
   // 2. CRM CS accounts without a NIP: pair them with CS employees who have no account yet.
   const staff = (await c.query('SELECT id, nama, username, branch_id, active, nip, jabatan, role, crm_cs_id FROM staff')).rows;
-  const byNip = new Map(staff.filter((s) => s.nip).map((s) => [s.nip, s]));
+  const byNip = new Map(staff.filter((s) => s.nip).map((s) => [kunciNip(s.nip), s]));
   const lamaCs = () => staff.filter((s) => s.role === 'cs' && !s.nip && s.active && s.crm_cs_id != null);
   if (withCs) {
-    const orang = people.filter((k) => isCsKaryawan(k) && !byNip.has(k.nip)).map((k) => ({ nip: k.nip, nama: String(k.nama ?? ''), branchId: branchOf(k) }));
+    const orang = people.filter((k) => isCsKaryawan(k) && !byNip.has(kunciNip(k.nip))).map((k) => ({ nip: k.nip, nama: String(k.nama ?? ''), branchId: branchOf(k) }));
     for (const [id, nip] of pasangkanCs(
       lamaCs().map((s) => ({ id: s.id, nama: s.nama, branchId: s.branch_id })),
       orang,
@@ -384,7 +384,7 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
       const s = staff.find((x) => x.id === id)!;
       await c.query('UPDATE staff SET nip = $2 WHERE id = $1', [id, nip]);
       s.nip = nip;
-      byNip.set(nip, s);
+      byNip.set(kunciNip(nip), s);
       ch.csTerpasang.push(`${s.username} ← ${nip}`);
     }
   }
@@ -407,7 +407,7 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
     const role = peranKaryawan(k);
     if (!role) continue;
     // Still in the data with a role: never switched off, even while their branch name waits for admin pusat.
-    keep.add(k.nip);
+    keep.add(kunciNip(k.nip));
     const branchId = branchOf(k);
     if (branchId) todo.push({ k, branchId, role });
   }
@@ -415,14 +415,15 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
   // that carry a NIP are not either.
   const mine = (s: { nip: string | null; role: string }) => !!s.nip && PERAN_KARYAWAN.includes(s.role as PeranKaryawan) && (withCs || s.role !== 'cs');
   const active = staff.filter((s) => mine(s) && s.active).length;
-  const drop = staff.filter((s) => mine(s) && s.active && !keep.has(s.nip));
+  // Finance kept by NIP (FINANCE_NIP) stays on even when the employee data leaves them out.
+  const drop = staff.filter((s) => mine(s) && s.active && !keep.has(kunciNip(s.nip)) && !financeTetap(s.nip));
   if (!force && drop.length > batasNonaktif(active)) throw new SyncHeld(drop.length, active);
 
   const menunggu: Menunggu[] = [];
   for (const { k, branchId, role } of todo) {
     const nama = String(teks(k.nama) ?? k.nip).toUpperCase().slice(0, 80);
     const jabatan = teks(k.kategori_jabatan);
-    const s = byNip.get(k.nip);
+    const s = byNip.get(kunciNip(k.nip));
     if (s) {
       // The role follows the employee data (CS → Head Store, Frontliner → Finance, …); an admin account keeps its role.
       const nextRole = PERAN_KARYAWAN.includes(s.role) ? role : s.role;

@@ -6,6 +6,7 @@ import { gramasi, pernyataanPembelian, rupiah, terbilang, totalTx, type BeliItem
 import { BatasTunai, Timeline } from '../../components/customer';
 import TidakJadi from '../../components/TidakJadi';
 import { Baris, Centang } from './TabletKit';
+import RekeningBeli from '../../components/RekeningBeli';
 
 type Post = (p: string, b: unknown) => Promise<unknown> | void;
 type Pad = (p: { onChange: (v: string | null) => void }) => ReactNode;
@@ -169,6 +170,7 @@ export function BeliPayment({ tx, rating }: { tx: Transaction; rating: ReactNode
               ['Penerima', `${tx.staff.nama}, ${tx.counter.nama}`],
             ]}
           />
+          {m === 'transfer' && <RekeningBeli rekening={tx.rekeningBeli} judul="Transfer ke rekening" />}
           <div className="tb-menunggu">
             <span className="tb-putar kecil" aria-hidden />
             {tx.masuk?.diajukanAt ? (

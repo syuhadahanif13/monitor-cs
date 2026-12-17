@@ -286,4 +286,18 @@ test('sinkron karyawan: akun CS dari CRM dipasangkan, sisanya nonaktif, finance 
   const s2 = await one('SELECT * FROM staff WHERE id = $1', [siti.id]);
   assert.deepEqual([s2.role, s2.branch_id, s2.username, s2.pin_hash, s2.active], ['finance', pusat.id, `siti.${x.toLowerCase()}`, 'hash-lama', true]);
   assert.equal((await one('SELECT active FROM staff WHERE nip = $1', [`C${n}.4`])).active, false, 'bukan Frontliner lagi: nonaktif');
+
+  // Finance by NIP (FINANCE_NIP, account from migration 0015): finance whatever the data says, the same account even when
+  // the data spells the NIP differently, and kept on while missing from the data.
+  await q('DELETE FROM staff WHERE upper(nip) = $1 OR username = $2', ['EMA.1124010', 'ema.1124010']);
+  const ade = await one(`INSERT INTO staff (branch_id, nama, username, pin_hash, role, nip) VALUES ($1,'ADE DWI APRIANTI','ema.1124010','','finance','EMA.1124010') RETURNING id`, [pusat.id]);
+  data = [...data, { ...emp(9, 'Ade Dwi Aprianti', 'Finance'), nip: 'ema. 1124010', sub_divisi: 'Akuntan' }];
+  assert.ok((await syncKaryawan('uji')).ok);
+  const a1 = await q('SELECT id, role, branch_id, active, username FROM staff WHERE upper(replace(nip, \' \', \'\')) = $1', ['EMA.1124010']);
+  assert.deepEqual(a1.map((r) => [r.id, r.role, r.branch_id, r.active, r.username]), [[ade.id, 'finance', pusat.id, true, 'ema.1124010']], 'satu akun, tetap finance');
+  data = data.filter((k) => !k.nip.startsWith('ema.'));
+  assert.ok((await syncKaryawan('uji')).ok);
+  assert.equal((await one('SELECT active FROM staff WHERE id = $1', [ade.id])).active, true, 'tidak ada di data: tetap aktif');
+  const { peranKaryawan: peran } = await import('./karyawancs.ts');
+  assert.equal(peran({ nip: 'EMA.0925018', nama: 'x', cabang: 'Petojo', sub_divisi: 'Frontliner' }), 'finance');
 });

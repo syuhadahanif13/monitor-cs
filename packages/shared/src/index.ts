@@ -270,6 +270,29 @@ export interface Item {
 }
 
 export const LM_RAJA_EMAS = 'LM Raja Emas';
+/** Company account a buyer of LM Raja Emas bars transfers to (bars of other brands: the account of the branch's finance group). */
+export const REKENING_LM_REI = { bank: 'BCA', norek: '8694991111', atasNama: 'PT Emas Murni Asli' } as const;
+/** Branch without a finance group, or a group without an account: PT Raja Emas Indonesia (the account of groups B–I). */
+export const REKENING_BELI_DEFAULT = { bank: 'BCA', norek: '8693069988', atasNama: 'PT Raja Emas Indonesia' } as const;
+export interface RekeningBeli {
+  bank: string;
+  norek: string;
+  atasNama: string;
+  /** 'lm_rei' = LM Raja Emas bars, 'lain' = bars of other brands */
+  untuk: 'lm_rei' | 'lain';
+  /** price of the bars paid to this account */
+  jumlah: number;
+}
+/** Beli: which company account(s) the buyer pays, split per bar: LM Raja Emas → LM REI account, others → group account. */
+export function rekeningBeli(beli: { jenis: string; harga: number }[], grup: { bank: string; norek: string; atasNama: string } | null): RekeningBeli[] {
+  const rei = (b: { jenis: string }) => (b.jenis ?? '').trim().toLowerCase() === LM_RAJA_EMAS.toLowerCase();
+  const out: RekeningBeli[] = [];
+  const lm = beli.filter(rei).reduce((s, b) => s + Number(b.harga), 0);
+  const lain = beli.filter((b) => !rei(b)).reduce((s, b) => s + Number(b.harga), 0);
+  if (lm > 0) out.push({ ...REKENING_LM_REI, untuk: 'lm_rei', jumlah: lm });
+  if (lain > 0) out.push({ ...(grup ?? REKENING_BELI_DEFAULT), untuk: 'lain', jumlah: lain });
+  return out;
+}
 /** Brands without a price list: CS types gramasi and price. Any other brand can be typed too. */
 export const BRAND_LAIN = ['LM Antam', 'LM UBS', 'LM Galeri 24', 'LM Lotus Archi', 'LM HRTA', 'LM King Halim'];
 /** One product from the sell-price sheet (LM Raja Emas, Kitkat Gold, LM Budaya, …). Harga = per keping. */
@@ -417,6 +440,8 @@ export interface Transaction {
     verifOleh: string | null;
     ditolak: { at: string; oleh: string | null; alasan: string } | null;
   } | null;
+  /** Beli: company account(s) to transfer to, split by brand (see rekeningBeli). Empty for other kinds. */
+  rekeningBeli?: RekeningBeli[];
   timeline: TimelineEntry[];
   createdAt: string;
   completedAt: string | null;

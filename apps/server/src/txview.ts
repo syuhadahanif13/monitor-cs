@@ -1,5 +1,5 @@
 import type { BeliItem, Item, PhaseData, TimelineEntry, Transaction, XrfPoint } from '@rajaemas/shared';
-import { METODE_BAYAR_LABEL, gram, hasNota, karat, maskNik, persen, rupiah, stepLabel } from '@rajaemas/shared';
+import { METODE_BAYAR_LABEL, gram, rekeningBeli, hasNota, karat, maskNik, persen, rupiah, stepLabel } from '@rajaemas/shared';
 import { q } from './db.ts';
 import { fileUrl } from './storage.ts';
 import { notaSlug, reportSlug } from './auth.ts';
@@ -52,7 +52,8 @@ async function loadWhere(cond: string, param: unknown, ids: string[] | null): Pr
   const [txRows, itemRows, xrfRows, logs, docRows, beliRows] = await Promise.all([
     q(
       `SELECT t.*, b.nama AS b_nama, b.alamat AS b_alamat, b.google_review_url AS b_review_url, b.google_place_nama AS b_place_nama, b.google_place_alamat AS b_place_alamat, b.maps_url AS b_maps_url, c.nama AS c_nama, s.nama AS s_nama, s.foto_path AS s_foto,
-              (SELECT count(*)::int FROM tablet_foto f WHERE f.tx_id = t.id) AS n_foto_tablet
+              (SELECT count(*)::int FROM tablet_foto f WHERE f.tx_id = t.id) AS n_foto_tablet,
+              (SELECT g.rekening FROM finance_grup_cabang gc JOIN finance_grup g ON g.id = gc.grup_id WHERE gc.branch_id = t.branch_id LIMIT 1) AS g_rekening
          FROM transactions t
          JOIN branches b ON b.id = t.branch_id
          JOIN counters c ON c.id = t.counter_id
@@ -177,6 +178,7 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     beli,
     hargaJual: t.harga_jual ?? null,
     pembayaran: t.pembayaran ?? null,
+    rekeningBeli: t.jenis === 'beli' ? rekeningBeli(beli, t.g_rekening ?? null) : [],
     masuk:
       t.jenis === 'beli'
         ? {
