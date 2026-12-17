@@ -177,6 +177,16 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     beli,
     hargaJual: t.harga_jual ?? null,
     pembayaran: t.pembayaran ?? null,
+    masuk:
+      t.jenis === 'beli'
+        ? {
+            diajukanAt: t.masuk_diajukan_at?.toISOString() ?? null,
+            diajukanOleh: t.masuk_diajukan_nama ?? null,
+            verifAt: t.masuk_verif_at?.toISOString() ?? null,
+            verifOleh: t.masuk_verif_nama ?? null,
+            ditolak: t.masuk_ditolak_at ? { at: t.masuk_ditolak_at.toISOString(), oleh: t.masuk_ditolak_nama ?? null, alasan: t.masuk_ditolak_alasan ?? '' } : null,
+          }
+        : null,
     timeline,
     createdAt: t.created_at.toISOString(),
     completedAt: t.completed_at?.toISOString() ?? null,
@@ -316,9 +326,16 @@ function buildTimeline(logs: any[], items: Item[], jenis: Transaction['jenis']):
               : 'Pembayaran transfer Anda diterima — bukti transfer tersimpan',
             fileUrl(d.bukti),
           );
+          if (d.menungguFinance) push('info', 'Pembayaran sedang diverifikasi Finance');
           break;
         }
         push('info', d.metode === 'tunai' ? 'Dana dibayarkan tunai oleh petugas — transaksi selesai' : 'Dana telah ditransfer ke rekening Anda — transaksi selesai', fileUrl(d.bukti));
+        break;
+      case 'masuk.verif':
+        push('info', `Finance memastikan pembayaran ${d.metode === 'tunai' ? 'tunai' : 'transfer'} sudah masuk — logam mulia siap diserahkan`);
+        break;
+      case 'masuk.tolak':
+        push('koreksi', `Pembayaran belum diterima Finance${d.alasan ? ` — ${d.alasan}` : ''}; pembayaran dicatat ulang`);
         break;
       case 'hs.validasi':
         push('info', 'Transaksi divalidasi Head Store — dana diteruskan untuk dibayarkan');

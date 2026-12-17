@@ -69,9 +69,86 @@ interface Data {
   ringkasan: Partial<Record<TxStatus, { n: number; total: number }>>;
   /** Demo transactions waiting for a payout, hidden while "tampilkan transaksi demo" is off. */
   demoPerlu?: number;
+  /** Beli emas waiting for Finance to confirm the buyer's money came in (page /finance/masuk). */
+  masukMenunggu?: number;
   rekap: Rekap[];
   rows: Row[];
 }
+// Transfer payouts per finance officer: those who paid something as rows (largest first, a bar for their share),
+// the rest folded into one line of names. Clicking a row filters the list below by that officer.
+function RekapPetugas({ rekap, oleh, setOleh, cakupan }: { rekap: Rekap[]; oleh: string; setOleh: (v: string) => void; cakupan: string }) {
+  const [semua, setSemua] = useState(false);
+  const aktif = rekap.filter((r) => r.n > 0).sort((a, b) => b.total - a.total || b.n - a.n);
+  const kosong = rekap.filter((r) => r.n === 0);
+  const maks = aktif[0]?.total || 1;
+  const totalN = aktif.reduce((s, r) => s + r.n, 0);
+  const totalRp = aktif.reduce((s, r) => s + r.total, 0);
+  const inisial = (n: string) =>
+    n
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((w) => w[0])
+      .join('');
+  return (
+    <div className="card fin-rekap-card" style={{ marginTop: 16 }}>
+      <header>
+        <span>
+          Pembayaran transfer per petugas finance
+          <small>dibayar & selesai · {cakupan} · tanpa tunai</small>
+        </span>
+        <span className="fin-rekap-sum">
+          <b>{rupiah(totalRp)}</b>
+          <span className="muted">
+            {totalN} transaksi · {aktif.length} petugas
+          </span>
+        </span>
+      </header>
+      {aktif.length ? (
+        <ul className="fin-rekap-list">
+          {aktif.map((r) => (
+            <li key={r.id}>
+              <button className={oleh === r.id ? 'on' : ''} onClick={() => setOleh(oleh === r.id ? '' : r.id)} aria-pressed={oleh === r.id}>
+                <span className="fin-av" aria-hidden>
+                  {inisial(r.nama)}
+                </span>
+                <span className="fin-who">
+                  <b>{r.nama}</b>
+                  <span className="muted">
+                    {r.username}
+                    {r.terakhir ? ` · terakhir ${fmtDate(r.terakhir)}` : ''}
+                  </span>
+                </span>
+                <span className="fin-bar" aria-hidden>
+                  <i style={{ width: `${Math.max(4, (r.total / maks) * 100)}%` }} />
+                </span>
+                <span className="fin-n">
+                  {r.n} transaksi
+                  {r.n_hari_ini > 0 && <em>+{r.n_hari_ini} hari ini</em>}
+                </span>
+                <b className="fin-rp">{rupiah(r.total)}</b>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted fin-rekap-empty">Belum ada pembayaran transfer pada periode ini.</p>
+      )}
+      {!!kosong.length && (
+        <div className="fin-rekap-kosong">
+          <button type="button" onClick={() => setSemua(!semua)} aria-expanded={semua}>
+            <span className="ms" aria-hidden>
+              {semua ? 'expand_less' : 'expand_more'}
+            </span>
+            {kosong.length} petugas belum ada pembayaran
+          </button>
+          {semua && <p className="muted">{kosong.map((r) => r.nama).join(' · ')}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const TABS: { key: string; label: string }[] = [
   { key: 'menunggu_pembayaran', label: 'Perlu dibayar' },
   { key: 'lunas', label: 'Selesai' },
@@ -217,6 +294,18 @@ export default function Finance() {
             </span>
           )}
         </div>
+        {!!data?.masukMenunggu && (
+          <button type="button" className="fin-masuk" onClick={() => nav('/finance/masuk')}>
+            <span className="ms" aria-hidden>
+              price_check
+            </span>
+            <span>
+              <b>{data.masukMenunggu} pembayaran beli emas menunggu verifikasi uang masuk</b>
+              <span className="muted">Logam mulia baru diserahkan ke pembeli setelah Anda memastikan uangnya masuk.</span>
+            </span>
+            <span className="btn sm">Verifikasi</span>
+          </button>
+        )}
         <div className="fin-stats">
           {(['menunggu_pembayaran', 'lunas'] as TxStatus[]).map((k) => (
             <button key={k} className={`fin-stat ${status === k ? 'on' : ''}`} onClick={() => setStatus(k)}>
@@ -227,28 +316,12 @@ export default function Finance() {
           ))}
         </div>
         {!!data?.rekap.length && (
-          <div className="card" style={{ marginTop: 16 }}>
-            <header>
-              Pembayaran per petugas finance <small>dibayar & selesai · {branch ? 'cabang terpilih' : grupNama ? `cabang grup ${grupNama}` : 'semua cabang'}</small>
-            </header>
-            <div className="fin-rekap">
-              {data.rekap.map((r) => (
-                <button key={r.id} className={`fin-person ${oleh === r.id ? 'on' : ''}`} onClick={() => setOleh(oleh === r.id ? '' : r.id)}>
-                  <b>{r.nama}</b>
-                  <span className="muted">
-                    {r.username}
-                    {r.role !== 'finance' ? ` · ${r.role === 'cs' ? 'CS (tunai)' : r.role}` : ''}
-                  </span>
-                  <strong>{r.n} transaksi</strong>
-                  <span>{rupiah(r.total)}</span>
-                  <span className="muted">
-                    hari ini {r.n_hari_ini}
-                    {r.terakhir ? ` · terakhir ${fmtDate(r.terakhir)}` : ''}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
+          <RekapPetugas
+            rekap={data.rekap}
+            oleh={oleh}
+            setOleh={setOleh}
+            cakupan={branch ? 'cabang terpilih' : grupNama ? `cabang grup ${grupNama}` : 'semua cabang'}
+          />
         )}
         <div className="row" style={{ flexWrap: 'wrap', gap: 10, alignItems: 'center', margin: '16px 0' }}>
           <div className="chips" style={{ margin: 0 }}>

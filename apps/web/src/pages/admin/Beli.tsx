@@ -246,6 +246,7 @@ function SerialInput({ b, run }: { b: BeliItem; run: Run }) {
 /** After the customer signed: record the payment (cash / transfer), then wait for the handover signature. */
 export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close: () => void }) {
   const total = totalTx(tx, 'final');
+  const menungguFinance = tx.status === 'menunggu_pembayaran' && !!tx.masuk?.diajukanAt;
   const [batal, setBatal] = useState(false);
   const [metode, setMetode] = useState<MetodeBayar>(tx.pembayaran?.metode ?? 'tunai');
   const [diterima, setDiterima] = useState('');
@@ -277,14 +278,52 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
           {tx.status === 'menunggu_pembayaran' && 'Pembayaran'}
           {tx.status === 'dibayar' && 'Serah terima'}
           {tx.status === 'lunas' && 'Selesai'}
-          <span className={`pill ${tx.status === 'lunas' ? 'ok' : 'live'}`}>{tx.status === 'dibayar' ? 'Menunggu serah terima' : STATUS_LABEL[tx.status]}</span>
+          <span className={`pill ${tx.status === 'lunas' ? 'ok' : 'live'}`}>
+            {tx.status === 'dibayar' ? 'Menunggu serah terima' : menungguFinance ? 'Menunggu verifikasi Finance' : STATUS_LABEL[tx.status]}
+          </span>
         </header>
         <div className="body">
-          {tx.status === 'menunggu_pembayaran' && (
+          {menungguFinance && (
+            <div className="beli-finance" role="status">
+              <span className="ms" aria-hidden>
+                hourglass_top
+              </span>
+              <div>
+                <b>Menunggu Finance memastikan uang sudah masuk</b>
+                <p>
+                  Pembayaran {tx.pembayaran ? METODE_BAYAR_LABEL[tx.pembayaran.metode].toLowerCase() : ''} {rupiah(total)} dicatat
+                  {tx.masuk?.diajukanOleh ? ` oleh ${tx.masuk.diajukanOleh}` : ''} pukul{' '}
+                  {new Date(tx.masuk!.diajukanAt!).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+                  {tx.pembayaran?.diterima && tx.pembayaran.diterima > total ? ` · kembalian ${rupiah(tx.pembayaran.diterima - total)}` : ''}.{' '}
+                  <b>Jangan serahkan logam mulia dulu</b> — halaman ini dan tablet pembeli berlanjut ke serah terima begitu Finance memverifikasinya.
+                </p>
+                {tx.paidProofUrl && (
+                  <a href={tx.paidProofUrl} target="_blank" rel="noreferrer">
+                    Lihat bukti transfer
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+          {tx.status === 'menunggu_pembayaran' && !menungguFinance && (
             <>
+              {tx.masuk?.ditolak && (
+                <div className="beli-ditolak" role="alert">
+                  <span className="ms" aria-hidden>
+                    error
+                  </span>
+                  <div>
+                    <b>Finance: pembayaran belum masuk</b>
+                    <p>
+                      “{tx.masuk.ditolak.alasan}”{tx.masuk.ditolak.oleh ? ` — ${tx.masuk.ditolak.oleh}` : ''}. Pastikan pembayarannya, lalu catat lagi; atau batalkan bila
+                      pembeli tidak jadi.
+                    </p>
+                  </div>
+                </div>
+              )}
               <p style={{ marginTop: 0 }}>
                 Pembeli memilih <b>{tx.pembayaran ? METODE_BAYAR_LABEL[tx.pembayaran.metode] : '–'}</b>. Terima pembayaran <b>{rupiah(total)}</b>, lalu catat
-                di sini. Setelah itu serahkan emasnya — pembeli menandatangani serah terima di tablet.
+                di sini. Finance memastikan uangnya sudah masuk; setelah itu serahkan emasnya — pembeli menandatangani serah terima di tablet.
               </p>
               <div className="chips">
                 {(Object.keys(METODE_BAYAR_LABEL) as MetodeBayar[]).map((m) => (
@@ -345,7 +384,7 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                 onClick={() =>
                   run(
                     () => api(`/api/tx/${tx.id}/paid`, { body: { metode, bukti: metode === 'transfer' ? bukti : undefined, diterima: metode === 'tunai' && uang ? uang : undefined } }),
-                    'Pembayaran dicatat — serahkan logam mulia',
+                    'Pembayaran dicatat — menunggu verifikasi Finance',
                   )
                 }
               >

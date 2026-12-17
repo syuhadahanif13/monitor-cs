@@ -82,7 +82,8 @@ export async function financeRoutes(app: FastifyInstance) {
     const sr = saring(f);
     const cabang = await cabangGrup(f.grup);
     const rows = await daftar(sr, cabang, 300);
-    // Who paid out what: every finance account (also those with nothing yet) + anyone else who recorded a payout.
+    // Who paid out what by transfer: every finance account (also those with nothing yet) + anyone else who recorded a
+    // transfer payout. Cash handed over by the CS is not a finance payout and stays out.
     const rekap = await q(
       `SELECT s.id, s.nama, s.username, s.role,
               count(t.id)::int AS n, COALESCE(sum(t.total), 0)::bigint AS total,
@@ -90,6 +91,7 @@ export async function financeRoutes(app: FastifyInstance) {
               max(t.paid_at) AS terakhir
          FROM staff s
          LEFT JOIN transactions t ON t.paid_by = s.id AND t.jenis <> 'beli' AND t.status IN ('dibayar','lunas') AND ($1 OR NOT t.demo)
+              AND t.pembayaran->>'metode' IS DISTINCT FROM 'tunai'
               AND ($2::uuid IS NULL OR t.branch_id = $2) AND ($3::uuid[] IS NULL OR t.branch_id = ANY($3)) AND ${periode(4, 5, 6)}
         WHERE s.role = 'finance' OR t.id IS NOT NULL
         GROUP BY s.id ORDER BY (s.role = 'finance') DESC, s.nama`,
@@ -114,6 +116,16 @@ export async function financeRoutes(app: FastifyInstance) {
               [cabang],
             )
           ).n;
+    // Beli emas waiting for Finance to confirm the buyer's money came in (the "Uang masuk" page, which has no group
+    // filter: counted over everything this account reaches, not the group picked here).
+    const { cabang: cakupan } = await cakupanFinance(fs);
+    const masukMenunggu = (
+      await one(
+        `SELECT count(*)::int AS n FROM transactions t WHERE t.jenis = 'beli' AND t.status = 'menunggu_pembayaran' AND t.masuk_diajukan_at IS NOT NULL
+            AND ($1 OR NOT t.demo) AND ($2::uuid[] IS NULL OR t.branch_id = ANY($2))`,
+        [f.demo === '1', cakupan],
+      )
+    ).n;
     // Transfers that became payable since the page last looked (?sejak=ISO): the page notifies Finance of them.
     const sejak = f.sejak && !Number.isNaN(Date.parse(f.sejak)) ? new Date(f.sejak) : null;
     const baru = sejak
@@ -132,6 +144,7 @@ export async function financeRoutes(app: FastifyInstance) {
       now: new Date().toISOString(),
       baru: baru.map((r) => ({ ...r, total: Number(r.total) })),
       demoPerlu,
+      masukMenunggu,
       ringkasan: Object.fromEntries(sum.map((r) => [r.status, { n: r.n, total: Number(r.total) }])),
       rekap: rekap.map((r) => ({ ...r, total: Number(r.total) })),
       rows: rows.map(({ paid_proof_path, ...r }) => ({ ...r, total: Number(r.total), paidProofUrl: fileUrl(paid_proof_path), notaUrl: notaUrlOf(r.id, r.status) })),

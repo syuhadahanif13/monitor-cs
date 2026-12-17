@@ -150,7 +150,7 @@ export function BeliApproval({ tx, post, SignaturePad }: { tx: Transaction; post
   );
 }
 
-/** Step "pembayaran": waiting for CS to record the payment. */
+/** Step "pembayaran": waiting for CS to record the payment, then for Finance to confirm the money came in. */
 export function BeliPayment({ tx, rating }: { tx: Transaction; rating: ReactNode }) {
   const m = tx.pembayaran?.metode ?? 'tunai';
   return (
@@ -171,10 +171,17 @@ export function BeliPayment({ tx, rating }: { tx: Transaction; rating: ReactNode
           />
           <div className="tb-menunggu">
             <span className="tb-putar kecil" aria-hidden />
-            <div>
-              <b>Menunggu konfirmasi petugas</b>
-              <span>{m === 'tunai' ? 'Petugas menghitung uang dan mencatat pembayaran Anda.' : 'Tunjukkan bukti transfer kepada petugas. Petugas sedang mengecek pembayaran Anda.'}</span>
-            </div>
+            {tx.masuk?.diajukanAt ? (
+              <div>
+                <b>Pembayaran sedang diverifikasi</b>
+                <span>Finance Raja Emas sedang memastikan pembayaran Anda sudah masuk. Logam mulia diserahkan setelah terverifikasi — mohon tunggu sebentar.</span>
+              </div>
+            ) : (
+              <div>
+                <b>Menunggu konfirmasi petugas</b>
+                <span>{m === 'tunai' ? 'Petugas menghitung uang dan mencatat pembayaran Anda.' : 'Tunjukkan bukti transfer kepada petugas. Petugas sedang mengecek pembayaran Anda.'}</span>
+              </div>
+            )}
           </div>
         </section>
         {rating}

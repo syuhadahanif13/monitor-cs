@@ -640,6 +640,8 @@ export async function transaksiRoutes(app: FastifyInstance) {
     // Beli: the buyer signed but did not pay after all — nothing was handed over yet, so it can still be cancelled.
     const belumBayar = t.jenis === 'beli' && t.status === 'menunggu_pembayaran';
     if (t.status !== 'aktif' && !belumBayar) throw bad('Transaksi tidak aktif');
+    // The payment was recorded and Finance is checking it: money may already be on the account, so Finance decides first.
+    if (belumBayar && t.masuk_diajukan_at) throw bad('Pembayaran sedang diverifikasi Finance — minta Finance menandai "belum masuk" dulu bila pembeli tidak jadi');
     const b = await batalkan(t, cleanAlasan(t.jenis, req.body, true), 'petugas', s.nama);
     await audit(id, s.nama, 'tx.cancel', { ...b, alasan: teksPembatalan(b), status: t.status });
     stopWeighing(t.counter_id);
@@ -730,14 +732,17 @@ export async function transaksiRoutes(app: FastifyInstance) {
       }
       const f = bukti ? decodeUpload(bukti, true) : null;
       const p = f ? await saveFile('bukti', f.buf, f.ext) : null;
-      await q(
-        `UPDATE transactions SET status = 'dibayar', step = 'tanda_terima', paid_at = now(), paid_proof_path = $1,
-                pembayaran = $2, paid_by = $4, paid_by_nama = $5 WHERE id = $3 AND status = 'menunggu_pembayaran'`,
+      // Recorded, not yet paid: Finance verifies the money came in (transfer on the account, cash handed in) before the
+      // bars are handed over. Recording again while Finance has not decided replaces the earlier record.
+      const r = await q(
+        `UPDATE transactions SET paid_proof_path = $1, pembayaran = $2, masuk_diajukan_at = now(), masuk_diajukan_by = $4, masuk_diajukan_nama = $5
+          WHERE id = $3 AND status = 'menunggu_pembayaran' RETURNING id`,
         [p, JSON.stringify({ metode, diterima: uang }), id, s.sid, s.nama],
       );
-      await audit(id, s.nama, 'tx.paid', { bukti: p, metode, total, diterima: uang });
+      if (!r.length) throw bad('Status transaksi sudah berubah — muat ulang halaman');
+      await audit(id, s.nama, 'tx.paid', { bukti: p, metode, total, diterima: uang, menungguFinance: true });
       await publishTx(t.counter_id);
-      return { ok: true };
+      return { ok: true, menungguFinance: true };
     }
     await payout(t, s, bukti);
     return { ok: true };

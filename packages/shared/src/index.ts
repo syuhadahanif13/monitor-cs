@@ -39,7 +39,7 @@ export type Phase = 'awal' | 'validasi';
 /**
  * Jual / tukar: aktif → (BAST ditandatangani) menunggu_validasi → (Head Store memvalidasi) menunggu_pembayaran
  *               → (Finance transfer / CS serahkan tunai) lunas. Pelanggan tidak menandatangani tanda terima.
- * Beli Emas:    aktif → menunggu_pembayaran → (pembayaran dicatat) dibayar → (TTD serah terima) lunas.
+ * Beli Emas:    aktif → menunggu_pembayaran → (CS mencatat pembayaran, Finance memverifikasi uang masuk) dibayar → (TTD serah terima) lunas.
  * Cek Emas:     aktif → (CS menyelesaikan pemeriksaan) dicek. Tanpa harga, nota, tanda tangan, atau pembayaran.
  * Atau: batal (juga bila Head Store menolak).
  */
@@ -405,6 +405,18 @@ export interface Transaction {
   hargaJual: HargaJual | null;
   /** Beli: how the customer pays (chosen when signing; CS records the actual payment). */
   pembayaran: { metode: MetodeBayar; diterima?: number | null } | null;
+  /**
+   * Beli: Finance verifies that the buyer's money came in before the bars are handed over. diajukan = CS recorded the
+   * payment (waiting for Finance while status is still menunggu_pembayaran); verif = Finance confirmed (status dibayar);
+   * ditolak = Finance found no money, the CS's record was dropped. null for other kinds.
+   */
+  masuk?: {
+    diajukanAt: string | null;
+    diajukanOleh: string | null;
+    verifAt: string | null;
+    verifOleh: string | null;
+    ditolak: { at: string; oleh: string | null; alasan: string } | null;
+  } | null;
   timeline: TimelineEntry[];
   createdAt: string;
   completedAt: string | null;
