@@ -3741,7 +3741,7 @@ html body .hsv-dlg h2 { margin: 0; font-size: 20px; line-height: 28px; font-weig
 
 /* Head Store: header sesuai Figma "Headstore monitoring" di semua lebar layar — logo, menu pil, lokasi | nama, keluar.
    Tanpa menu bawah; di layar sempit menu pil turun ke baris kedua header. */
-html body.hs-nav-atas .cs-nav { display: none; }
+@media (min-width: 768px) { html body.hs-nav-atas .cs-nav { display: none; } }
 html body.hs-nav-atas .topbar.topbar {
   position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: 24px; row-gap: 8px; min-height: 72px; box-sizing: border-box;
   padding: 0 40px !important; background: rgba(255, 255, 255, .4); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
@@ -3754,7 +3754,7 @@ html body.hs-nav-atas .topbar.topbar .where::before { content: ''; width: 18px; 
 html body.hs-nav-atas .topbar.topbar .where, html body.hs-nav-atas .topbar.topbar .where * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--neutral-600); font-weight: 400; }
 html body.hs-nav-atas .topbar.topbar .who { flex: none; margin-left: 16px; display: flex; align-items: center; }
 html body.hs-nav-atas .hs-akun::before { content: ''; width: 1px; height: 20px; background: var(--primary-200); }
-html body.hs-nav-atas.has-appnav .page { padding-bottom: 32px; }
+@media (min-width: 768px) { html body.hs-nav-atas.has-appnav .page { padding-bottom: 32px; } }
 .hs-akun { display: flex; align-items: center; gap: 16px; }
 .hs-topnav { display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 999px; background: rgba(255, 255, 255, .75); border: 1px solid var(--primary-100); box-shadow: 0 4px 16px rgba(15, 5, 44, .04); max-width: 100%; overflow-x: auto; scrollbar-width: none; box-sizing: border-box; }
 .hs-topnav::-webkit-scrollbar { display: none; }
@@ -3982,3 +3982,12 @@ body.hs-nav-atas .profil-halaman .profil-form .in:disabled { background: #F5F5F5
 }
 .hsv-kaki .btn.hsv-tombol:not(.ghost):disabled { background: #E5E5E5; color: var(--neutral-600); opacity: 1; }
 .fin2-petugas > span > span { flex: none; white-space: nowrap; }
+
+/* Head Store & Finance di HP: menu pil di header diganti menu bawah (seperti CS) */
+@media (max-width: 767px) {
+  html body.hs-nav-atas .topbar.topbar .topnav-slot { display: none; }
+  html body.hs-nav-atas .topbar.topbar { min-height: 64px; padding: 10px 16px !important; }
+  /* five pages (Finance): the bar spans the screen, each item an equal share */
+  html body.hs-nav-atas .cs-nav:not(.lipat) { left: 8px; right: 8px; width: auto; transform: none; justify-content: space-between; }
+  html body.hs-nav-atas .cs-nav:not(.lipat) .cs-nav-item { flex: 1 1 0; min-width: 0; padding: 0 2px; font-size: 11px; white-space: nowrap; }
+}
