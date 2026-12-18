@@ -45,7 +45,6 @@ const NAV_BAWAH: Record<string, NavBawah[]> = {
   finance: [
     { to: '/finance', label: 'Pembayaran', ms: 'payments', end: true },
     { to: '/finance/masuk', label: 'Uang masuk', ms: 'price_check' },
-    { to: '/finance/rekonsiliasi', label: 'Rekonsiliasi', ms: 'account_balance' },
     { to: '/admin/riwayat', label: 'Riwayat', icon: 'nav-riwayat' },
     { to: '/admin/profil', label: 'Profil', icon: 'nav-profil' },
   ],

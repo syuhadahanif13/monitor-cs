@@ -3993,7 +3993,7 @@ body.hs-nav-atas .profil-halaman .profil-form .in:disabled { background: #F5F5F5
 @media (max-width: 767px) {
   html body.hs-nav-atas .topbar.topbar .topnav-slot { display: none; }
   html body.hs-nav-atas .topbar.topbar { min-height: 64px; padding: 10px 16px !important; }
-  /* five pages (Finance): the bar spans the screen, each item an equal share */
+  /* Head Store, Finance: the bar spans the screen, each item an equal share */
   html body.hs-nav-atas .cs-nav:not(.lipat) { left: 8px; right: 8px; width: auto; transform: none; justify-content: space-between; }
   html body.hs-nav-atas .cs-nav:not(.lipat) .cs-nav-item { flex: 1 1 0; min-width: 0; padding: 0 2px; font-size: 11px; white-space: nowrap; }
 }
