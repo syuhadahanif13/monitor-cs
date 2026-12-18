@@ -27,6 +27,8 @@ import {
   type Transaction,
   type TxJenis,
   phaseStarted,
+  xrfSebelumBongkar,
+  xrfSetelahBongkar,
 } from '@rajaemas/shared';
 
 /** Branch as in the CS / tablet header ("Jakarta Pusat – Petojo"): without the "RAJA EMAS - " prefix. */
@@ -223,12 +225,27 @@ export function ItemTable({
   selectedId,
   onSelect,
   renderNonEmas,
+  aksi,
+  subBerat,
+  subAksi,
+  setelah,
+  total,
 }: {
   tx: Transaction;
   phase: Phase;
   selectedId?: string | null;
   onSelect?: (id: string) => void;
   renderNonEmas?: (it: Item) => ReactNode;
+  /** first check: last column of an item row (+ Sub item, delete) */
+  aksi?: (it: Item) => ReactNode;
+  /** first check: the weight cell of a sub item (an input while it can still be changed) */
+  subBerat?: (it: Item, pt: NonNullable<Item['parts']>[number]) => ReactNode;
+  /** first check: last column of a sub item row (delete) */
+  subAksi?: (it: Item, pt: NonNullable<Item['parts']>[number]) => ReactNode;
+  /** a full-width row after an item and its sub items (e.g. the form for a new sub item) */
+  setelah?: (it: Item) => ReactNode;
+  /** first check: a total row (net weight and estimate) */
+  total?: boolean;
 }) {
   const cek = tx.jenis === 'cek'; // Cek Emas: no price columns
   const terkunci = phase === 'awal' ? tx.step !== 'welcome' && tx.step !== 'cek' : tx.step !== 'validasi';
@@ -238,21 +255,26 @@ export function ItemTable({
       <thead>
         <tr>
           <th>No</th>
-          <th>Jenis</th>
-          <th>Item</th>
-          <th>Status</th>
           {phase === 'awal' ? (
             <>
+              <th>Barang</th>
+              <th>Status</th>
               <th className="num">Berat</th>
               <th className="num">Non-emas</th>
               <th className="num">Berat bersih</th>
-              <th className="num">Kadar</th>
-              <th>Karat</th>
-              {!cek && <th className="num">Harga / g</th>}
-              {!cek && <th className="num">Jumlah harga</th>}
+              <th className="num">XRF 1</th>
+              <th className="num">XRF 2</th>
+              <th className="num">{cek ? 'Kadar' : 'Kadar harga'}</th>
+              <th>{cek ? 'Karat' : 'Kelas'}</th>
+              {!cek && <th className="num">Harga/gr</th>}
+              {!cek && <th className="num">Estimasi</th>}
+              {aksi && <th aria-label="Aksi" />}
             </>
           ) : (
             <>
+              <th>Jenis</th>
+              <th>Item</th>
+              <th>Status</th>
               <th className="num">Bersih · awal → validasi</th>
               <th className="num">Kadar · awal → validasi</th>
               <th>Karat</th>
@@ -276,36 +298,45 @@ export function ItemTable({
               style={{ cursor: onSelect ? 'pointer' : undefined }}
             >
               <td data-label="No">{it.no}</td>
-              <td className="muted" data-label="Jenis">{it.jenis}</td>
-              <td data-label="Item" className="m-title">
-                <b>{it.nama}</b>
-              </td>
-              <td data-label="Status">{pakaiAwal ? <span className="pill ok">✓ Hasil cek awal</span> : status(p, phase, terkunci, it.jenis)}</td>
               {phase === 'awal' ? (
                 <>
+                  <td data-label="Barang" className="m-title it-barang">
+                    <b>{it.nama}</b>
+                    <small>{it.jenis}</small>
+                  </td>
+                  <td data-label="Status">{status(p, phase, terkunci, it.jenis)}</td>
                   <td className="num" data-label="Berat">{gram(p.berat)}</td>
                   <td className="num" data-label="Non-emas">{renderNonEmas ? renderNonEmas(it) : gram(p.nonEmas)}</td>
                   <td className="num" data-label="Berat bersih">
                     <b>{gram(beratBersih(p))}</b>
                   </td>
-                  <td className="num" data-label="Kadar">
-                    {k != null ? persen(k) : '–'}
-                    <div className="arrow">
-                      {p.xrf.length || p.airs?.length ? labelAcuan(p) : `XRF 0/${XRF_POINTS.awal} titik`}
-                    </div>
+                  <td className="num" data-label="XRF 1">{rataXrf(xrfSebelumBongkar(p))}</td>
+                  <td className="num" data-label="XRF 2">{rataXrf(xrfSetelahBongkar(p))}</td>
+                  <td className="num" data-label={cek ? 'Kadar' : 'Kadar harga'}>
+                    <b title={p.xrf.length || p.airs?.length ? labelAcuan(p) : `XRF 0/${XRF_POINTS.awal} titik`}>{k != null ? persen(k) : '–'}</b>
                   </td>
-                  <td data-label={cek ? 'Karat' : 'Kelas harga'}>{k != null && <span className="karat">{hargaItem(tx, it, p).kelas ?? '–'}</span>}</td>
+                  <td data-label={cek ? 'Karat' : 'Kelas'}>{k != null ? <span className="karat">{hargaItem(tx, it, p).kelas ?? '–'}</span> : '–'}</td>
                   {!cek && (
                     <>
-                      <td className="num" data-label="Harga / g">{rupiah(hargaItem(tx, it, p).perGram)}</td>
-                      <td className="num" data-label="Jumlah harga">
-                        <b>{rupiah(nilaiPhase(tx, it, p))}</b>
+                      <td className="num" data-label="Harga/gr">{k != null ? rupiah(hargaItem(tx, it, p).perGram) : '–'}</td>
+                      <td className="num" data-label="Estimasi">
+                        <b>{k != null ? rupiah(nilaiPhase(tx, it, p)) : '–'}</b>
                       </td>
                     </>
+                  )}
+                  {aksi && (
+                    <td className="it-aksi" onClick={(e) => e.stopPropagation()}>
+                      {aksi(it)}
+                    </td>
                   )}
                 </>
               ) : (
                 <>
+                  <td className="muted" data-label="Jenis">{it.jenis}</td>
+                  <td data-label="Item" className="m-title">
+                    <b>{it.nama}</b>
+                  </td>
+                  <td data-label="Status">{pakaiAwal ? <span className="pill ok">✓ Hasil cek awal</span> : status(p, phase, terkunci, it.jenis)}</td>
                   <td className="num" data-label="Berat bersih">
                     <span className="arrow">{gram(beratBersih(it.awal))} → </span>
                     <b>{gram(beratBersih(p))}</b>
@@ -324,38 +355,73 @@ export function ItemTable({
                 </>
               )}
             </tr>
-            {(it.parts ?? []).map((pt, pi) => (
-              <tr key={pt.id} className="sub-item">
-                <td data-label="No">{subNo(it.no, pi)}</td>
-                <td className="muted" data-label="Jenis">
-                  sub item
-                </td>
-                <td data-label="Sub item" className="m-title">
-                  {pt.nama}
-                </td>
-                <td />
-                {phase === 'awal' ? (
-                  <>
-                    <td className="num" data-label="Berat">
-                      {gram(pt.berat)}
+            {(it.parts ?? []).map((pt, pi) =>
+              phase === 'awal' ? (
+                <tr key={pt.id} className="sub-item">
+                  <td data-label="No">{subNo(it.no, pi)}</td>
+                  <td data-label="Sub item" className="m-title it-sub" colSpan={2}>
+                    <span className="muted">Sub item</span> <span aria-hidden>↳</span> <b>{pt.nama}</b>{' '}
+                    <span className="ms it-info" title={`Termasuk dalam berat barang ${it.no}`} aria-label={`Termasuk dalam berat barang ${it.no}`}>
+                      info
+                    </span>
+                  </td>
+                  <td className="num" data-label="Berat">
+                    {subBerat ? subBerat(it, pt) : gram(pt.berat)}
+                  </td>
+                  <td colSpan={cek ? 6 : 8} />
+                  {aksi && (
+                    <td className="it-aksi" onClick={(e) => e.stopPropagation()}>
+                      {subAksi?.(it, pt)}
                     </td>
-                    <td colSpan={cek ? 4 : 6} className="muted sub-note">
-                      termasuk dalam berat item {it.no}
-                    </td>
-                  </>
-                ) : (
+                  )}
+                </tr>
+              ) : (
+                <tr key={pt.id} className="sub-item">
+                  <td data-label="No">{subNo(it.no, pi)}</td>
+                  <td className="muted" data-label="Jenis">
+                    sub item
+                  </td>
+                  <td data-label="Sub item" className="m-title">
+                    {pt.nama}
+                  </td>
+                  <td />
                   <td colSpan={4} className="muted sub-note">
                     {pt.berat != null ? `${gram(pt.berat)} · ` : ''}termasuk dalam berat item {it.no}
                   </td>
-                )}
-              </tr>
-            ))}
+                </tr>
+              ),
+            )}
+            {setelah?.(it)}
             </Fragment>
           );
         })}
       </tbody>
+      {total && phase === 'awal' && (
+        <tfoot>
+          <tr className="it-total">
+            <td colSpan={4} />
+            <td className="num">Total</td>
+            <td className="num">
+              <b>{gram(tx.items.reduce((a, it) => a + (beratBersih(it.awal) ?? 0), 0))}</b>
+            </td>
+            <td colSpan={cek ? 4 : 5} />
+            {!cek && (
+              <td className="num">
+                <b>{rupiah(tx.items.reduce((a, it) => a + (nilaiPhase(tx, it, it.awal) ?? 0), 0))}</b>
+              </td>
+            )}
+            {aksi && <td />}
+          </tr>
+        </tfoot>
+      )}
     </table>
   );
+}
+
+/** XRF average of a set of points, "–" when there are none. */
+function rataXrf(xs: { au: number }[]): string {
+  if (!xs.length) return '–';
+  return persen(Math.round((xs.reduce((a, x) => a + x.au, 0) / xs.length) * 100) / 100);
 }
 
 /** Live camera picture at the full rate of the edge, drawn without rendering React for every picture. */

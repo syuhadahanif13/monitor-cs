@@ -3480,13 +3480,15 @@ html body.cs-nav-bawah .topbar.topbar .where-peran { color: var(--fg-text-2); }
 
 /* ---------- Chat Finance ↔ Head Store ↔ CS ---------- */
 .chat-fab {
-  position: fixed; z-index: 45; right: calc(20px + env(safe-area-inset-right)); bottom: calc(20px + env(safe-area-inset-bottom));
+  position: fixed; z-index: 45; right: calc(16px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom));
   width: 56px; height: 56px; border-radius: 50%; border: 0; cursor: pointer;
   background: var(--primary-600, #5436AA); color: #fff; display: grid; place-items: center;
   box-shadow: 0 8px 24px rgba(55, 31, 118, .28);
 }
 .chat-fab .ms { font-size: 26px; }
 body.cs-nav-bawah .chat-fab { bottom: calc(92px + env(safe-area-inset-bottom)); }
+/* Head Store, Finance, admin: the bottom menu exists only on phones, so on wider screens the button sits in the corner */
+@media (min-width: 768px) { body.cs-nav-bawah.hs-nav-atas .chat-fab { bottom: calc(16px + env(safe-area-inset-bottom)); } }
 .chat-badge {
   position: absolute; top: -2px; right: -2px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px;
   background: #d93025; color: #fff; font-size: 11px; line-height: 20px; text-align: center; font-weight: 700;
@@ -4010,11 +4012,18 @@ body.hs-nav-atas .profil-halaman .profil-form .in:disabled { background: #F5F5F5
 .rw-ringkas-isi > b { display: block; overflow-wrap: anywhere; }
 .rw-ringkas-harga { flex: none; font-size: 14px; color: var(--text-primary); font-weight: 600; white-space: nowrap; }
 
-/* Admin pusat (12 pages): the pill menu on its own row under logo, branch and account, at every width */
+/* Admin pusat (12 pages): the pill menu stays on the logo's row, between logo and branch; when it does not fit it
+   scrolls sideways inside the pill rather than dropping to a second row */
 @media (min-width: 768px) {
-  html body.hs-nav-atas.hs-nav-banyak .topbar.topbar { padding: 12px 40px 10px !important; }
-  html body.hs-nav-atas.hs-nav-banyak .topbar.topbar .topnav-slot { position: static; transform: none; order: 10; flex: 1 1 100%; justify-content: flex-start; }
-  html body.hs-nav-atas.hs-nav-banyak .topbar.topbar .where { max-width: none; }
+  html body.hs-nav-atas.hs-nav-banyak .topbar.topbar { flex-wrap: nowrap; column-gap: 16px; padding: 0 24px !important; }
+  html body.hs-nav-atas.hs-nav-banyak .topbar.topbar .topnav-slot { position: static; transform: none; order: 0; flex: 1 1 auto; min-width: 0; justify-content: center; }
+  html body.hs-nav-atas.hs-nav-banyak .topbar.topbar .where { order: 1; margin-left: 0; flex: none; max-width: 150px; }
+  html body.hs-nav-atas.hs-nav-banyak .topbar.topbar .who { order: 2; margin-left: 0; }
+  html body.hs-nav-atas.hs-nav-banyak .hs-topnav-item { padding: 0 11px; font-size: 14px; }
+  html body.hs-nav-atas.hs-nav-banyak .hs-akun { gap: 12px; }
+}
+@media (min-width: 768px) and (max-width: 1599px) {
+  html body.hs-nav-atas.hs-nav-banyak .hs-nama { display: none; }
 }
 /* … and on phones the bottom menu scrolls sideways instead of squeezing 12 items */
 @media (max-width: 767px) {
@@ -4035,3 +4044,73 @@ body.hs-nav-atas .profil-halaman .profil-form .in:disabled { background: #F5F5F5
   html body.cs-nav-bawah:not(.hs-nav-atas) .topbar .where-counter { flex: none; }
   html body.cs-nav-bawah:not(.hs-nav-atas) .topbar.topbar .where:has(.where-counter) ~ .who .cs-akun > summary { max-width: 64px; }
 }
+
+/* ---------- Konsol CS V2 (Figma "Jual Emas V2") ---------- */
+/* banner antrian, lalu kolom cari nomor dan tombol Catat di luarnya */
+.antrian-baris { display: flex; align-items: stretch; gap: 12px; }
+.antrian-baris > .antrian-bar { flex: 1 1 auto; min-width: 0; }
+.antrian-cari { flex: none; gap: 12px; }
+.antrian-cari-in { display: flex; align-items: center; gap: 8px; width: 322px; height: 48px; box-sizing: border-box; padding: 0 14px; border: 1px solid var(--neutral-300, #D4D4D4); border-radius: 12px; background: #fff; }
+.antrian-cari-in:focus-within { border-color: var(--primary-500); box-shadow: 0 0 0 3px var(--primary-100); }
+.antrian-cari-in .ms { font-size: 22px; color: var(--neutral-600); }
+html body .antrian-cari-in input { flex: 1; min-width: 0; width: auto; height: 46px; padding: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: 16px; text-transform: uppercase; box-shadow: none; }
+.antrian-catat.btn { height: 48px; min-width: 90px; border-radius: 999px; }
+@media (max-width: 960px) {
+  .antrian-baris { flex-direction: column; }
+  .antrian-cari-in { flex: 1; width: auto; }
+}
+
+/* tabel rincian: Barang (nama + jenis), sub item sebagai baris, + Sub item dan hapus di ujung */
+table.items .it-barang b { display: block; font-weight: 600; }
+table.items .it-barang small { display: block; font-size: 13px; color: var(--fg-text-2); }
+table.items .it-sub { font-size: 14px; white-space: nowrap; }
+table.items .it-sub b { font-weight: 600; }
+table.items .it-info { font-size: 16px; vertical-align: -3px; color: var(--neutral-500); cursor: help; }
+table.items .it-aksi { text-align: right; white-space: nowrap; width: 1%; }
+.it-aksi-isi { display: inline-flex; align-items: center; gap: 12px; }
+.it-sub-btn { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; padding: 4px; font: inherit; font-size: 14px; color: var(--primary-700); cursor: pointer; white-space: nowrap; }
+.it-sub-btn .ms { font-size: 18px; }
+.it-hapus { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--neutral-600); cursor: pointer; padding: 0; }
+.it-hapus:hover { background: var(--error-50); color: var(--error-700); }
+.it-hapus .ms { font-size: 20px; }
+.in-satuan { position: relative; display: inline-flex; align-items: center; }
+html body .in-satuan input.in { width: 88px; padding-right: 32px; text-align: right; }
+.in-satuan i { position: absolute; right: 10px; font-style: normal; font-size: 13px; color: var(--neutral-500); pointer-events: none; }
+table.items tr.sub-baru td { background: var(--primary-50); }
+.sub-baru-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.sub-baru-form > input.in { flex: 1 1 220px; max-width: 320px; }
+.sub-baru-form .muted { font-size: 12px; }
+table.items tfoot .it-total td { border-top: 1px solid var(--primary-200); font-weight: 600; padding-top: 12px; }
+
+/* satu barang per layar: panel tahap dengan tautan barang berikutnya */
+.cs-tahap-kaki { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 16px 16px; }
+.cs-tahap-link { border: 0; background: transparent; padding: 8px; font: inherit; font-size: 15px; font-weight: 600; color: var(--primary-700); cursor: pointer; }
+.cs-tahap-link:hover { text-decoration: underline; }
+.cs-tahap-link.kecil { font-size: 13px; font-weight: 500; color: var(--fg-text-2); }
+.cs-tahap-lanjut.btn { width: 100%; }
+.cs-navigasi.cs-navigasi-kiri { justify-content: flex-start; }
+.cs-navigasi.cs-navigasi-kiri .btn { min-width: 0; gap: 6px; }
+
+/* penawaran: kartu total di tengah, rincian di bawahnya */
+.cs-tawar { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.cs-tawar > .cs-status { width: min(680px, 100%); }
+.cs-tawar-kartu.card { width: min(680px, 100%); box-sizing: border-box; padding: 24px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
+.cs-tawar-total { display: flex; flex-direction: column; align-items: center; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--fg-line); }
+.cs-tawar-total small { font-size: 14px; color: var(--fg-text-2); }
+.cs-tawar-total b { font-size: 36px; line-height: 44px; font-weight: 700; color: var(--fg-title); }
+.cs-tawar-kartu dl { margin: 0; display: flex; flex-direction: column; }
+.cs-tawar-kartu dl > div { padding: 12px 0; border-bottom: 1px solid var(--fg-line); }
+.cs-tawar-kartu dt { font-size: 13px; color: var(--fg-text-2); margin-bottom: 4px; }
+.cs-tawar-kartu dd { margin: 0; font-size: 15px; color: var(--fg-text); }
+.cs-tawar-kartu dd ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+.cs-tawar-kartu > .btn { width: 100%; height: 48px; }
+.cs-tawar-kartu > .cs-tahap-link { align-self: center; }
+.cs-rincian-lepas h2 { margin: 8px 0 12px; font-size: 18px; line-height: 26px; font-weight: 700; color: var(--fg-text); }
+/* tabel rincian V2: kepala dan angka satu baris, sel lebih rapat agar 13 kolom muat di 1280 px */
+.cs-rincian table.items th, .cs-rincian-lepas table.items th, .cs-rincian table.items td.num, .cs-rincian-lepas table.items td.num { white-space: nowrap; }
+.cs-rincian table.items th, .cs-rincian table.items td, .cs-rincian-lepas table.items th, .cs-rincian-lepas table.items td { padding-left: 8px; padding-right: 8px; }
+.cs-rincian table.items .it-barang, .cs-rincian-lepas table.items .it-barang { min-width: 110px; }
+table.items tr.sub-item td.it-sub { padding-left: 8px; }
+table.items tr.sub-item td.it-sub::before { content: none; }
+.cs-rincian-lepas { overflow-x: auto; }
+.cs-tahap-nama .cs-tahap-sub { display: block; font-size: 12px; line-height: 16px; color: var(--fg-text-2); }

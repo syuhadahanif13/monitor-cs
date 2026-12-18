@@ -20,6 +20,8 @@ import {
   itemSelesai,
   perluBongkar,
   wajibAir,
+  beratBersih,
+  perluPilihKadar,
   xrfSebelumBongkar,
   xrfSetelahBongkar,
   waMessage,
@@ -91,13 +93,13 @@ function pageTitle(tx: Transaction | null): string {
     )[tx.step] ?? 'Konsol';
   if (tx.jenis === 'cek') return ({ welcome: 'Cek Emas', cek: 'Cek Emas', selesai: 'Hasil Cek Emas' } as Record<string, string>)[tx.step] ?? 'Cek Emas';
   const t: Partial<Record<string, string>> = {
-    welcome: 'Transaksi baru',
+    welcome: 'Periksa emas pelanggan',
     cek: 'Periksa emas pelanggan',
-    persetujuan: 'Menunggu persetujuan',
+    persetujuan: 'Penawaran dan surat kepemilikan',
     validasi: 'Validasi emas',
-    tinjau: 'Tinjau & tanda tangan',
+    tinjau: 'Surat persetujuan',
     headstore: 'Validasi Head Store',
-    pembayaran: 'Pembayaran',
+    pembayaran: 'Proses pembayaran',
     tanda_terima: 'Tanda terima',
     selesai: 'Transaksi selesai',
   };
@@ -112,6 +114,8 @@ export default function Console() {
   const [toast, showToast] = useToast();
   const [pairOpen, setPairOpen] = useState(false);
   const [hargaOpen, setHargaOpen] = useState(false);
+  // jual / cek, first check: one item at a time (Figma "Jual Emas V2"), without the step bar and the counter tools
+  const [fokus, setFokus] = useState(false);
 
   // Konsol mengikuti tablet milik akun ini: counter-nya dipakai otomatis, dan bila tablet ada di cabang
   // lain server memberi sesi untuk cabang itu. Dicek lagi saat jendela kembali aktif (tablet bisa dipasang ulang).
@@ -143,6 +147,13 @@ export default function Console() {
   const live = useCounterLive(counterId && getToken() ? `/ws/staff?token=${encodeURIComponent(getToken()!)}&counter=${counterId}` : null);
   const counter = me?.counters.find((c) => c.id === counterId);
   const tx = live.tx;
+  const fokusAktif = fokus && !!tx && tx.status === 'aktif' && tx.jenis !== 'beli' && (tx.step === 'welcome' || tx.step === 'cek');
+  useEffect(() => setFokus(false), [tx?.id]);
+  // V2: once a jual / cek transaction runs, the queue banner (unless it still needs the ticket number) and the counter
+  // tools make way for the check itself
+  const txJalan = !!tx && tx.jenis !== 'beli';
+  const adaTiket = live.antrianCall?.status === 'dilayani' && live.antrianCall.txId === tx?.id;
+  const antrianDipanggil = live.antrianCall?.status === 'dipanggil';
 
   async function run(fn: () => Promise<unknown>, ok?: string) {
     try {
@@ -191,13 +202,15 @@ export default function Console() {
         }
       />
       <div className="page cs-halaman">
-        {tx && tx.status !== 'batal' && <LangkahCs tx={tx} />}
-        <div className="page-title">
-          <h1>{pageTitle(tx)}</h1>
-        </div>
-        {counterId && <AntrianBar call={live.antrianCall} counterId={counterId} counterName={counter?.nama ?? ''} txId={tx?.id ?? null} nama={tx?.customer.nama} jenis={tx?.jenis} run={run} />}
+        {tx && tx.status !== 'batal' && !fokusAktif && <LangkahCs tx={tx} />}
+        {!fokusAktif && (
+          <div className="page-title">
+            <h1>{pageTitle(tx)}</h1>
+          </div>
+        )}
+        {counterId && (!txJalan || (!adaTiket && !fokusAktif) || antrianDipanggil) && <AntrianBar call={live.antrianCall} counterId={counterId} counterName={counter?.nama ?? ''} txId={tx?.id ?? null} nama={tx?.customer.nama} jenis={tx?.jenis} run={run} />}
         {me.staff.role === 'cs' && <RevisiCs />}
-        <nav className="cs-aksi" aria-label="Alat loket">
+        {!txJalan && <nav className="cs-aksi" aria-label="Alat loket">
           {tx?.jenis !== 'cek' && (
             <button type="button" className="cs-aksi-item" onClick={() => setHargaOpen(true)}>
               <span className="cs-aksi-ikon emas">
@@ -242,7 +255,7 @@ export default function Console() {
             </span>
             <img className="cs-aksi-panah" src="/figma-cs/chevron-kanan.svg" alt="" width={20} height={20} />
           </button>
-        </nav>
+        </nav>}
         {!live.ready ? (
           <div className="muted">Memuat status counter…</div>
         ) : !tx && belumDimulai(live.antrianCall) ? (
@@ -251,8 +264,8 @@ export default function Console() {
           <NewTx counterId={counterId!} run={run} live={live} idvEnabled={me.idv} demo={!!me.staff.demo} />
         ) : tx.status === 'aktif' ? (
           <>
-            <FotoPelangganBelum tx={tx} />
-            <ActiveTx tx={tx} live={live} counterId={counterId!} run={run} scaleOcr={me.scaleOcr} scaleRoi={counter?.scaleRoi ?? null} airRoi={counter?.airRoi ?? null} demo={!!me.staff.demo} />
+            {!fokusAktif && <FotoPelangganBelum tx={tx} />}
+            <ActiveTx fokus={fokusAktif} setFokus={setFokus} tx={tx} live={live} counterId={counterId!} run={run} scaleOcr={me.scaleOcr} scaleRoi={counter?.scaleRoi ?? null} airRoi={counter?.airRoi ?? null} demo={!!me.staff.demo} />
           </>
         ) : (
           <DoneTx tx={tx} counterId={counterId!} run={run} waGateway={me.waGateway} role={me.staff.role} />
@@ -434,6 +447,7 @@ function AntrianBar({
 
   const menit = menunggu ? Math.floor((now - new Date(menunggu.calledAt).getTime()) / 60_000) : 0;
   return (
+    <div className="antrian-baris">
     <div className={`antrian-bar${menunggu ? ' dipanggil' : ' info'}`} role={menunggu ? 'alert' : undefined}>
       {menunggu ? (
         <div className="antrian-call">
@@ -475,15 +489,21 @@ function AntrianBar({
           )}
         </span>
       )}
+    </div>
       <form
-        className="antrian-ketik"
+        className="antrian-ketik antrian-cari"
         onSubmit={(e) => {
           e.preventDefault();
           void ketik();
         }}
       >
-        <input value={kode} onChange={(e) => setKode(e.target.value)} placeholder="No. antrian, mis. A012" aria-label="Nomor antrian yang dilayani" maxLength={40} autoComplete="off" autoCapitalize="characters" spellCheck={false} />
-        <button className="btn sm" disabled={!kode.trim() || kirim}>
+        <label className="antrian-cari-in">
+          <span className="ms" aria-hidden>
+            search
+          </span>
+          <input value={kode} onChange={(e) => setKode(e.target.value)} placeholder="Cari no. antrian, mis. A012" aria-label="Nomor antrian yang dilayani" maxLength={40} autoComplete="off" autoCapitalize="characters" spellCheck={false} />
+        </label>
+        <button className="btn antrian-catat" disabled={!kode.trim() || kirim}>
           Catat
         </button>
       </form>
@@ -1323,8 +1343,13 @@ function ActiveTx({
   scaleRoi,
   airRoi,
   demo,
+  fokus,
+  setFokus,
 }: {
   demo?: boolean;
+  /** first check of jual/cek: one item at a time (camera + stages) instead of the table */
+  fokus: boolean;
+  setFokus: (v: boolean) => void;
   tx: Transaction;
   live: ReturnType<typeof useCounterLive>;
   counterId: string;
@@ -1348,7 +1373,8 @@ function ActiveTx({
   const prevItem = useRef<string | null>(null);
   useEffect(() => {
     const cur = prevItem.current ? tx.items.find((i) => i.id === prevItem.current) : null;
-    if (cur && prevDone.current[cur.id] === false && selesai(cur)) {
+    // one item at a time: a finished item stays on screen ("Periksa barang berikutnya")
+    if (cur && !fokus && prevDone.current[cur.id] === false && selesai(cur)) {
       const at = tx.items.findIndex((i) => i.id === cur.id);
       const next = [...tx.items.slice(at + 1), ...tx.items.slice(0, at)].find((i) => !selesai(i));
       if (next) {
@@ -1357,7 +1383,7 @@ function ActiveTx({
       } else setAutoNote(`✓ Item ${cur.no} selesai — semua ${tx.items.length} item sudah diperiksa`);
     }
     prevDone.current = Object.fromEntries(tx.items.map((i) => [i.id, selesai(i)]));
-  }, [tx, phase, xrfJalanItem]);
+  }, [tx, phase, xrfJalanItem, fokus]);
   useEffect(() => {
     prevItem.current = item?.id ?? null;
   }, [item?.id]);
@@ -1391,6 +1417,208 @@ function ActiveTx({
     .join('')
     .toUpperCase();
 
+  const kaki = (
+    <div className="cs-kaki">
+      <div className="cs-pelanggan">
+        <span className="cs-pelanggan-chip">
+          <i aria-hidden>{inisial}</i>
+          <b>{tx.customer.nama}</b> · {JENIS_SINGKAT[tx.jenis]}
+        </span>
+        <span className="cs-pelanggan-detail">
+          {tx.no} · {identitas(tx.customer).label} {identitas(tx.customer).nomor}
+          {tx.customer.idJenis === 'paspor' && tx.customer.kewarganegaraan ? ` (${tx.customer.kewarganegaraan})` : ''} · {tx.customer.hp || 'tanpa HP'}
+          {tx.hasKtp && (
+            <>
+              {' '}
+              ·{' '}
+              <a href="#" onClick={(e) => (e.preventDefault(), openKtp(tx.id))}>
+                lihat {identitas(tx.customer).dokumen}
+              </a>
+            </>
+          )}
+          {tx.idv?.result === 'verified' && <span className="pill ok">✓ Dukcapil</span>}
+          {tx.idv?.result === 'override' && (
+            <span className="pill bad" title={tx.idv.alasan}>
+              {tx.customer.idJenis ? `Identitas ${identitas(tx.customer).dokumen} · tanpa Dukcapil` : 'Tanpa verifikasi'}
+            </span>
+          )}
+          {tx.survey && (
+            <>
+              {' '}
+              · tahu dari <b>{tx.survey.sumber ?? '–'}</b> · {tx.survey.kepemilikan ?? '–'} · bawa {tx.survey.jumlah ?? '–'} item
+            </>
+          )}
+        </span>
+        <TxExtras tx={tx} run={run} />
+      </div>
+      <button type="button" className="cs-batal" onClick={() => setBatal(true)}>
+        Batalkan transaksi
+      </button>
+      {batal && (
+        <TidakJadi
+          jenis={tx.jenis}
+          petugas
+          onClose={() => setBatal(false)}
+          onSubmit={(body) => {
+            setBatal(false);
+            run(() => api(`/api/tx/${tx.id}/cancel`, { body }), 'Transaksi dibatalkan');
+          }}
+        />
+      )}
+    </div>
+  );
+
+  // First check of jual / cek (Figma "Jual Emas V2"): the table with "Selanjutnya", then one item at a time.
+  const awal = !beli && (tx.step === 'welcome' || tx.step === 'cek');
+  const [subBuka, setSubBuka] = useState<string | null>(null);
+  const [ubahKadar, setUbahKadar] = useState(false);
+  useEffect(() => setUbahKadar(false), [item?.id]);
+  const belumSelesai = tx.items.filter((i) => !selesai(i));
+  const bukaItem = (id: string) => (setSel(id), setFokus(true), window.scrollTo(0, 0));
+  const tahap = item && p ? tahapItem(item, phase, live.xrfProcessing?.itemId === item.id) : null;
+  // every stage saved but the measurement for the price is not chosen yet: the kadar screen
+  const layarKadar = !!(fokus && item && p && tahap?.lengkap && !selesai(item) && perluPilihKadar(p));
+  const itemSelesaiNow = !!(item && selesai(item));
+  const nextItem = item ? [...tx.items.slice(tx.items.indexOf(item) + 1), ...tx.items].find((i) => i.id !== item.id && !selesai(i)) : undefined;
+  const lanjutLabel = cek && lanjut === 'selesai' ? 'Selesai & kirim hasil' : 'Selanjutnya';
+  const keLanjut = () => {
+    if (!lanjut) return;
+    if (cek && lanjut === 'selesai' && !confirm('Selesaikan Cek Emas? Hasil dikunci dan dikirim ke WhatsApp pelanggan.')) return;
+    setFokus(false);
+    goto(lanjut);
+  };
+  const demoBar = measuring && item && p && demo && tx.demo && (
+    <div className="demo-bar">
+      <span className="pill live">MODE DEMO</span>
+      <span className="muted">Tanpa emas sungguhan: berat & {XRF_POINTS[phase]} titik XRF diisi otomatis.</span>
+      <button className="btn gold sm" onClick={() => run(() => api(`/api/items/${item.id}/demo-fill`, { body: { phase } }), `Item ${item.no} diisi otomatis`)}>
+        ⚡ Isi otomatis item {item.no}
+      </button>
+      {tx.items.length > 1 && (
+        <button
+          className="btn ghost sm"
+          onClick={() =>
+            run(async () => {
+              for (const it of tx.items) await api(`/api/items/${it.id}/demo-fill`, { body: { phase } });
+            }, 'Semua item diisi otomatis')
+          }
+        >
+          Isi semua item
+        </button>
+      )}
+    </div>
+  );
+  const periksa = measuring && item && p && (
+    <TahapPeriksa
+      tx={tx}
+      item={item}
+      phase={phase}
+      xrfJalan={live.xrfProcessing?.itemId === item.id}
+      onItem={setSel}
+      foto={<GoldPhoto itemId={item.id} phase={phase} saved={p.foto} live={live} run={run} />}
+      berat={
+        <>
+          <CamPanel src={live.frames.timbangan} live={{ feed: live.feed, cam: 'timbangan' }} empty="Kamera timbangan belum mengirim gambar">
+            <ScaleBadge p={p} scale={live.scale} weighing={live.weighing} live={live.scaleLive} source={live.scaleSource} />
+          </CamPanel>
+          <WeighControls item={item} phase={phase} counterId={counterId} live={live} run={run} />
+          {live.scaleSource?.mode !== 'rs232' && (scaleOcr || !!live.frames.timbangan) && <ScaleRoiEditor counterId={counterId} frame={live.frames.timbangan} initial={scaleRoi} />}
+        </>
+      }
+      beratSub={scaleSourceText(live.scaleSource, live.scaleLive, scaleOcr)}
+      xrf={<XrfUpload item={item} phase={phase} run={run} live={live} />}
+      air={
+        <>
+          <AirScalePanel item={item} phase={phase} run={run} cek={cek} live={live} counterId={counterId} ai={scaleOcr} roi={airRoi} />
+          {scaleOcr && !!live.frames.air && <ScaleRoiEditor counterId={counterId} frame={live.frames.air} initial={airRoi} kind="air" />}
+        </>
+      }
+      kaki={
+        fokus && itemSelesaiNow ? (
+          <>
+            {nextItem ? (
+              <button type="button" className="cs-tahap-link" onClick={() => setSel(nextItem.id)}>
+                Periksa barang berikutnya
+              </button>
+            ) : (
+              <button type="button" className="btn cs-tahap-lanjut" onClick={keLanjut} disabled={!lanjut}>
+                {lanjutLabel}
+              </button>
+            )}
+            <button type="button" className="cs-tahap-link kecil" onClick={() => setUbahKadar((v) => !v)}>
+              {ubahKadar ? 'Tutup pilihan kadar' : `Ubah kadar untuk ${cek ? 'hasil' : 'harga'}`}
+            </button>
+          </>
+        ) : undefined
+      }
+    />
+  );
+  const acuan = measuring && item && p && (
+    <AcuanPicker cek={cek} item={item} phase={phase} run={run} locked={!(phase === 'awal' ? tx.step === 'welcome' || tx.step === 'cek' : tx.step === 'validasi')} />
+  );
+
+  if (awal && fokus && item && p)
+    return (
+      <>
+        {demoBar}
+        {layarKadar ? acuan : periksa}
+        {!layarKadar && ubahKadar && acuan}
+        <div className="cs-navigasi cs-navigasi-kiri">
+          <button type="button" className="btn ghost" onClick={() => setFokus(false)}>
+            <span className="ms" aria-hidden>
+              arrow_back
+            </span>
+            Rincian pemeriksaan
+          </button>
+        </div>
+        {kaki}
+      </>
+    );
+
+  if (!beli && tx.step === 'persetujuan')
+    return (
+      <>
+        <div className="cs-tawar">
+          <StepHint tx={tx} />
+          <div className="card cs-tawar-kartu">
+            <div className="cs-tawar-total">
+              <small>{cek ? 'Hasil cek' : 'Total penawaran'}</small>
+              <b>{rupiah(totalTx(tx, 'awal'))}</b>
+            </div>
+            <dl>
+              <div>
+                <dt>Pelanggan</dt>
+                <dd>{tx.customer.nama}</dd>
+              </div>
+              <div>
+                <dt>Barang</dt>
+                <dd>
+                  <ul>
+                    {tx.items.map((it) => (
+                      <li key={it.id}>
+                        {it.nama} · {gram(beratBersih(it.awal))}
+                      </li>
+                    ))}
+                  </ul>
+                </dd>
+              </div>
+            </dl>
+            <button type="button" className="btn" disabled={!lanjut} onClick={keLanjut} title={lanjut ? undefined : 'Menunggu persetujuan dan tanda tangan pelanggan di tablet'}>
+              Selanjutnya
+            </button>
+            <button type="button" className="cs-tahap-link kecil" onClick={() => goto(keys[idx - 1])}>
+              Kembali ke pemeriksaan
+            </button>
+          </div>
+        </div>
+        <div className="cs-rincian-lepas">
+          <h2>Rincian pemeriksaan</h2>
+          <ItemTable tx={tx} phase="awal" total />
+        </div>
+        {kaki}
+      </>
+    );
+
   return (
     <>
       <StepHint tx={tx} />
@@ -1404,26 +1632,64 @@ function ActiveTx({
               Rincian pemeriksaan
               {tx.step === 'validasi' && <small>validasi</small>}
             </header>
-            {(tx.step === 'welcome' || tx.step === 'cek') && <AddItem txId={tx.id} run={run} />}
-            {autoNote && <div className="auto-next">{autoNote}</div>}
+            {awal && <AddItem txId={tx.id} run={run} />}
+            {autoNote && !awal && <div className="auto-next">{autoNote}</div>}
             <ItemTable
               tx={tx}
               phase={phase}
-              selectedId={item?.id}
-              onSelect={setSel}
+              selectedId={awal ? null : item?.id}
+              onSelect={awal ? bukaItem : setSel}
               renderNonEmas={(it) => (
                 <>
                   <NonEmas it={it} phase={phase} run={run} />
                   <LmProduct tx={tx} it={it} run={run} />
                 </>
               )}
+              aksi={
+                awal
+                  ? (it) => (
+                      <span className="it-aksi-isi">
+                        <button type="button" className="it-sub-btn" onClick={() => setSubBuka(subBuka === it.id ? null : it.id)}>
+                          <span className="ms" aria-hidden>
+                            add
+                          </span>
+                          Sub item
+                        </button>
+                        <button
+                          type="button"
+                          className="it-hapus"
+                          aria-label={`Hapus barang ${it.no} ${it.nama}`}
+                          title="Hapus barang"
+                          onClick={() => confirm(`Hapus barang ${it.no} (${it.nama}) beserta hasil pemeriksaannya?`) && run(() => api(`/api/items/${it.id}`, { method: 'DELETE' }), 'Barang dihapus')}
+                        >
+                          <span className="ms" aria-hidden>
+                            delete
+                          </span>
+                        </button>
+                      </span>
+                    )
+                  : undefined
+              }
+              subBerat={awal ? (it, pt) => <BeratSub it={it} pt={pt} run={run} /> : undefined}
+              subAksi={
+                awal
+                  ? (it, pt) => (
+                      <button
+                        type="button"
+                        className="it-hapus"
+                        aria-label={`Hapus sub item ${pt.nama}`}
+                        title="Hapus sub item"
+                        onClick={() => run(() => api(`/api/items/${it.id}/parts/${pt.id}`, { method: 'DELETE' }), 'Sub item dihapus')}
+                      >
+                        <span className="ms" aria-hidden>
+                          delete
+                        </span>
+                      </button>
+                    )
+                  : undefined
+              }
+              setelah={awal ? (it) => (subBuka === it.id ? <SubBaru item={it} run={run} onClose={() => setSubBuka(null)} cek={cek} /> : null) : undefined}
             />
-            {(tx.step === 'welcome' || tx.step === 'cek') && item && <PartsEditor item={item} run={run} />}
-            {tx.step === 'persetujuan' && (
-              <div className="body cs-jumlah">
-                Jumlah harga: <b>{rupiah(totalTx(tx, 'awal'))}</b>
-              </div>
-            )}
             {(tx.step === 'validasi' || tx.step === 'tinjau') && (
               <div className="body cs-jumlah">
                 Jumlah harga awal {rupiah(totalTx(tx, 'awal'))} → total final <b>{rupiah(totalTx(tx, 'final'))}</b>
@@ -1454,143 +1720,80 @@ function ActiveTx({
             </div>
           )}
 
-          {measuring && item && p && demo && tx.demo && (
-            <div className="demo-bar">
-              <span className="pill live">MODE DEMO</span>
-              <span className="muted">Tanpa emas sungguhan: berat & {XRF_POINTS[phase]} titik XRF diisi otomatis.</span>
-              <button className="btn gold sm" onClick={() => run(() => api(`/api/items/${item.id}/demo-fill`, { body: { phase } }), `Item ${item.no} diisi otomatis`)}>
-                ⚡ Isi otomatis item {item.no}
-              </button>
-              {tx.items.length > 1 && (
-                <button
-                  className="btn ghost sm"
-                  onClick={() =>
-                    run(async () => {
-                      for (const it of tx.items) await api(`/api/items/${it.id}/demo-fill`, { body: { phase } });
-                    }, 'Semua item diisi otomatis')
-                  }
-                >
-                  Isi semua item
-                </button>
-              )}
-            </div>
-          )}
-          {measuring && item && p && (
-            <TahapPeriksa
-              tx={tx}
-              item={item}
-              phase={phase}
-              xrfJalan={live.xrfProcessing?.itemId === item.id}
-              onItem={setSel}
-              foto={<GoldPhoto itemId={item.id} phase={phase} saved={p.foto} live={live} run={run} />}
-              berat={
-                <>
-                  <CamPanel src={live.frames.timbangan} live={{ feed: live.feed, cam: 'timbangan' }} empty="Kamera timbangan belum mengirim gambar">
-                    <ScaleBadge p={p} scale={live.scale} weighing={live.weighing} live={live.scaleLive} source={live.scaleSource} />
-                  </CamPanel>
-                  <WeighControls item={item} phase={phase} counterId={counterId} live={live} run={run} />
-                  {live.scaleSource?.mode !== 'rs232' && (scaleOcr || !!live.frames.timbangan) && <ScaleRoiEditor counterId={counterId} frame={live.frames.timbangan} initial={scaleRoi} />}
-                </>
-              }
-              beratSub={scaleSourceText(live.scaleSource, live.scaleLive, scaleOcr)}
-              xrf={<XrfUpload item={item} phase={phase} run={run} live={live} />}
-              air={
-                <>
-                  <AirScalePanel item={item} phase={phase} run={run} cek={cek} live={live} counterId={counterId} ai={scaleOcr} roi={airRoi} />
-                  {scaleOcr && !!live.frames.air && <ScaleRoiEditor counterId={counterId} frame={live.frames.air} initial={airRoi} kind="air" />}
-                </>
-              }
-            />
-          )}
-          {measuring && item && p && (
-            <AcuanPicker cek={cek} item={item} phase={phase} run={run} locked={!(phase === 'awal' ? tx.step === 'welcome' || tx.step === 'cek' : tx.step === 'validasi')} />
-          )}
+          {!awal && demoBar}
+          {!awal && periksa}
+          {!awal && acuan}
         </>
       )}
 
-      {(idx > 0 || lanjut) && (
+      {awal ? (
         <div className="cs-navigasi">
-          {/* every step of a running transaction can go back one step; once the customer has signed (Head Store,
-              payment) the transaction is no longer here, and Head Store returns or rejects it instead */}
           {idx > 0 && (
-            <button
-              className="btn ghost"
-              onClick={() => {
-                if (tx.step === 'tinjau' && !confirm('Kembali ke Validasi? Tablet pelanggan ikut kembali; pelanggan belum menandatangani apa pun.')) return;
-                goto(keys[idx - 1]);
-              }}
-            >
-              Kembali{beli && tx.step === 'persetujuan' ? ': ubah daftar' : ''}
+            <button className="btn ghost" onClick={() => goto(keys[idx - 1])}>
+              Kembali
             </button>
           )}
-          {lanjut && (
-            <button
-              className="btn"
-              title={`Lanjut ke ${STEPS.find((s) => s.key === lanjut)?.label ?? lanjut}`}
-              onClick={() => {
-                if (cek && lanjut === 'selesai' && !confirm('Selesaikan Cek Emas? Hasil dikunci dan dikirim ke WhatsApp pelanggan.')) return;
-                goto(lanjut);
-              }}
-            >
-              {cek && lanjut === 'selesai' ? 'Selesai & kirim hasil' : 'Selanjutnya'}
-            </button>
-          )}
+          <button
+            className="btn"
+            disabled={!tx.items.length || (!belumSelesai.length && !lanjut)}
+            onClick={() => (belumSelesai.length ? bukaItem(belumSelesai[0].id) : keLanjut())}
+            title={belumSelesai.length ? `Periksa barang ${belumSelesai[0].no} · ${belumSelesai[0].nama}` : undefined}
+          >
+            {belumSelesai.length ? 'Selanjutnya' : lanjutLabel}
+          </button>
         </div>
+      ) : (
+        (idx > 0 || lanjut) && (
+          <div className="cs-navigasi">
+            {/* every step of a running transaction can go back one step; once the customer has signed (Head Store,
+                payment) the transaction is no longer here, and Head Store returns or rejects it instead */}
+            {idx > 0 && (
+              <button
+                className="btn ghost"
+                onClick={() => {
+                  if (tx.step === 'tinjau' && !confirm('Kembali ke Validasi? Tablet pelanggan ikut kembali; pelanggan belum menandatangani apa pun.')) return;
+                  goto(keys[idx - 1]);
+                }}
+              >
+                Kembali{beli && tx.step === 'persetujuan' ? ': ubah daftar' : ''}
+              </button>
+            )}
+            {lanjut && (
+              <button className="btn" title={`Lanjut ke ${STEPS.find((s) => s.key === lanjut)?.label ?? lanjut}`} onClick={keLanjut}>
+                {lanjutLabel}
+              </button>
+            )}
+          </div>
+        )
       )}
 
-      <div className="cs-kaki">
-        <div className="cs-pelanggan">
-          <span className="cs-pelanggan-chip">
-            <i aria-hidden>{inisial}</i>
-            <b>{tx.customer.nama}</b> · {JENIS_SINGKAT[tx.jenis]}
-          </span>
-          <span className="cs-pelanggan-detail">
-            {tx.no} · {identitas(tx.customer).label} {identitas(tx.customer).nomor}
-            {tx.customer.idJenis === 'paspor' && tx.customer.kewarganegaraan ? ` (${tx.customer.kewarganegaraan})` : ''} · {tx.customer.hp || 'tanpa HP'}
-            {tx.hasKtp && (
-              <>
-                {' '}
-                ·{' '}
-                <a href="#" onClick={(e) => (e.preventDefault(), openKtp(tx.id))}>
-                  lihat {identitas(tx.customer).dokumen}
-                </a>
-              </>
-            )}
-            {tx.idv?.result === 'verified' && <span className="pill ok">✓ Dukcapil</span>}
-            {tx.idv?.result === 'override' && (
-              <span className="pill bad" title={tx.idv.alasan}>
-                {tx.customer.idJenis ? `Identitas ${identitas(tx.customer).dokumen} · tanpa Dukcapil` : 'Tanpa verifikasi'}
-              </span>
-            )}
-            {tx.survey && (
-              <>
-                {' '}
-                · tahu dari <b>{tx.survey.sumber ?? '–'}</b> · {tx.survey.kepemilikan ?? '–'} · bawa {tx.survey.jumlah ?? '–'} item
-              </>
-            )}
-          </span>
-          <TxExtras tx={tx} run={run} />
-        </div>
-        <button type="button" className="cs-batal" onClick={() => setBatal(true)}>
-          Batalkan transaksi
-        </button>
-        {batal && (
-          <TidakJadi
-            jenis={tx.jenis}
-            petugas
-            onClose={() => setBatal(false)}
-            onSubmit={(body) => {
-              setBatal(false);
-              run(() => api(`/api/tx/${tx.id}/cancel`, { body }), 'Transaksi dibatalkan');
-            }}
-          />
-        )}
-      </div>
+      {kaki}
     </>
   );
 }
 
+
 type Tahap = 'foto' | 'berat' | 'xrf' | 'bongkar' | 'xrf2' | 'air';
+/** The check stages of one item and which are saved. Jewellery, first check: XRF 1 → the customer agrees on the
+ *  tablet to take it apart → XRF 2 → water scale. */
+function tahapItem(item: Item, phase: Phase, xrfJalan: boolean) {
+  const p = item[phase];
+  const bongkar = perluBongkar(item.jenis, phase);
+  const xrf1 = bongkar ? xrfSebelumBongkar(p).length : p.xrf.length;
+  const done: Record<Tahap, boolean> = {
+    foto: !!p.foto,
+    berat: p.berat != null,
+    xrf: xrf1 >= XRF_POINTS[phase] && !(xrfJalan && !bongkarSetuju(p)),
+    bongkar: bongkarSetuju(p),
+    xrf2: xrfSetelahBongkar(p).length >= XRF_SETELAH_BONGKAR && !xrfJalan,
+    air: (bongkar ? airSetelahBongkar(p) : p.airs ?? []).length > 0,
+  };
+  const urutan: Tahap[] = bongkar ? ['foto', 'berat', 'xrf', 'bongkar', 'xrf2', 'air'] : ['foto', 'berat', 'xrf', 'air'];
+  // the water scale is optional for some items: the stages are complete once everything required is saved
+  const wajibSemua = bongkar || (phase === 'awal' && wajibAir(item.jenis));
+  const lengkap = urutan.every((t) => done[t] || (t === 'air' && !wajibSemua));
+  return { bongkar, xrf1, done, urutan, lengkap };
+}
 /**
  * Figma "Periksa emas pelanggan": the stage of the selected item on the left (camera + its controls), and on the
  * right the item with arrows to the other items and its four stages (Tersimpan / Sekarang / Belum). The stage
@@ -1607,10 +1810,13 @@ function TahapPeriksa({
   beratSub,
   xrf,
   air,
+  kaki,
 }: {
   tx: Transaction;
   item: Item;
   phase: Phase;
+  /** under the list of stages: what to do once the item is done */
+  kaki?: ReactNode;
   /** the XRF test of this item is running: its stage is not done yet, however many points are in */
   xrfJalan: boolean;
   onItem: (id: string) => void;
@@ -1622,18 +1828,7 @@ function TahapPeriksa({
 }) {
   const p = item[phase];
   const wajib = phase === 'awal' && wajibAir(item.jenis);
-  // jewellery, first check: XRF 1 → the customer agrees on the tablet to take it apart → XRF 2 → water scale
-  const bongkar = perluBongkar(item.jenis, phase);
-  const xrf1 = bongkar ? xrfSebelumBongkar(p).length : p.xrf.length;
-  const done: Record<Tahap, boolean> = {
-    foto: !!p.foto,
-    berat: p.berat != null,
-    xrf: xrf1 >= XRF_POINTS[phase] && !(xrfJalan && !bongkarSetuju(p)),
-    bongkar: bongkarSetuju(p),
-    xrf2: xrfSetelahBongkar(p).length >= XRF_SETELAH_BONGKAR && !xrfJalan,
-    air: (bongkar ? airSetelahBongkar(p) : p.airs ?? []).length > 0,
-  };
-  const urutan: Tahap[] = bongkar ? ['foto', 'berat', 'xrf', 'bongkar', 'xrf2', 'air'] : ['foto', 'berat', 'xrf', 'air'];
+  const { bongkar, xrf1, done, urutan } = tahapItem(item, phase, xrfJalan);
   const buka = urutan.find((t) => !done[t]) ?? 'air';
   const [tahap, setTahap] = useState<Tahap>(buka);
   const last = useRef<string | null>(null);
@@ -1711,14 +1906,16 @@ function TahapPeriksa({
               <button type="button" className={`${tahap === t ? 'now' : ''}${done[t] ? ' done' : ''}`} aria-current={tahap === t ? 'step' : undefined} onClick={() => setTahap(t)}>
                 <span className="cs-tahap-no">{i + 1}</span>
                 <span className="cs-tahap-nama">
-                  {label[t]}
+                  {bongkar && (t === 'xrf2' || t === 'air') ? (t === 'xrf2' ? 'Uji XRF 2' : 'Timbangan air') : label[t]}
                   {t === 'air' && !wajib && !bongkar && <small> (opsional)</small>}
+                  {bongkar && (t === 'xrf2' || t === 'air') && <small className="cs-tahap-sub">Setelah bongkar</small>}
                 </span>
                 <span className="cs-tahap-status">{done[t] ? 'Tersimpan' : tahap === t ? 'Sekarang' : 'Belum'}</span>
               </button>
             </li>
           ))}
         </ol>
+        {kaki && <div className="cs-tahap-kaki">{kaki}</div>}
       </div>
     </div>
   );
@@ -1904,80 +2101,81 @@ function NonEmas({ it, phase, run }: { it: Item; phase: Phase; run: (fn: () => P
   const [v, setV] = useState(String(it[phase].nonEmas));
   useEffect(() => setV(String(it[phase].nonEmas)), [it, phase]);
   return (
-    <input
-      className="in sm"
-      value={v}
-      onClick={(e) => e.stopPropagation()}
-      onChange={(e) => setV(e.target.value.replace(',', '.'))}
-      onBlur={() => {
-        if (Number(v) !== it[phase].nonEmas)
-          run(() => api(`/api/items/${it.id}`, { method: 'PATCH', body: { [phase === 'awal' ? 'awalNonEmas' : 'validasiNonEmas']: Number(v) || 0 } }));
-      }}
-    />
+    <span className="in-satuan">
+      <input
+        className="in sm"
+        inputMode="decimal"
+        value={v}
+        aria-label={`Berat non-emas barang ${it.no}`}
+        onClick={(e) => e.stopPropagation()}
+        onChange={(e) => setV(e.target.value.replace(',', '.'))}
+        onBlur={() => {
+          if (Number(v) !== it[phase].nonEmas)
+            run(() => api(`/api/items/${it.id}`, { method: 'PATCH', body: { [phase === 'awal' ? 'awalNonEmas' : 'validasiNonEmas']: Number(v) || 0 } }));
+        }}
+      />
+      <i>gr</i>
+    </span>
   );
 }
 
-/** Sub items of the selected item (1.a, 1.b …): name + weight, included in the item's weight. */
-function PartsEditor({ item, run }: { item: Item; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
-  const parts = item.parts ?? [];
+/** Weight of a sub item (1.a …) in the table: included in the item's weight, saved when the field is left. */
+function BeratSub({ it, pt, run }: { it: Item; pt: NonNullable<Item['parts']>[number]; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
+  const tampil = (b: number | null) => (b == null ? '' : String(b).replace('.', ','));
+  const [v, setV] = useState(tampil(pt.berat));
+  useEffect(() => setV(tampil(pt.berat)), [pt.berat]);
+  const angka = (t: string) => (t.trim() === '' ? null : Number(t.replace(',', '.')));
+  return (
+    <span className="in-satuan">
+      <input
+        className="in sm"
+        inputMode="decimal"
+        value={v}
+        aria-label={`Berat sub item ${pt.nama}`}
+        onClick={(e) => e.stopPropagation()}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={() => angka(v) !== pt.berat && run(() => api(`/api/items/${it.id}/parts/${pt.id}`, { method: 'PATCH', body: { berat: angka(v) } }))}
+      />
+      <i>gr</i>
+    </span>
+  );
+}
+
+/** "+ Sub item" on an item row: the new sub item (name + weight) as a row under it. */
+function SubBaru({ item, run, onClose, cek }: { item: Item; run: (fn: () => Promise<unknown>, ok?: string) => void; onClose: () => void; cek: boolean }) {
   const [nama, setNama] = useState('');
   const [berat, setBerat] = useState('');
-  const num = (v: string) => (v.trim() === '' ? null : Number(v.replace(',', '.')));
-  const total = parts.reduce((a, p) => a + (p.berat ?? 0), 0);
+  const no = subNo(item.no, (item.parts ?? []).length);
   return (
-    <div className="body parts-editor">
-      <div className="parts-head">
-        <b>
-          Sub item · item {item.no} {item.nama}
-        </b>
-        <span className="muted">
-          rincian bagian (mis. pengait), beratnya termasuk dalam berat item
-          {item.awal.berat != null && parts.length > 0 && ` · ${gram(total)} dari ${gram(item.awal.berat)}`}
-        </span>
-      </div>
-      {parts.map((p, i) => (
-        <div className="row part-row" key={p.id}>
-          <span className="part-no">{subNo(item.no, i)}</span>
-          <input
-            className="in"
-            defaultValue={p.nama}
-            aria-label="Nama sub item"
-            onBlur={(e) => e.target.value.trim() !== p.nama && run(() => api(`/api/items/${item.id}/parts/${p.id}`, { method: 'PATCH', body: { nama: e.target.value } }))}
-          />
-          <input
-            className="in"
-            style={{ width: 120 }}
-            inputMode="decimal"
-            placeholder="berat (g)"
-            defaultValue={p.berat ?? ''}
-            aria-label="Berat sub item"
-            onBlur={(e) => num(e.target.value) !== p.berat && run(() => api(`/api/items/${item.id}/parts/${p.id}`, { method: 'PATCH', body: { berat: num(e.target.value) } }))}
-          />
-          <button className="btn ghost sm" onClick={() => run(() => api(`/api/items/${item.id}/parts/${p.id}`, { method: 'DELETE' }), 'Sub item dihapus')}>
-            Hapus
+    <tr className="sub-item sub-baru">
+      <td>{no}</td>
+      <td colSpan={cek ? 10 : 12}>
+        <form
+          className="sub-baru-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!nama.trim()) return;
+            run(async () => {
+              await api(`/api/items/${item.id}/parts`, { body: { nama, berat: berat.trim() === '' ? null : Number(berat.replace(',', '.')) } });
+              onClose();
+            }, `Sub item ${no} ditambahkan`);
+          }}
+        >
+          <input className="in" autoFocus placeholder="Nama sub item, mis. Pengait" value={nama} onChange={(e) => setNama(e.target.value)} aria-label="Nama sub item" />
+          <span className="in-satuan">
+            <input className="in" inputMode="decimal" placeholder="Berat" value={berat} onChange={(e) => setBerat(e.target.value)} aria-label="Berat sub item" />
+            <i>gr</i>
+          </span>
+          <button className="btn sm" disabled={!nama.trim()}>
+            Simpan sub item
           </button>
-        </div>
-      ))}
-      <form
-        className="row part-row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!nama.trim()) return;
-          run(async () => {
-            await api(`/api/items/${item.id}/parts`, { body: { nama, berat: num(berat) } });
-            setNama('');
-            setBerat('');
-          }, `Sub item ${subNo(item.no, parts.length)} ditambahkan`);
-        }}
-      >
-        <span className="part-no">{subNo(item.no, parts.length)}</span>
-        <input className="in" placeholder="Nama sub item, mis. Pengait cincin" value={nama} onChange={(e) => setNama(e.target.value)} />
-        <input className="in" style={{ width: 120 }} inputMode="decimal" placeholder="berat (g)" value={berat} onChange={(e) => setBerat(e.target.value)} />
-        <button className="btn sm" disabled={!nama.trim()}>
-          + Sub item
-        </button>
-      </form>
-    </div>
+          <button type="button" className="btn ghost sm" onClick={onClose}>
+            Batal
+          </button>
+          <span className="muted">beratnya termasuk dalam berat barang {item.no}</span>
+        </form>
+      </td>
+    </tr>
   );
 }
 
