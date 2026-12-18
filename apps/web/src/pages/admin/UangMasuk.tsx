@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { rupiah, METODE_BAYAR_LABEL, type MetodeBayar } from '@rajaemas/shared';
 import { api, getToken } from '../../api';
-import { TopBar, useToast } from '../../components/ui';
+import { TopBar, useJudul, useToast } from '../../components/ui';
 import AdminLinks from './AdminLinks';
 
 interface Baris {
@@ -39,6 +39,7 @@ const lalu = (iso: string) => {
 };
 
 export default function UangMasuk() {
+  useJudul('Uang masuk · Raja Emas');
   const nav = useNavigate();
   const [me, setMe] = useState<{ staff: { nama: string; role: string } } | null>(null);
   const [status, setStatus] = useState<'menunggu' | 'selesai'>('menunggu');
@@ -60,7 +61,6 @@ export default function UangMasuk() {
   useEffect(() => {
     if (!getToken()) return void nav('/admin/login?next=/finance/masuk');
     api('/api/me').then(setMe, () => nav('/admin/login?next=/finance/masuk'));
-    document.title = 'Uang masuk · Raja Emas';
   }, []);
   useEffect(() => {
     void load();
@@ -85,7 +85,7 @@ export default function UangMasuk() {
 
   return (
     <>
-      <TopBar where={<b>Uang masuk</b>} right={<AdminLinks role={me?.staff.role ?? 'finance'} nama={me?.staff.nama} />} />
+      <TopBar where={<b>Uang masuk</b>} right={<AdminLinks role={me?.staff.role} nama={me?.staff.nama} />} />
       <div className="page um">
         <div className="page-title">
           <h1>Uang masuk · beli emas</h1>

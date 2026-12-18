@@ -700,3 +700,16 @@ export function CheckSlider({ pageKey, weighed, children }: { pageKey: string; w
     </div>
   );
 }
+
+/** Browser tab title while this page is open; back to the app name when leaving it (otherwise it stuck on the next page). */
+export function useJudul(judul: string) {
+  useEffect(() => {
+    document.title = judul;
+  }, [judul]);
+  useEffect(
+    () => () => {
+      document.title = 'Raja Emas Indonesia';
+    },
+    [],
+  );
+}

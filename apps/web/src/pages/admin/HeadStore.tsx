@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { finalPhase, identitas, rupiah, totalTx, type Transaction, type TxStatus } from '@rajaemas/shared';
 import { api, getToken } from '../../api';
-import { ItemTable, RekeningBadge, TopBar, namaCabang, useToast } from '../../components/ui';
+import { ItemTable, RekeningBadge, TopBar, namaCabang, useJudul, useToast } from '../../components/ui';
 import BranchSwitch from '../../components/BranchSwitch';
 import MeteraiInfo from '../../components/Meterai';
 import { SignaturePad } from '../../components/SignaturePad';
@@ -57,6 +57,7 @@ const TABS = [
 const Jenis = ({ beli, besar }: { beli: boolean; besar?: boolean }) => <span className={`hsv-jenis ${beli ? 'beli' : ''} ${besar ? 'besar' : ''}`}>{beli ? 'Beli' : 'Jual'}</span>;
 
 export default function HeadStore() {
+  useJudul('Validasi · Raja Emas');
   const nav = useNavigate();
   const [me, setMe] = useState<{ staff: { nama: string; role: string }; branch: { nama: string } } | null>(null);
   const [tab, setTab] = useState('perlu');
@@ -74,7 +75,6 @@ export default function HeadStore() {
       return;
     }
     api('/api/me').then(setMe, () => nav('/admin/login?next=/headstore'));
-    document.title = 'Validasi · Raja Emas';
   }, []);
   useEffect(() => {
     load();
@@ -90,7 +90,7 @@ export default function HeadStore() {
     <>
       <TopBar
         where={me && <BranchSwitch role={me.staff.role} nama={namaCabang(me.branch.nama)} />}
-        right={<AdminLinks role={me?.staff.role ?? 'headstore'} nama={me?.staff.nama} />}
+        right={<AdminLinks role={me?.staff.role} nama={me?.staff.nama} />}
       />
       <div className="page hsv">
         <div className="hsv-judul">

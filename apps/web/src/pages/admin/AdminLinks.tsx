@@ -20,6 +20,7 @@ const ITEMS = [
   { to: '/admin/pengaturan', label: 'Pengaturan', icon: 'settings', roles: ADMIN },
   { to: '/admin/profil', label: 'Profil', icon: 'person', roles: [...COUNTER, 'headstore', 'checker', 'finance'] },
 ];
+const NAMA_PERAN: Record<string, string> = { finance: 'Finance', headstore: 'Head Store', checker: 'Checker', admin: 'Admin cabang', superadmin: 'Admin pusat' };
 /** One-page roles: nothing to switch to, so no menu (the logout button stays). Every role has Riwayat now. */
 const NO_MENU: string[] = [];
 /** CS (Figma "CS monitoring"): the three pages as a floating pill bar at the bottom, icons from the design. */
@@ -86,12 +87,22 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
   }, [cs]);
   // Head Store and Finance (Figma "Headstore monitoring", "Finance monitoring"): the menu sits in the header as a row of pills, the name and a logout
   // button on the right; narrow screens keep the bottom menu.
-  const atas = peran === 'headstore' || peran === 'finance';
+  // Every role but CS (checker, admin, admin pusat too): the same header.
+  const atas = cs && peran !== 'cs';
   useLayoutEffect(() => {
     document.body.classList.toggle('hs-nav-atas', atas);
     return () => document.body.classList.remove('hs-nav-atas');
   }, [atas]);
-  const menuIsi = (NAV_BAWAH[peran] ?? CS_NAV).filter((i) => !i.roles || i.roles.includes(role ?? ''));
+  const menuIsi = (
+    NAV_BAWAH[peran] ??
+    (peran === 'cs' ? CS_NAV : ITEMS.filter((i) => i.roles.includes(peran)).map((i): NavBawah => ({ to: i.to, label: i.label, ms: i.icon, end: i.end })))
+  ).filter((i) => !i.roles || i.roles.includes(role ?? ''));
+  // Many pages (admin pusat): the pills get a row of their own in the header, the bottom menu on phones scrolls sideways.
+  const banyak = atas && menuIsi.length > 6;
+  useLayoutEffect(() => {
+    document.body.classList.toggle('hs-nav-banyak', banyak);
+    return () => document.body.classList.remove('hs-nav-banyak');
+  }, [banyak]);
   const keluar = () => {
     setToken(null);
     nav('/admin/login');
@@ -127,7 +138,7 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
     <>
       {atas ? (
         <span className="hs-akun">
-          <span className="hs-nama">{nama || (peran === 'finance' ? 'Finance' : 'Head Store')}</span>
+          <span className="hs-nama">{nama || NAMA_PERAN[peran] || 'Akun'}</span>
           <button type="button" className="hs-keluar" title="Keluar" aria-label="Keluar" onClick={keluar}>
             <img src="/figma-cs/keluar.svg" alt="" width={20} height={20} />
           </button>

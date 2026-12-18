@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { STATUS_LABEL, rupiah, type Revisi, type Transaction, type TxStatus } from '@rajaemas/shared';
 import { api, fmtDate, getToken, unduh } from '../../api';
-import { RekeningBadge, TopBar, useToast } from '../../components/ui';
+import { RekeningBadge, TopBar, useJudul, useToast } from '../../components/ui';
 import AdminLinks from './AdminLinks';
 import { SignaturePad } from '../../components/SignaturePad';
 import { bukaChat } from '../../components/Chat';
@@ -203,6 +203,7 @@ export default function Finance() {
   const [grupList, setGrupList] = useState<{ id: string; nama: string; jam: string | null; n_cabang: number }[]>([]);
   const [grupMilik, setGrupMilik] = useState('');
   const [grup, setGrup] = useState<string | null>(null);
+  const [gagal, setGagal] = useState<string | null>(null);
   const [status, setStatus] = useState('menunggu_pembayaran');
   const [branch, setBranch] = useState('');
   const [query, setQuery] = useState('');
@@ -226,6 +227,7 @@ export default function Finance() {
       .then((d) => {
         sejak.current = d.now;
         setData(d);
+        setGagal(null);
         if (!d.baru.length) return;
         const teks =
           d.baru.length === 1
@@ -236,7 +238,7 @@ export default function Finance() {
         if (bisaNotif && Notification.permission === 'granted' && document.visibilityState !== 'visible')
           new Notification('Transaksi siap dibayar', { body: teks, tag: 'finance-baru' });
       })
-      .catch((e) => showToast(e.message));
+      .catch((e) => (setGagal(e.message), showToast(e.message)));
 
   useEffect(() => {
     if (!getToken()) {
@@ -255,7 +257,8 @@ export default function Finance() {
     load();
     const t = setInterval(load, 15_000); // payouts change at the counters too
     return () => clearInterval(t);
-  }, [saringan]);
+    // grup null → '' (an account without a group) leaves `saringan` unchanged: without grup === null here the list never loaded
+  }, [saringan, grup === null]);
   // the first transaction of the list is open; another one once the open one leaves the list
   useEffect(() => {
     if (data && !data.rows.some((r) => r.id === sel)) setSel(data.rows[0]?.id ?? null);
@@ -264,9 +267,7 @@ export default function Finance() {
   const row = data?.rows.find((r) => r.id === sel) ?? null;
   const rs = data?.ringkasan ?? {};
   const perlu = rs.menunggu_pembayaran?.n ?? 0;
-  useEffect(() => {
-    document.title = `${perlu ? `(${perlu}) ` : ''}Finance · Raja Emas`;
-  }, [perlu]);
+  useJudul(`${perlu ? `(${perlu}) ` : ''}Finance · Raja Emas`);
   const grupNama = grupList.find((g) => g.id === grup)?.nama;
   const cabangPilihan = grup ? branches.filter((b) => b.grup_id === grup) : branches;
   const nFilter = (grup !== grupMilik ? 1 : 0) + (dari || sampai ? 1 : 0) + (demo ? 1 : 0);
@@ -274,7 +275,7 @@ export default function Finance() {
 
   return (
     <>
-      <TopBar where={<span>{data?.grup ? `Grup ${data.grup.nama}` : grupNama ? `Grup ${grupNama}` : 'Semua cabang'}</span>} right={<AdminLinks role={me?.staff.role ?? 'finance'} nama={me?.staff.nama} />} />
+      <TopBar where={<span>{data?.grup ? `Grup ${data.grup.nama}` : grupNama ? `Grup ${grupNama}` : 'Semua cabang'}</span>} right={<AdminLinks role={me?.staff.role} nama={me?.staff.nama} />} />
       <div className="page hsv fin2">
         <div className="hsv-judul">
           <h1>Pembayaran ke penjual</h1>
@@ -382,7 +383,7 @@ export default function Finance() {
             )}
             <div className="hsv-daftar">
               {!data ? (
-                <p className="hsv-kosong">Memuat…</p>
+                <p className="hsv-kosong">{gagal ?? 'Memuat…'}</p>
               ) : !data.rows.length ? (
                 <p className="hsv-kosong">{query || branch || oleh ? 'Tidak ada transaksi yang cocok.' : status === 'menunggu_pembayaran' ? 'Tidak ada yang perlu dibayar.' : 'Belum ada transaksi.'}</p>
               ) : (
@@ -418,7 +419,7 @@ export default function Finance() {
             {row ? (
               <Detail key={row.id} row={row} onDone={(m) => (showToast(m), load())} onError={showToast} />
             ) : (
-              <p className="hsv-kosong tengah">{data ? 'Pilih transaksi di daftar.' : 'Memuat…'}</p>
+              <p className="hsv-kosong tengah">{data ? 'Pilih transaksi di daftar.' : gagal ? '' : 'Memuat…'}</p>
             )}
           </section>
         </div>

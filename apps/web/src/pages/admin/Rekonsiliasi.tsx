@@ -6,7 +6,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { rupiah } from '@rajaemas/shared';
 import { api, fmtDate, getToken } from '../../api';
-import { TopBar, useToast } from '../../components/ui';
+import { TopBar, useJudul, useToast } from '../../components/ui';
 import AdminLinks from './AdminLinks';
 
 interface TxRingkas {
@@ -79,9 +79,7 @@ export default function Rekonsiliasi() {
   useEffect(() => {
     void load();
   }, [saringan]);
-  useEffect(() => {
-    document.title = 'Rekonsiliasi bank · Raja Emas';
-  }, []);
+  useJudul('Rekonsiliasi bank · Raja Emas');
 
   const act = async (fn: () => Promise<unknown>, msg?: string) => {
     setBusy(true);
@@ -99,7 +97,7 @@ export default function Rekonsiliasi() {
 
   return (
     <>
-      <TopBar where={<b>Rekonsiliasi bank</b>} right={<AdminLinks role={me?.staff.role ?? 'finance'} nama={me?.staff.nama} />} />
+      <TopBar where={<b>Rekonsiliasi bank</b>} right={<AdminLinks role={me?.staff.role} nama={me?.staff.nama} />} />
       <div className="page rk">
         <div className="page-title">
           <h1>Rekonsiliasi bank</h1>

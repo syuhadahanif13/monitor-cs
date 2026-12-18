@@ -671,6 +671,12 @@ table.items.riwayat td .btn { white-space: nowrap; }
   table.items.stackable.riwayat td[data-label="No"] { display: flex; }
   table.items.stackable.riwayat td.alasan { grid-column: 1 / -1; min-width: 0; }
   table.items.stackable.riwayat td[data-label="Nota"]:empty { display: none; }
+  /* stacked card: two equal columns that never push past the card; the item summary spans both */
+  table.items.stackable.riwayat tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  table.items.stackable.riwayat td { min-width: 0; overflow-wrap: anywhere; }
+  table.items.stackable.riwayat td[data-label="Ringkasan"] { grid-column: 1 / -1; }
+  table.items.stackable.riwayat .rw-ringkas { min-width: 0; }
+  table.items.stackable.riwayat .rw-ringkas-isi > b { max-width: none; white-space: normal; }
 }
 
 /* Daftar harga resmi (api-harga) di bar harga konsol */
@@ -3808,7 +3814,7 @@ html body .rw table.items.riwayat tbody tr:hover td { background: rgba(246, 246,
 .rw-hijau { color: #15803D; }
 .rw-rating { color: var(--text-primary); letter-spacing: 1px; white-space: nowrap; }
 .rw b { font-weight: 600; }
-.rw-status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 14px; }
+.rw-status { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; max-width: 150px; line-height: 18px; }
 .rw-status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
 .rw-status.ok { color: #15803D; }
 .rw-status.bad { color: var(--error-600); }
@@ -3997,7 +4003,7 @@ body.hs-nav-atas .profil-halaman .profil-form .in:disabled { background: #F5F5F5
 .hsv-foto-tunai img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 /* Riwayat: Ringkasan column (no. transaksi, item photo, name, kadar, price) */
-.rw-ringkas { display: flex; flex-direction: column; gap: 6px; min-width: 220px; }
+.rw-ringkas { display: flex; flex-direction: column; gap: 6px; min-width: 200px; }
 .rw-ringkas-no { font-size: 12px; line-height: 16px; color: var(--neutral-600); white-space: nowrap; }
 .rw-ringkas-item { display: flex; gap: 8px; align-items: center; }
 .rw-ringkas-foto { flex: none; width: 40px; height: 40px; padding: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--neutral-100, #f4f4f5); cursor: zoom-in; display: grid; place-items: center; }
@@ -4005,5 +4011,31 @@ body.hs-nav-atas .profil-halaman .profil-form .in:disabled { background: #F5F5F5
 .rw-ringkas-foto.kosong { cursor: default; color: var(--neutral-400, #a1a1aa); }
 .rw-ringkas-foto.kosong .ms { font-size: 20px; }
 .rw-ringkas-isi { min-width: 0; font-size: 13px; line-height: 18px; }
-.rw-ringkas-isi > b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.rw-ringkas-isi > b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
 .rw-ringkas-harga { color: var(--text-primary); font-weight: 600; }
+
+/* Admin pusat (12 pages): the pill menu on its own row under logo, branch and account, at every width */
+@media (min-width: 768px) {
+  html body.hs-nav-atas.hs-nav-banyak .topbar.topbar { padding: 12px 40px 10px !important; }
+  html body.hs-nav-atas.hs-nav-banyak .topbar.topbar .topnav-slot { position: static; transform: none; order: 10; flex: 1 1 100%; justify-content: flex-start; }
+  html body.hs-nav-atas.hs-nav-banyak .topbar.topbar .where { max-width: none; }
+}
+/* … and on phones the bottom menu scrolls sideways instead of squeezing 12 items */
+@media (max-width: 767px) {
+  html body.hs-nav-atas.hs-nav-banyak .cs-nav:not(.lipat) { justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+  html body.hs-nav-atas.hs-nav-banyak .cs-nav:not(.lipat)::-webkit-scrollbar { display: none; }
+  html body.hs-nav-atas.hs-nav-banyak .cs-nav:not(.lipat) .cs-nav-item { flex: none; min-width: 64px; padding: 0 6px; }
+}
+
+/* CS header on phones: logo, branch and name stay on one row (the name dropped under the logo at 375 px) */
+@media (max-width: 480px) {
+  html body.cs-nav-bawah:not(.hs-nav-atas) .topbar.topbar { flex-wrap: nowrap; gap: 8px; }
+  html body.cs-nav-bawah:not(.hs-nav-atas) .topbar.topbar .brand { flex: none; }
+  html body.cs-nav-bawah:not(.hs-nav-atas) .topbar.topbar .where { min-width: 0; flex: 0 1 auto; margin-left: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
+  html body.cs-nav-bawah:not(.hs-nav-atas) .topbar.topbar .who { margin-left: 4px; min-width: 0; }
+  html body.cs-nav-bawah:not(.hs-nav-atas) .cs-akun > summary { max-width: 96px; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+}
+@media (max-width: 480px) {
+  html body.cs-nav-bawah:not(.hs-nav-atas) .topbar .where-counter { flex: none; }
+  html body.cs-nav-bawah:not(.hs-nav-atas) .topbar.topbar .where:has(.where-counter) ~ .who .cs-akun > summary { max-width: 64px; }
+}

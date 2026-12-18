@@ -18,7 +18,8 @@ export const peranTerakhir = () => localStorage.getItem('re_peran');
  * Roles in the main layout (Figma "CS monitoring"): light header with the gold logo, the name opening the account
  * menu, and the pages as a floating pill menu at the bottom. Other staff roles keep the dark header with text links.
  */
-export const GAYA_UTAMA = ['cs', 'headstore', 'finance'];
+// Every staff role uses the main (Figma) header now; CS keeps its own account menu, the others the pill menu.
+export const GAYA_UTAMA = ['cs', 'headstore', 'finance', 'checker', 'admin', 'superadmin'];
 export const gayaUtama = (role: string | null | undefined) => GAYA_UTAMA.includes(role ?? '');
 export const ingatPeran = (role: string | undefined) => {
   if (role) localStorage.setItem('re_peran', role);
