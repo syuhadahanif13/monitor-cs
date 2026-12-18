@@ -135,7 +135,9 @@ test('Beli brand lain + alasan tidak jadi sampai ke API CRM', { skip: TEST_DATAB
   const setuju = await display('approve', { setuju: true, metode: 'tunai', pernyataan: true, signature: ttd });
   assert.equal(setuju.status, 200, JSON.stringify(setuju.body));
   const total = 46_166_800 + 12_500_000 + 1_100_000;
-  assert.equal((await call(cs, 'POST', `/api/tx/${a}/paid`, { metode: 'tunai' })).status, 200);
+  assert.match((await call(cs, 'POST', `/api/tx/${a}/paid`, { metode: 'tunai' })).body.error, /Foto uang tunai/, 'tunai: foto uang wajib');
+  assert.equal((await call(cs, 'POST', `/api/tx/${a}/paid`, { metode: 'tunai', bukti: ttd })).status, 200);
+  assert.ok((await call(hs, 'GET', `/api/headstore/tx/${a}`)).body.paidProofUrl, 'foto uang tunai tampil di Head Store');
   assert.match((await call(cs, 'POST', `/api/tx/${a}/cancel`, { alasanKode: 'berubah_pikiran' })).body.error, /diverifikasi Head Store \/ Finance/, 'menunggu verifikasi: tidak bisa dibatalkan');
 
   // ---- beli: Finance memastikan uang sudah masuk sebelum logam mulia diserahkan ----
@@ -166,14 +168,14 @@ test('Beli brand lain + alasan tidak jadi sampai ke API CRM', { skip: TEST_DATAB
   assert.equal(tx.masuk.ditolak.alasan, 'Uang tunai belum disetor ke kasir');
   assert.deepEqual(tx.pembayaran, { metode: 'tunai' });
   assert.equal((await call(admin, 'POST', `/api/finance/masuk/${a}/verifikasi`)).status, 400, 'tidak sedang menunggu');
-  assert.equal((await call(cs, 'POST', `/api/tx/${a}/paid`, { metode: 'tunai', diterima: total + 50_000 })).status, 200, 'dicatat ulang');
+  assert.equal((await call(cs, 'POST', `/api/tx/${a}/paid`, { metode: 'tunai', diterima: total + 50_000, bukti: ttd })).status, 200, 'dicatat ulang');
   assert.equal((await call(admin, 'POST', `/api/finance/masuk/${a}/verifikasi`)).status, 400, 'dicatat ulang: validasi Head Store lagi');
   // Head Store sends it back to the CS: the record is dropped with the reason
   assert.equal((await call(hs, 'POST', `/api/headstore/tx/${a}/beli-kembalikan`, { ke: 'cs', alasan: 'Uang diterima tertulis salah' })).status, 200);
   tx = (await call(cs, 'GET', `/api/tx/${a}`)).body;
   assert.equal(tx.masuk.diajukanAt, null);
   assert.match(tx.masuk.ditolak.oleh, /Head Store/);
-  assert.equal((await call(cs, 'POST', `/api/tx/${a}/paid`, { metode: 'tunai', diterima: total + 50_000 })).status, 200, 'dicatat ulang lagi');
+  assert.equal((await call(cs, 'POST', `/api/tx/${a}/paid`, { metode: 'tunai', diterima: total + 50_000, bukti: ttd })).status, 200, 'dicatat ulang lagi');
   assert.equal((await call(hs, 'POST', `/api/headstore/tx/${a}/validasi`, {})).status, 200);
   assert.equal((await call(admin, 'POST', `/api/finance/masuk/${a}/verifikasi`)).status, 200);
   assert.equal((await call(hs, 'POST', `/api/headstore/tx/${a}/beli-kembalikan`, { ke: 'headstore', alasan: 'terlambat' })).status, 400, 'sudah diverifikasi Finance');

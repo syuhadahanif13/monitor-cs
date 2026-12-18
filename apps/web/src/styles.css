@@ -3991,3 +3991,19 @@ body.hs-nav-atas .profil-halaman .profil-form .in:disabled { background: #F5F5F5
   html body.hs-nav-atas .cs-nav:not(.lipat) { left: 8px; right: 8px; width: auto; transform: none; justify-content: space-between; }
   html body.hs-nav-atas .cs-nav:not(.lipat) .cs-nav-item { flex: 1 1 0; min-width: 0; padding: 0 2px; font-size: 11px; white-space: nowrap; }
 }
+
+/* Head Store: the CS's photo of the cash a buyer paid (beli emas, tunai) */
+.hsv-foto-tunai { display: block; align-self: flex-end; width: 120px; height: 80px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line, #e5e5e5); }
+.hsv-foto-tunai img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* Riwayat: Ringkasan column (no. transaksi, item photo, name, kadar, price) */
+.rw-ringkas { display: flex; flex-direction: column; gap: 6px; min-width: 220px; }
+.rw-ringkas-no { font-size: 12px; line-height: 16px; color: var(--neutral-600); white-space: nowrap; }
+.rw-ringkas-item { display: flex; gap: 8px; align-items: center; }
+.rw-ringkas-foto { flex: none; width: 40px; height: 40px; padding: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--neutral-100, #f4f4f5); cursor: zoom-in; display: grid; place-items: center; }
+.rw-ringkas-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rw-ringkas-foto.kosong { cursor: default; color: var(--neutral-400, #a1a1aa); }
+.rw-ringkas-foto.kosong .ms { font-size: 20px; }
+.rw-ringkas-isi { min-width: 0; font-size: 13px; line-height: 18px; }
+.rw-ringkas-isi > b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.rw-ringkas-harga { color: var(--text-primary); font-weight: 600; }

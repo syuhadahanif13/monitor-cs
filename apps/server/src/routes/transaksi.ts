@@ -15,12 +15,16 @@ import {
   simBerNik,
   type IdJenis,
   teksPembatalan,
+  finalPhase,
+  hargaItem,
+  karat,
+  nilaiPhase,
 } from '@rajaemas/shared';
 import { cleanAgama, cleanDob, readIdDoc, readKtp } from '../ktp.ts';
 import { IdvError, idvEnabled, verifyIdentity } from '../idv.ts';
 import { audit, one, q } from '../db.ts';
 import { reportSlug, type StaffSession } from '../auth.ts';
-import { loadTx, notaUrlOf, hasilUrlOf } from '../txview.ts';
+import { loadTx, loadTxMany, notaUrlOf, hasilUrlOf } from '../txview.ts';
 import { fileUrl, saveFile, readStored, kompres } from '../storage.ts';
 import { latestFrame, publishTx, sendTx, sendScaleRoi, sendAirRoi, publishUnassigned, setPreview } from '../realtime.ts';
 import { prepareFrame, stopWeighing } from '../scale.ts';
@@ -588,8 +592,30 @@ export async function transaksiRoutes(app: FastifyInstance) {
         ORDER BY t.created_at DESC LIMIT 100`,
       [cabang, cari, sebelum, status, f.status === 'tidak_berlaku', petugas, jenis, tgl(f.dari), tgl(f.sampai), cariHp],
     );
+    // Ringkasan: per item its name, fineness, price (as on the nota) and tray photo; LM bars for beli emas.
+    const ringkasan = new Map(
+      (await loadTxMany(rows.map((r) => r.id))).map((tx) => [
+        tx.id,
+        tx.jenis === 'beli'
+          ? (tx.beli ?? []).map((b) => ({ no: b.no, nama: b.nama, sub: b.serial ?? b.jenis, kadar: null, kelas: null, harga: b.harga, foto: null }))
+          : tx.items.map((it) => {
+              const p = finalPhase(it);
+              const k = kadarAcuan(p);
+              return {
+                no: it.no,
+                nama: it.nama,
+                sub: it.produkLm ?? it.jenis,
+                kadar: k,
+                kelas: k == null ? null : (hargaItem(tx, it, p).kelas ?? `${karat(k)}K`),
+                harga: tx.jenis === 'cek' ? null : nilaiPhase(tx, it, p),
+                foto: p.foto ?? it.awal.foto ?? null,
+              };
+            }),
+      ]),
+    );
     return rows.map(({ docs, xrf, google_review_bukti_path, ...r }) => ({
       ...r,
+      ringkasan: ringkasan.get(r.id) ?? [],
       googleReviewBuktiUrl: fileUrl(google_review_bukti_path),
       total: r.total == null ? null : Number(r.total),
       notaUrl: notaUrlOf(r.id, r.status),
@@ -721,9 +747,11 @@ export async function transaksiRoutes(app: FastifyInstance) {
     if (t.status !== 'menunggu_pembayaran') throw bad('Transaksi belum siap dibayar');
     const { bukti, metode, diterima } = (req.body ?? {}) as { bukti?: string; metode?: MetodeBayar; diterima?: number };
     if (t.jenis === 'beli') {
-      // The customer pays Raja Emas: cash at the counter, or a transfer (proof required).
+      // The customer pays Raja Emas: cash at the counter (photo of the cash received) or a transfer (proof); both
+      // required, so the Head Store and Finance see what came in.
       if (metode !== 'tunai' && metode !== 'transfer') throw bad('Pilih metode pembayaran');
       if (metode === 'transfer' && !bukti) throw bad('Unggah bukti transfer dari pembeli');
+      if (metode === 'tunai' && !bukti && !t.demo) throw bad('Foto uang tunai yang diterima dari pembeli');
       const total = Number(t.total);
       let uang: number | null = null;
       if (metode === 'tunai' && diterima != null && diterima !== ('' as any)) {

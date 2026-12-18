@@ -275,6 +275,11 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
                   <div className="hsv-label">Dibayar tunai di counter</div>
                   <b>Uang tunai diterima CS</b>
                   {tx.masuk?.diajukanOleh && <div className="hsv-label">{tx.masuk.diajukanOleh}</div>}
+                  {tx.paidProofUrl && (
+                    <a className="hsv-foto-tunai" href={tx.paidProofUrl} target="_blank" rel="noreferrer" title="Buka foto uang tunai">
+                      <img src={tx.paidProofUrl} alt="Foto uang tunai dari CS" />
+                    </a>
+                  )}
                 </>
               ) : (
                 (tx.rekeningBeli ?? []).map((r) => (
@@ -312,7 +317,7 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
           {tx.idv?.result === 'override' && <Cek title={tx.idv.alasan}>Tanpa verifikasi Dukcapil</Cek>}
           {!beli && tx.bank?.validasi && (tx.bank.validasi.status === 'cocok' ? <Cek ok>Rekening cocok dengan KTP</Cek> : <Cek title={tx.bank.validasi.alasan ?? ''}>Rekening belum dicek</Cek>)}
           {tx.documents.some((d) => d.meterai?.status === 'selesai') && <Cek ok>Surat bermeterai</Cek>}
-          {beli && !tunai && (tx.paidProofUrl ? <Cek ok>Bukti transfer diunggah CS</Cek> : <Cek>Tanpa bukti transfer</Cek>)}
+          {beli && (tx.paidProofUrl ? <Cek ok>{tunai ? 'Foto uang tunai diunggah CS' : 'Bukti transfer diunggah CS'}</Cek> : <Cek>{tunai ? 'Tanpa foto uang tunai' : 'Tanpa bukti transfer'}</Cek>)}
           {!beli && (tx.ttdCs ? <Cek ok>Nota ditandatangani CS</Cek> : !tx.demo && perlu && <Cek>CS belum tanda tangan</Cek>)}
         </div>
 

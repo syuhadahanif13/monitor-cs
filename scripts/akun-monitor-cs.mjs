@@ -97,8 +97,9 @@ const buka = async () => {
 };
 let db = await buka();
 const { rows: akun } = await db.query(
-  `SELECT s.id, s.role, s.nama, s.jabatan, s.nip, s.username, s.pin_hash, s.crm_cs_id, b.kode, b.nama AS cabang
-     FROM staff s JOIN branches b ON b.id = s.branch_id
+  `SELECT s.id, s.role, s.nama, s.jabatan, s.nip, s.username, s.pin_hash, s.crm_cs_id, b.kode, b.nama AS cabang,
+          CASE WHEN s.role = 'finance' THEN coalesce(g.nama, 'pusat (belum ada grup)') END AS grup
+     FROM staff s JOIN branches b ON b.id = s.branch_id LEFT JOIN finance_grup g ON g.id = s.finance_grup_id
     WHERE s.active AND NOT s.demo AND s.role IN ('cs', 'headstore', 'finance', 'checker', 'superadmin')
     ORDER BY b.kode, s.role DESC, s.nama, s.username`,
 );

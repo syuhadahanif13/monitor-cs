@@ -253,6 +253,8 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
   const [diterima, setDiterima] = useState('');
   const [bukti, setBukti] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [foto, setFoto] = useState<string | null>(null);
+  const fotoRef = useRef<HTMLInputElement>(null);
   const uang = Number(diterima.replace(/\D/g, '')) || 0;
 
   return (
@@ -300,7 +302,7 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                 </p>
                 {tx.paidProofUrl && (
                   <a href={tx.paidProofUrl} target="_blank" rel="noreferrer">
-                    Lihat bukti transfer
+                    {tx.pembayaran?.metode === 'tunai' ? 'Lihat foto uang tunai' : 'Lihat bukti transfer'}
                   </a>
                 )}
               </div>
@@ -348,6 +350,40 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                       {uang < total ? `Kurang ${rupiah(total - uang)}` : `Kembalian ${rupiah(uang - total)}`}
                     </div>
                   )}
+                  <label className="f">Foto uang tunai yang diterima{tx.demo ? ' (opsional di demo)' : ' (wajib)'}</label>
+                  <div
+                    className="panel"
+                    style={{ minHeight: 110, cursor: 'pointer', background: '#fffaf0', color: 'var(--ink)', border: '2px dashed var(--gold)' }}
+                    onClick={() => fotoRef.current?.click()}
+                  >
+                    {foto ? (
+                      <img src={foto} alt="Foto uang tunai" style={{ objectFit: 'contain' }} />
+                    ) : (
+                      <div style={{ textAlign: 'center' }}>
+                        <span className="ms" aria-hidden style={{ fontSize: 30 }}>
+                          photo_camera
+                        </span>
+                        <div>
+                          <b>Foto uang tunai di meja counter</b>
+                        </div>
+                        <div className="muted" style={{ fontSize: 12 }}>
+                          Lembaran tersusun dan terlihat jelas · tampil di Head Store dan Finance
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  <input
+                    ref={fotoRef}
+                    type="file"
+                    accept="image/jpeg,image/png"
+                    capture="environment"
+                    hidden
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (f) setFoto(await fileToDataUrl(f));
+                      e.target.value = '';
+                    }}
+                  />
                 </>
               ) : (
                 <>
@@ -382,10 +418,10 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
               <button
                 className="btn gold"
                 style={{ marginTop: 12 }}
-                disabled={(metode === 'transfer' && !bukti) || (metode === 'tunai' && uang > 0 && uang < total)}
+                disabled={(metode === 'transfer' && !bukti) || (metode === 'tunai' && ((uang > 0 && uang < total) || (!foto && !tx.demo)))}
                 onClick={() =>
                   run(
-                    () => api(`/api/tx/${tx.id}/paid`, { body: { metode, bukti: metode === 'transfer' ? bukti : undefined, diterima: metode === 'tunai' && uang ? uang : undefined } }),
+                    () => api(`/api/tx/${tx.id}/paid`, { body: { metode, bukti: (metode === 'transfer' ? bukti : foto) ?? undefined, diterima: metode === 'tunai' && uang ? uang : undefined } }),
                     'Pembayaran dicatat — menunggu validasi Head Store dan Finance',
                   )
                 }

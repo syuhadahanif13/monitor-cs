@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import AdminLinks from './AdminLinks';
-import { GOOGLE_REVIEW_LABEL, JENIS_TX_LABEL, STATUS_LABEL, hasNota, rupiah, stepLabel, teksPembatalan, type GoogleReview, type TxJenis, type TxStatus } from '@rajaemas/shared';
+import { GOOGLE_REVIEW_LABEL, JENIS_TX_LABEL, STATUS_LABEL, hasNota, persen, rupiah, stepLabel, teksPembatalan, type GoogleReview, type TxJenis, type TxStatus } from '@rajaemas/shared';
 import { api, getToken } from '../../api';
 import BranchSwitch from '../../components/BranchSwitch';
 import { FotoBesar, TopBar } from '../../components/ui';
@@ -39,6 +39,59 @@ interface Row {
   googleReviewBuktiUrl?: string | null;
   documents: { kind: string; no: string; url: string }[];
   xrf: { no: number; nama: string; url: string }[];
+  /** items (or LM bars for beli emas) with fineness, price and tray photo */
+  ringkasan: RingkasItem[];
+}
+interface RingkasItem {
+  no: number;
+  nama: string;
+  sub: string | null;
+  kadar: number | null;
+  kelas: string | null;
+  harga: number | null;
+  foto: string | null;
+}
+
+/** Ringkasan column: transaction number, then each item with photo, name, fineness and price; long lists fold. */
+function Ringkasan({ r }: { r: Row }) {
+  const [buka, setBuka] = useState(false);
+  const [besar, setBesar] = useState<string | null>(null);
+  const [rusak, setRusak] = useState<Set<string>>(new Set()); // photo file missing in storage: show the empty slot
+  const tampil = buka ? r.ringkasan : r.ringkasan.slice(0, 2);
+  return (
+    <div className="rw-ringkas">
+      <div className="rw-ringkas-no">{r.no}</div>
+      {!r.ringkasan.length && <span className="rw-abu">Belum ada item</span>}
+      {tampil.map((it) => (
+        <div key={it.no} className="rw-ringkas-item">
+          {it.foto && !rusak.has(it.foto) ? (
+            <button type="button" className="rw-ringkas-foto" onClick={() => setBesar(it.foto)} title="Perbesar foto">
+              <img src={it.foto} alt={`Foto ${it.nama}`} loading="lazy" onError={() => setRusak((x) => new Set(x).add(it.foto!))} />
+            </button>
+          ) : (
+            <span className="rw-ringkas-foto kosong" aria-hidden>
+              <span className="ms">{r.jenis === 'beli' ? 'redeem' : 'no_photography'}</span>
+            </span>
+          )}
+          <div className="rw-ringkas-isi">
+            <b>
+              {it.no}. {it.nama}
+            </b>
+            <div className="rw-kecil">
+              {it.kadar != null ? `${persen(it.kadar)}${it.kelas ? ` · ${it.kelas}` : ''}` : (it.sub ?? '–')}
+              {it.harga != null && r.status !== 'batal' ? <> · <b className="rw-ringkas-harga">{rupiah(it.harga)}</b></> : null}
+            </div>
+          </div>
+        </div>
+      ))}
+      {r.ringkasan.length > 2 && (
+        <button type="button" className="link-btn rw-kecil" onClick={() => setBuka(!buka)}>
+          {buka ? 'Tutup' : `+${r.ringkasan.length - 2} item lainnya`}
+        </button>
+      )}
+      {besar && <FotoBesar src={besar} alt="Foto item" onClose={() => setBesar(null)} />}
+    </div>
+  );
 }
 
 const OLEH: Record<string, string> = { pelanggan: 'Pelanggan', petugas: 'Petugas', head_store: 'Head Store' };
@@ -334,6 +387,7 @@ export default function Riwayat() {
                 <th>No. transaksi</th>
                 {lintas && <th>Cabang</th>}
                 <th>Pelanggan</th>
+                <th>Ringkasan</th>
                 <th>Petugas</th>
                 <th>Status</th>
                 <th>Alasan tidak jadi</th>
@@ -361,6 +415,9 @@ export default function Riwayat() {
                     {lintas && <td data-label="Cabang">{r.branch.replace(/^RAJA EMAS\s*-\s*/i, '')}</td>}
                     <td data-label="Pelanggan" className="m-title">
                       <b>{r.nama}</b>
+                    </td>
+                    <td data-label="Ringkasan">
+                      <Ringkasan r={r} />
                     </td>
                     <td data-label="Petugas" className="rw-abu">{r.staff}</td>
                     <td data-label="Status">

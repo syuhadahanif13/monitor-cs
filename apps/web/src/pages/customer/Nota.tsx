@@ -364,7 +364,7 @@ function NotaBeli({ tx }: { tx: Transaction }) {
             ? ` Pembeli telah menerima logam mulia dengan nomor seri di atas dan menandatangani serah terima pada ${new Date(tx.receivedAt).toLocaleString('id-ID')}.`
             : ''}
         </p>
-        {tx.paidProofUrl && (
+        {tx.paidProofUrl && tx.pembayaran?.metode !== 'tunai' && (
           <div style={{ margin: '16px 0' }}>
             <div className="eyebrow">Bukti transfer</div>
             {tx.paidProofUrl.endsWith('.pdf') ? (

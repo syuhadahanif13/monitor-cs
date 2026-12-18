@@ -136,7 +136,7 @@ export default function UangMasuk() {
                 <article key={r.id} className="card um-card">
                   <div className="um-bukti">
                     {r.buktiUrl ? (
-                      <a href={r.buktiUrl} target="_blank" rel="noreferrer" title="Buka bukti transfer">
+                      <a href={r.buktiUrl} target="_blank" rel="noreferrer" title={metode === 'tunai' ? 'Buka foto uang tunai' : 'Buka bukti transfer'}>
                         {pdf ? (
                           <span className="um-pdf">
                             <span className="ms" aria-hidden>
@@ -145,7 +145,7 @@ export default function UangMasuk() {
                             Bukti transfer (PDF)
                           </span>
                         ) : (
-                          <img src={r.buktiUrl} alt={`Bukti transfer ${r.no}`} />
+                          <img src={r.buktiUrl} alt={`${metode === 'tunai' ? 'Foto uang tunai' : 'Bukti transfer'} ${r.no}`} />
                         )}
                       </a>
                     ) : (
