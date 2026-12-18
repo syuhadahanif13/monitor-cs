@@ -169,6 +169,24 @@ const fileToDataUrl = (f: File) =>
     r.readAsDataURL(f);
   });
 
+/**
+ * A pasted image (screenshot of the banking app, Ctrl+V / Cmd+V) as an upload. The server takes JPG and PNG, so
+ * other image types (WebP, GIF, …) are redrawn as PNG.
+ */
+async function gambarTempel(f: File): Promise<{ url: string; nama: string; ukuran: number }> {
+  const jam = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).replace(/\D/g, '');
+  if (f.type === 'image/png' || f.type === 'image/jpeg') {
+    return { url: await fileToDataUrl(f), nama: `tempel-${jam}.${f.type === 'image/png' ? 'png' : 'jpg'}`, ukuran: f.size };
+  }
+  const bmp = await createImageBitmap(f);
+  const c = document.createElement('canvas');
+  c.width = bmp.width;
+  c.height = bmp.height;
+  c.getContext('2d')!.drawImage(bmp, 0, 0);
+  const url = c.toDataURL('image/png');
+  return { url, nama: `tempel-${jam}.png`, ukuran: Math.round((url.length - 22) * 0.75) };
+}
+
 interface Saring {
   grup: string;
   tgl: 'tx' | 'bayar';
@@ -625,6 +643,19 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
             ? ['bad', STATUS_LABEL.batal]
             : ['', STATUS_LABEL[row.status]];
   const pdf = (u: string) => /\.pdf(\?|$)/i.test(u) || u.startsWith('data:application/pdf');
+  // Paste the transfer proof straight from the clipboard (Ctrl+V / Cmd+V) anywhere on the page while it is still
+  // to be paid; text pastes (into the reason box, the search) are left alone.
+  useEffect(() => {
+    if (!perlu || terkunci) return;
+    const tempel = (e: ClipboardEvent) => {
+      const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith('image/'));
+      if (!f) return;
+      e.preventDefault();
+      gambarTempel(f).then(setBukti, () => onError('Gambar dari clipboard tidak bisa dibaca — simpan dulu sebagai file, lalu unggah'));
+    };
+    window.addEventListener('paste', tempel);
+    return () => window.removeEventListener('paste', tempel);
+  }, [perlu, terkunci, row.id]);
 
   const ttdPusat = (
     <div className="fin2-blok">
@@ -781,7 +812,7 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
                     upload
                   </span>
                   <b>{cash ? 'Unggah foto serah terima' : 'Unggah bukti pembayaran'}</b>
-                  <span>JPG, PNG, atau PDF</span>
+                  <span>JPG, PNG, atau PDF · atau tempel gambar ({/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'}+V)</span>
                 </button>
               )}
               <input
