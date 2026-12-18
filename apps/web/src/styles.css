@@ -674,9 +674,6 @@ table.items.riwayat td .btn { white-space: nowrap; }
   /* stacked card: two equal columns that never push past the card; the item summary spans both */
   table.items.stackable.riwayat tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   table.items.stackable.riwayat td { min-width: 0; overflow-wrap: anywhere; }
-  table.items.stackable.riwayat td[data-label="Ringkasan"] { grid-column: 1 / -1; }
-  table.items.stackable.riwayat .rw-ringkas { min-width: 0; }
-  table.items.stackable.riwayat .rw-ringkas-isi > b { max-width: none; white-space: normal; }
 }
 
 /* Daftar harga resmi (api-harga) di bar harga konsol */
@@ -4003,16 +4000,15 @@ body.hs-nav-atas .profil-halaman .profil-form .in:disabled { background: #F5F5F5
 .hsv-foto-tunai img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 /* Riwayat: Ringkasan column (no. transaksi, item photo, name, kadar, price) */
-.rw-ringkas { display: flex; flex-direction: column; gap: 6px; min-width: 200px; }
-.rw-ringkas-no { font-size: 12px; line-height: 16px; color: var(--neutral-600); white-space: nowrap; }
-.rw-ringkas-item { display: flex; gap: 8px; align-items: center; }
-.rw-ringkas-foto { flex: none; width: 40px; height: 40px; padding: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--neutral-100, #f4f4f5); cursor: zoom-in; display: grid; place-items: center; }
+.cs-dialog-kotak.rw-ringkas { width: min(520px, 100%); gap: 12px; }
+.rw-ringkas-item { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.rw-ringkas-foto { flex: none; width: 56px; height: 56px; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--neutral-100, #f4f4f5); cursor: zoom-in; display: grid; place-items: center; }
 .rw-ringkas-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .rw-ringkas-foto.kosong { cursor: default; color: var(--neutral-400, #a1a1aa); }
-.rw-ringkas-foto.kosong .ms { font-size: 20px; }
-.rw-ringkas-isi { min-width: 0; font-size: 13px; line-height: 18px; }
-.rw-ringkas-isi > b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
-.rw-ringkas-harga { color: var(--text-primary); font-weight: 600; }
+.rw-ringkas-foto.kosong .ms { font-size: 24px; }
+.rw-ringkas-isi { flex: 1; min-width: 0; font-size: 14px; line-height: 20px; }
+.rw-ringkas-isi > b { display: block; overflow-wrap: anywhere; }
+.rw-ringkas-harga { flex: none; font-size: 14px; color: var(--text-primary); font-weight: 600; white-space: nowrap; }
 
 /* Admin pusat (12 pages): the pill menu on its own row under logo, branch and account, at every width */
 @media (min-width: 768px) {

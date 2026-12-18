@@ -52,45 +52,54 @@ interface RingkasItem {
   foto: string | null;
 }
 
-/** Ringkasan column: transaction number, then each item with photo, name, fineness and price; long lists fold. */
-function Ringkasan({ r }: { r: Row }) {
-  const [buka, setBuka] = useState(false);
+/** Ringkasan dialog (from the Lihat menu): transaction number, then each item with photo, name, fineness and price. */
+function RingkasanDialog({ r, onClose }: { r: Row; onClose: () => void }) {
   const [besar, setBesar] = useState<string | null>(null);
   const [rusak, setRusak] = useState<Set<string>>(new Set()); // photo file missing in storage: show the empty slot
-  const tampil = buka ? r.ringkasan : r.ringkasan.slice(0, 2);
-  return (
-    <div className="rw-ringkas">
-      <div className="rw-ringkas-no">{r.no}</div>
-      {!r.ringkasan.length && <span className="rw-abu">Belum ada item</span>}
-      {tampil.map((it) => (
-        <div key={it.no} className="rw-ringkas-item">
-          {it.foto && !rusak.has(it.foto) ? (
-            <button type="button" className="rw-ringkas-foto" onClick={() => setBesar(it.foto)} title="Perbesar foto">
-              <img src={it.foto} alt={`Foto ${it.nama}`} loading="lazy" onError={() => setRusak((x) => new Set(x).add(it.foto!))} />
-            </button>
-          ) : (
-            <span className="rw-ringkas-foto kosong" aria-hidden>
-              <span className="ms">{r.jenis === 'beli' ? 'redeem' : 'no_photography'}</span>
-            </span>
-          )}
-          <div className="rw-ringkas-isi">
-            <b>
-              {it.no}. {it.nama}
-            </b>
-            <div className="rw-kecil">
-              {it.kadar != null ? `${persen(it.kadar)}${it.kelas ? ` · ${it.kelas}` : ''}` : (it.sub ?? '–')}
-              {it.harga != null && r.status !== 'batal' ? <> · <b className="rw-ringkas-harga">{rupiah(it.harga)}</b></> : null}
-            </div>
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && !besar && onClose();
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [besar]);
+  return createPortal(
+    <div className="pair-overlay cs-dialog" role="dialog" aria-modal="true" aria-label={`Ringkasan ${r.no}`} onClick={onClose}>
+      <div className="cs-dialog-kotak rw-ringkas" onClick={(e) => e.stopPropagation()}>
+        <div className="cs-dialog-kepala">
+          <div>
+            <h2>Ringkasan</h2>
+            <p>
+              {r.no} · {JENIS_TX_LABEL[r.jenis] ?? r.jenis} · {r.nama}
+            </p>
           </div>
+          <button type="button" className="cs-tutup" aria-label="Tutup" onClick={onClose}>
+            <img src="/figma-cs/tutup.svg" alt="" width={20} height={20} />
+          </button>
         </div>
-      ))}
-      {r.ringkasan.length > 2 && (
-        <button type="button" className="link-btn rw-kecil" onClick={() => setBuka(!buka)}>
-          {buka ? 'Tutup' : `+${r.ringkasan.length - 2} item lainnya`}
-        </button>
-      )}
-      {besar && <FotoBesar src={besar} alt="Foto item" onClose={() => setBesar(null)} />}
-    </div>
+        {!r.ringkasan.length && <span className="rw-abu">Belum ada item</span>}
+        {r.ringkasan.map((it) => (
+          <div key={it.no} className="rw-ringkas-item">
+            {it.foto && !rusak.has(it.foto) ? (
+              <button type="button" className="rw-ringkas-foto" onClick={() => setBesar(it.foto)} title="Perbesar foto">
+                <img src={it.foto} alt={`Foto ${it.nama}`} loading="lazy" onError={() => setRusak((x) => new Set(x).add(it.foto!))} />
+              </button>
+            ) : (
+              <span className="rw-ringkas-foto kosong" aria-hidden>
+                <span className="ms">{r.jenis === 'beli' ? 'redeem' : 'no_photography'}</span>
+              </span>
+            )}
+            <div className="rw-ringkas-isi">
+              <b>
+                {it.no}. {it.nama}
+              </b>
+              <div className="rw-kecil">{it.kadar != null ? `Kadar ${persen(it.kadar)}${it.kelas ? ` · ${it.kelas}` : ''}` : (it.sub ?? '–')}</div>
+            </div>
+            {it.harga != null && r.status !== 'batal' && <b className="rw-ringkas-harga">{rupiah(it.harga)}</b>}
+          </div>
+        ))}
+        {besar && <FotoBesar src={besar} alt="Foto item" onClose={() => setBesar(null)} />}
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -387,7 +396,6 @@ export default function Riwayat() {
                 <th>No. transaksi</th>
                 {lintas && <th>Cabang</th>}
                 <th>Pelanggan</th>
-                <th>Ringkasan</th>
                 <th>Petugas</th>
                 <th>Status</th>
                 <th>Alasan tidak jadi</th>
@@ -415,9 +423,6 @@ export default function Riwayat() {
                     {lintas && <td data-label="Cabang">{r.branch.replace(/^RAJA EMAS\s*-\s*/i, '')}</td>}
                     <td data-label="Pelanggan" className="m-title">
                       <b>{r.nama}</b>
-                    </td>
-                    <td data-label="Ringkasan">
-                      <Ringkasan r={r} />
                     </td>
                     <td data-label="Petugas" className="rw-abu">{r.staff}</td>
                     <td data-label="Status">
@@ -630,9 +635,13 @@ function LihatMenu({ r, admin }: { r: Row; admin: boolean }) {
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const [ringkas, setRingkas] = useState(false);
   const L = 'rw-menu-item';
   const grup: ReactNode[][] = [
     [
+      <button key="ringkas" type="button" className={L} onClick={() => (setPos(null), setRingkas(true))}>
+        Ringkasan
+      </button>,
       hasNota(r.status) && (
         <a key="nota" className={L} href={r.notaUrl} target="_blank" rel="noreferrer">
           Nota
@@ -677,7 +686,6 @@ function LihatMenu({ r, admin }: { r: Row; admin: boolean }) {
       window.removeEventListener('resize', tutup);
     };
   }, [pos]);
-  if (!n) return <span className="rw-abu">–</span>;
   return (
     <>
       <button
@@ -705,6 +713,7 @@ function LihatMenu({ r, admin }: { r: Row; admin: boolean }) {
           </div>,
           document.body,
         )}
+      {ringkas && <RingkasanDialog r={r} onClose={() => setRingkas(false)} />}
     </>
   );
 }
