@@ -433,21 +433,26 @@ export const simpanGrup = async (id: string | null, body: any, oleh: string) => 
   }
 };
 
-export async function payout(t: any, s: StaffSession, bukti?: string) {
+export async function payout(t: any, s: StaffSession, bukti?: string, bukti2?: string) {
   const by = s.role === 'finance' ? `${s.nama} (finance)` : s.nama;
   const cash = t.pembayaran?.metode === 'tunai';
+  const dua = !cash && !!t.bank2;
   // Cash handed over at the counter needs proof too (photo of the hand-over or the signed receipt): Finance sees it.
-  if (!bukti) throw bad(cash ? 'Unggah foto bukti serah terima uang tunai' : 'Unggah bukti transfer');
-  const file = bukti ? decodeUpload(bukti, true) : null;
-  const buktiPath = file ? await saveFile('bukti', file.buf, file.ext) : null;
+  if (!bukti) throw bad(cash ? 'Unggah foto bukti serah terima uang tunai' : dua ? 'Unggah bukti transfer ke rekening 1' : 'Unggah bukti transfer');
+  // Dana dibagi ke dua rekening: one proof for each transfer.
+  if (dua && !bukti2) throw bad('Unggah bukti transfer ke rekening 2');
+  const file = decodeUpload(bukti, true);
+  const buktiPath = await saveFile('bukti', file.buf, file.ext);
+  const file2 = dua && bukti2 ? decodeUpload(bukti2, true) : null;
+  const bukti2Path = file2 ? await saveFile('bukti', file2.buf, file2.ext) : null;
   const r = await q(
     `UPDATE transactions SET status = 'lunas', step = 'selesai', paid_at = now(), completed_at = now(), paid_proof_path = $1,
-            paid_by = $3, paid_by_nama = $4
+            paid_proof2_path = $5, paid_by = $3, paid_by_nama = $4
       WHERE id = $2 AND status = 'menunggu_pembayaran' RETURNING id`,
-    [buktiPath, t.id, s.sid, s.nama],
+    [buktiPath, t.id, s.sid, s.nama, bukti2Path],
   );
   if (!r.length) throw bad('Transaksi tidak sedang menunggu pembayaran');
-  await audit(t.id, by, 'tx.paid', { bukti: buktiPath, metode: cash ? 'tunai' : 'transfer', oleh: s.nama, role: s.role });
+  await audit(t.id, by, 'tx.paid', { bukti: buktiPath, ...(bukti2Path ? { bukti2: bukti2Path } : {}), metode: cash ? 'tunai' : 'transfer', oleh: s.nama, role: s.role });
   await publishTx(t.counter_id);
   void autoWhatsApp(t.id);
 }

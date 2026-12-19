@@ -135,7 +135,13 @@ export function kepemilikanContent(tx: Transaction, own: Ownership) {
   };
 }
 
-export function persetujuanContent(tx: Transaction, bank: { bank: string; norek: string; atasNama: string } | null, kepemilikanNo: string | null) {
+export function persetujuanContent(
+  tx: Transaction,
+  bank: { bank: string; norek: string; atasNama: string } | null,
+  kepemilikanNo: string | null,
+  /** dana dibagi: rekening kedua dan [jumlah ke rekening 1, jumlah ke rekening 2] */
+  bagi: { bank2: { bank: string; norek: string; atasNama: string }; jumlah: [number, number] } | null = null,
+) {
   const total = totalTx(tx, 'final');
   return {
     kind: 'persetujuan',
@@ -170,7 +176,8 @@ export function persetujuanContent(tx: Transaction, bank: { bank: string; norek:
     }),
     total,
     terbilang: terbilang(total) + ' rupiah',
-    rekening: bank ? { bank: bank.bank, norek: bank.norek, atas_nama: bank.atasNama } : null,
+    rekening: bank ? { bank: bank.bank, norek: bank.norek, atas_nama: bank.atasNama, ...(bagi ? { jumlah: bagi.jumlah[0] } : {}) } : null,
+    ...(bagi ? { rekening_2: { bank: bagi.bank2.bank, norek: bagi.bank2.norek, atas_nama: bagi.bank2.atasNama, jumlah: bagi.jumlah[1] } } : {}),
     metode_bayar: bank ? METODE_BAYAR_LABEL.transfer : METODE_BAYAR_LABEL.tunai,
     kepemilikan_no: kepemilikanNo,
     pernyataan: pernyataanPersetujuan(kepemilikanNo, bank ? 'transfer' : 'tunai'),

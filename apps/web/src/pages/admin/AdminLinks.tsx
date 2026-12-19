@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { gayaUtama, ingatPeran, peranTerakhir, setToken } from '../../api';
-import ChatWidget, { PERAN_CHAT } from '../../components/Chat';
+import ChatWidget, { ChatNavItem, PERAN_CHAT } from '../../components/Chat';
 
 const COUNTER = ['cs', 'admin', 'superadmin'];
 const ADMIN = ['admin', 'superadmin'];
@@ -98,6 +98,12 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
   ).filter((i) => !i.roles || i.roles.includes(role ?? ''));
   // Many pages (admin pusat): the pills get a row of their own in the header, the bottom menu on phones scrolls sideways.
   const banyak = atas && menuIsi.length > 6;
+  // Phones, header roles with chat (Finance, Head Store, …): "Pesan" sits in the bottom menu (before Profil) instead of the floating button
+  const pesanDiNav = atas && PERAN_CHAT.includes(peran);
+  useLayoutEffect(() => {
+    document.body.classList.toggle('chat-di-nav', pesanDiNav);
+    return () => document.body.classList.remove('chat-di-nav');
+  }, [pesanDiNav]);
   useLayoutEffect(() => {
     document.body.classList.toggle('hs-nav-banyak', banyak);
     return () => document.body.classList.remove('hs-nav-banyak');
@@ -186,17 +192,20 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
               setLipat(false);
             }}
           >
-            {menuIsi.map((i) => (
-              <NavLink key={i.to} to={i.to} end={i.end} className="cs-nav-item">
-                {i.icon ? (
-                  <i aria-hidden style={{ WebkitMaskImage: `url(/figma-cs/${i.icon}.svg)`, maskImage: `url(/figma-cs/${i.icon}.svg)` }} />
-                ) : (
-                  <span className="ms" aria-hidden>
-                    {i.ms}
-                  </span>
-                )}
-                {i.label}
-              </NavLink>
+            {menuIsi.map((i, n) => (
+              <Fragment key={i.to}>
+                {pesanDiNav && n === menuIsi.length - 1 && <ChatNavItem />}
+                <NavLink to={i.to} end={i.end} className="cs-nav-item">
+                  {i.icon ? (
+                    <i aria-hidden style={{ WebkitMaskImage: `url(/figma-cs/${i.icon}.svg)`, maskImage: `url(/figma-cs/${i.icon}.svg)` }} />
+                  ) : (
+                    <span className="ms" aria-hidden>
+                      {i.ms}
+                    </span>
+                  )}
+                  {i.label}
+                </NavLink>
+              </Fragment>
             ))}
           </nav>,
           document.body,

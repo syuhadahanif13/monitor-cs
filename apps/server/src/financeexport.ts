@@ -25,6 +25,8 @@ export interface BarisEkspor {
   status: TxStatus;
   total: number;
   bank: { bank: string; norek: string; atasNama: string; validasi?: { status: string } } | null;
+  /** Dana dibagi ke dua rekening: rekening kedua. */
+  bank2?: { bank: string; norek: string; atasNama: string; validasi?: { status: string } } | null;
   created_at: string | Date;
   signed_at: string | Date | null;
   hs_validated_at: string | Date | null;
@@ -61,7 +63,8 @@ const fmtPendek = (v: string | Date | null) =>
   v ? new Date(v).toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' }).replace(',', '') : '–';
 const rupiah = (n: number) => `Rp ${Math.round(n).toLocaleString('id-ID')}`;
 const metode = (r: BarisEkspor) => (r.bank ? 'Transfer' : 'Tunai');
-const statusRek = (r: BarisEkspor) => (!r.bank ? '' : r.bank.validasi?.status === 'cocok' ? 'Cocok' : 'Belum dicek');
+const statusRek = (r: BarisEkspor) =>
+  !r.bank ? '' : r.bank.validasi?.status === 'cocok' && (!r.bank2 || r.bank2.validasi?.status === 'cocok') ? 'Cocok' : 'Belum dicek';
 /** Wall-clock WIB as a "local" date for Excel, which has no time zones: the cell shows the WIB time. */
 const wib = (v: string | Date | null) => {
   const d = tgl(v);
@@ -175,8 +178,8 @@ export async function financeXlsx(d: DataEkspor): Promise<Buffer> {
       r.hp ?? '',
       r.n_item,
       metode(r),
-      r.bank?.bank ?? '',
-      r.bank?.norek ?? '',
+      r.bank ? r.bank.bank + (r.bank2 ? ` / ${r.bank2.bank}` : '') : '',
+      r.bank ? r.bank.norek + (r.bank2 ? ` / ${r.bank2.norek}` : '') : '',
       r.bank?.atasNama ?? '',
       statusRek(r),
       r.total,
@@ -317,7 +320,9 @@ export async function financePdf(d: DataEkspor): Promise<Buffer> {
     [fmtPendek(r.signed_at ?? r.created_at)],
     [nama(r.branch), `${r.counter} · ${r.staff}`],
     [r.nama ?? '–', r.hp ?? undefined],
-    r.bank ? [`${r.bank.bank} ${r.bank.norek}`, `a.n. ${r.bank.atasNama}`] : ['Tunai di counter'],
+    r.bank
+      ? [`${r.bank.bank} ${r.bank.norek}${r.bank2 ? ` + ${r.bank2.bank} ${r.bank2.norek}` : ''}`, `a.n. ${r.bank.atasNama}`]
+      : ['Tunai di counter'],
     [rupiah(r.total)],
     [STATUS_LABEL[r.status] ?? r.status],
     [r.paid_by_nama ?? '–', r.paid_at ? fmtPendek(r.paid_at) : undefined],

@@ -2818,6 +2818,7 @@ html body .page h1.tb-judul, .tb-judul { margin: 0; font-size: 24px; line-height
 .tb-rincian table.items tr.sel td { background: rgba(236, 234, 254, .5); }
 .tb-rincian tfoot td { border-top: 1px solid var(--primary-200) !important; border-bottom: 0 !important; color: var(--fg-text); }
 .tb-barang small { display: block; font-size: 12px; color: var(--fg-text-2); white-space: normal; }
+.tb-barang b { display: block; font-weight: 500; color: var(--fg-text); }
 .tb-st { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; }
 .tb-st .ms { font-size: 16px; }
 .tb-st.ok { color: #166534; }
@@ -3131,6 +3132,7 @@ html body.has-appnav.cs-nav-bawah .toast { bottom: calc(92px + env(safe-area-ins
 }
 .cs-status .ms { font-size: 20px; flex: none; }
 .cs-status.ok { background: var(--success-50); border-color: #BBF7D0; color: #166534; }
+.cs-status-putar { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: tb-putar 1s linear infinite; }
 .cs-halaman .demo-bar { margin: 0; }
 .cs-halaman .foto-belum { margin: 0; }
 
@@ -3493,53 +3495,161 @@ body.cs-nav-bawah .chat-fab { bottom: calc(92px + env(safe-area-inset-bottom)); 
   position: absolute; top: -2px; right: -2px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px;
   background: #d93025; color: #fff; font-size: 11px; line-height: 20px; text-align: center; font-weight: 700;
 }
-.chat-badge.kecil { position: static; display: inline-block; margin-left: 6px; }
+.chat-badge.kecil { position: static; display: inline-block; margin-left: 6px; flex: none; }
+/* the side panel ("Pesan"): full height on the right, the page dimmed behind it */
+.chat-latar { position: fixed; inset: 0; z-index: 60; background: rgba(23, 8, 59, .28); backdrop-filter: blur(3px); }
 .chat-panel {
-  position: fixed; z-index: 60; right: calc(16px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom));
-  width: min(400px, calc(100vw - 32px)); height: min(620px, calc(100vh - 32px)); display: flex; flex-direction: column;
-  background: #fff; border-radius: 16px; overflow: hidden; border: 1px solid var(--line);
-  box-shadow: 0 16px 48px rgba(23, 8, 59, .22); color: var(--ink);
+  position: absolute; top: 0; right: 0; bottom: 0; width: min(420px, 100vw); display: flex; flex-direction: column;
+  background: #fff; color: var(--ink); box-shadow: -12px 0 40px rgba(23, 8, 59, .18); padding-bottom: env(safe-area-inset-bottom);
 }
-.chat-kepala { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--primary-50, #F6F6FF); border-bottom: 1px solid var(--line); }
-.chat-kepala > b { flex: 1; font-size: 17px; padding-left: 4px; }
+.chat-kepala { display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px 16px; min-height: 56px; }
 .chat-kepala .icon-btn { color: var(--ink); }
-.chat-judul { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.chat-judul b, .chat-judul small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-judul small { color: var(--muted); }
-.chat-jenis { display: flex; gap: 6px; padding: 10px 12px 0; }
-.chat-jenis button {
-  flex: 1; padding: 8px 10px; border-radius: 999px; border: 1px solid var(--line); background: #fff; cursor: pointer;
-  font: inherit; font-size: 14px; color: var(--muted);
+.chat-judul { flex: 1; min-width: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-tab { display: flex; margin: 0 12px; border-bottom: 1px solid var(--line); }
+.chat-tab button {
+  flex: 1; padding: 8px 6px; border: 0; border-bottom: 2px solid transparent; background: none; cursor: pointer;
+  font: inherit; font-size: 13px; color: var(--muted);
 }
-.chat-jenis button.on { background: var(--primary-600, #5436AA); border-color: transparent; color: #fff; font-weight: 600; }
-.chat-daftar { flex: 1; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
-.chat-daftar .in { width: 100%; }
+.chat-tab button.on { color: var(--primary-700, #371F76); border-bottom-color: var(--primary-700, #371F76); font-weight: 600; }
+.chat-tab.kecil { margin: 0; }
+.chat-alat { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
+.chat-cari {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 40px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--muted);
+}
+.chat-cari .ms { font-size: 20px; }
+.chat-cari input { flex: 1; min-width: 0; border: 0; outline: 0; font: inherit; font-size: 14px; background: none; color: var(--ink); }
+.chat-pil {
+  flex: none; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid transparent; background: none;
+  font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap;
+}
+.chat-pil.on { background: var(--primary-50, #F6F6FF); border-color: var(--primary-200, #CFC8F7); color: var(--primary-700, #371F76); font-weight: 600; }
+.chat-daftar { flex: 1; overflow: auto; }
 .chat-daftar ul { list-style: none; margin: 0; padding: 0; }
 .chat-daftar li button {
-  width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 10px 6px; border: 0;
+  width: 100%; text-align: left; display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 0;
   border-bottom: 1px solid var(--line); background: none; cursor: pointer; font: inherit; color: inherit;
 }
 .chat-daftar li button:hover { background: var(--primary-50, #F6F6FF); }
-.chat-daftar li button.belum b { color: var(--primary-700, #371F76); }
-.chat-baris { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.chat-baris small { color: var(--muted); white-space: nowrap; }
-.chat-cuplik { color: var(--muted); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.chat-kosong { text-align: center; padding: 24px 8px; }
-.chat-pesan { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; background: #faf9fd; }
+.chat-av {
+  flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--primary-50, #F6F6FF); color: var(--primary-700, #371F76);
+}
+.chat-av.cab { background: #fbf4e2; color: #7a5a00; }
+.chat-av .ms { font-size: 18px; }
+.chat-baris-isi { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.chat-baris { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.chat-baris small { color: var(--muted); white-space: nowrap; margin-left: auto; font-size: 12px; }
+.chat-baris-judul { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
+.chat-chip { flex: none; font-size: 11px; line-height: 18px; padding: 0 6px; border-radius: 6px; border: 1px solid; }
+.chat-chip.cs { background: var(--primary-50, #F6F6FF); border-color: var(--primary-200, #CFC8F7); color: var(--primary-700, #371F76); }
+.chat-chip.hs { background: #fbf4e2; border-color: #e8cf8a; color: #5c4300; }
+.chat-cuplik { flex: 1; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.chat-daftar li button.belum .chat-cuplik { color: var(--ink); font-weight: 700; }
+.chat-kosong { text-align: center; padding: 24px 16px; }
+.chat-tulis-baru {
+  position: absolute; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); width: 52px; height: 52px; border-radius: 50%; border: 0;
+  background: var(--primary-700, #371F76); color: #fff; display: grid; place-items: center; cursor: pointer; box-shadow: 0 8px 20px rgba(55, 31, 118, .3);
+}
+.chat-pihak { padding: 0 16px 6px; font-size: 12px; color: var(--muted); }
+.chat-txbar { padding: 0 12px 8px; }
+.chat-kartu {
+  width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; text-align: left;
+  border: 1px solid var(--primary-100, #ECEAFE); background: var(--primary-50, #F6F6FF); font: inherit; color: var(--ink);
+}
+button.chat-kartu { cursor: pointer; }
+.chat-kartu .grow { display: flex; flex-direction: column; min-width: 0; }
+.chat-kartu small { color: var(--muted); font-size: 11px; }
+.chat-kartu b, .chat-kartu span { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-kartu .grow > span { color: var(--primary-700, #371F76); font-weight: 700; }
+.chat-kartu .hsv-status { flex: none; }
+.chat-kartu > .ms { color: var(--muted); font-size: 20px; }
+.chat-gelembung .chat-kartu { background: #fff; min-width: 220px; }
+.chat-pesan { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.chat-hari { align-self: center; font-size: 12px; color: var(--muted); padding: 4px 0; }
+.chat-sistem { align-self: center; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; text-align: center; }
+.chat-sistem i { width: 7px; height: 7px; border-radius: 50%; background: #16A34A; flex: none; }
 .chat-gelembung {
-  max-width: 82%; align-self: flex-start; background: #fff; border: 1px solid var(--line); border-radius: 14px 14px 14px 4px;
-  padding: 6px 10px; display: flex; flex-direction: column; white-space: pre-wrap; word-break: break-word;
+  max-width: 82%; align-self: flex-start; background: #fff; border: 1px solid var(--line); border-radius: 14px;
+  padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; white-space: pre-wrap; word-break: break-word; font-size: 14px;
 }
-.chat-gelembung.saya { align-self: flex-end; background: var(--primary-100, #ECEAFE); border-color: transparent; border-radius: 14px 14px 4px 14px; }
-.chat-pengirim { color: var(--primary-600, #5436AA); font-weight: 600; }
+.chat-gelembung.saya { align-self: flex-end; background: var(--primary-700, #371F76); border-color: transparent; color: #fff; }
+.chat-gelembung.saya .chat-waktu { color: rgba(255, 255, 255, .75); }
+.chat-pengirim { color: var(--muted); font-size: 12px; }
 .chat-waktu { color: var(--muted); font-size: 11px; align-self: flex-end; }
-.chat-galat { margin: 0; padding: 4px 12px; color: #b3261e; font-size: 13px; }
-.chat-tulis { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); background: #fff; }
-.chat-tulis textarea { flex: 1; resize: none; min-height: 42px; max-height: 120px; }
-.chat-tulis .btn { padding: 0 14px; }
-@media (max-width: 560px) {
-  .chat-panel { right: 0; bottom: 0; width: 100vw; height: 100dvh; border-radius: 0; }
+.chat-lampiran {
+  display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: 8px; background: #f4f2fb; color: var(--ink);
+  text-decoration: none; font-size: 13px; max-width: 260px;
 }
+.chat-lampiran img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; flex: none; }
+.chat-lampiran .ms { font-size: 28px; color: #b3261e; }
+.chat-lampiran b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-galat { margin: 0; padding: 4px 12px; color: #b3261e; font-size: 13px; }
+.chat-akan { display: flex; align-items: center; gap: 8px; margin: 0 12px; padding: 6px 8px; border-radius: 8px; background: #f4f2fb; font-size: 13px; }
+.chat-menu-kartu { margin: 0 12px; border: 1px solid var(--line); border-radius: 10px; max-height: 240px; overflow: auto; background: #fff; }
+.chat-menu-judul { display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 4px 12px; font-size: 14px; }
+.chat-menu-kartu > button, .chat-menu-kartu > p {
+  width: 100%; display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border: 0; border-top: 1px solid var(--line);
+  background: none; text-align: left; font: inherit; font-size: 13px; cursor: pointer; margin: 0;
+}
+.chat-menu-kartu > button:hover { background: var(--primary-50, #F6F6FF); }
+.chat-tulis { display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); background: #fff; }
+.chat-tulis textarea { flex: 1; resize: none; min-height: 40px; max-height: 120px; border-radius: 10px; }
+.chat-lampir { position: relative; }
+.chat-lampir .icon-btn { color: var(--primary-700, #371F76); }
+.chat-kirim {
+  flex: none; width: 40px; height: 40px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer;
+  background: var(--primary-700, #371F76); color: #fff;
+}
+.chat-kirim:disabled { background: #e8e6ee; color: #9a96a8; cursor: default; }
+.chat-kirim .ms { font-size: 20px; }
+.chat-menu {
+  position: absolute; z-index: 5; min-width: 220px; background: #fff; border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(23, 8, 59, .16); padding: 4px; display: flex; flex-direction: column;
+}
+.chat-lampir .chat-menu { bottom: 48px; left: 0; }
+.chat-menu > button {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 0; border-radius: 8px; background: none;
+  font: inherit; font-size: 14px; text-align: left; cursor: pointer; color: var(--ink);
+}
+.chat-menu > button:hover { background: var(--primary-50, #F6F6FF); }
+.chat-menu .grow { display: flex; flex-direction: column; }
+.chat-menu small { color: var(--muted); font-size: 12px; }
+.chat-baru { flex: 1; overflow: auto; padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 10px; }
+.chat-baru > .chat-cari { flex: none; }
+.chat-hasil { list-style: none; margin: 0; padding: 0; }
+.chat-hasil li.muted { padding: 12px 4px; font-size: 14px; }
+.chat-hasil li button, .chat-dipilih {
+  width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 4px; border: 0; border-bottom: 1px solid var(--line);
+  background: none; text-align: left; font: inherit; cursor: pointer; color: inherit;
+}
+.chat-hasil .grow, .chat-dipilih .grow { display: flex; flex-direction: column; min-width: 0; font-size: 14px; }
+.chat-hasil small, .chat-dipilih small { color: var(--muted); font-size: 12px; }
+.chat-dipilih { border: 1px solid var(--line); border-radius: 10px; padding: 8px 8px 8px 10px; cursor: default; }
+.chat-ke { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
+.chat-ke .chat-pil { border-color: var(--line); }
+.chat-ke .chat-pil.on { border-color: var(--primary-200, #CFC8F7); }
+.chat-tujuan { margin: 0; font-size: 13px; color: var(--muted); }
+.chat-baru textarea { resize: vertical; border-radius: 10px; }
+.chat-baru-kaki { display: flex; justify-content: flex-end; padding: 10px 12px; border-top: 1px solid var(--line); }
+/* a new message elsewhere: pop-up at the top right (left of the open panel) */
+.chat-toast {
+  position: fixed; z-index: 70; top: 84px; right: 40px; width: min(340px, calc(100vw - 32px)); display: flex; align-items: flex-start; gap: 4px;
+  background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 10px 6px 10px 12px; box-shadow: 0 16px 40px rgba(23, 8, 59, .2);
+}
+.chat-toast.geser { right: 444px; }
+.chat-toast-isi { flex: 1; min-width: 0; display: flex; gap: 10px; border: 0; background: none; text-align: left; font: inherit; cursor: pointer; color: inherit; padding: 0; }
+.chat-toast-isi > span:last-child { display: flex; flex-direction: column; min-width: 0; gap: 1px; font-size: 13px; }
+.chat-toast-isi b { font-size: 14px; }
+.chat-toast-isi small { color: var(--muted); }
+.chat-toast-isi > span:last-child > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Finance: the chat button of a transaction, with its CS / Head store menu */
+.chat-txmenu { position: relative; }
+.chat-txmenu > .icon-btn { position: relative; color: var(--primary-700, #371F76); }
+.chat-txmenu .chat-badge { top: 0; right: 0; min-width: 16px; height: 16px; line-height: 16px; font-size: 10px; padding: 0 4px; }
+.chat-txmenu .chat-menu { top: 40px; right: 0; }
+@media (max-width: 860px) { .chat-toast.geser { right: 16px; } }
+@media (max-width: 560px) { .chat-toast { top: 16px; left: 16px; right: 16px; width: auto; } }
 @media print { .chat-fab, .chat-panel { display: none; } }
 
 /* Finance · transfer payouts per officer: one row each, largest first, a bar for the share; idle officers folded */
@@ -3670,6 +3780,8 @@ html body .hsv-judul h1 { margin: 0; font-size: 24px; line-height: 32px; font-we
 .hsv-jenis.beli { background: var(--secondary-50); border-color: var(--secondary-300); color: #4A2F0C; }
 .hsv-tag { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid #E5E5E5; background: #F5F5F5; color: var(--neutral-600); font-size: 12px; font-weight: 600; flex: none; }
 .hsv-tag.info { background: var(--info-50); border-color: #BFDBFE; color: #1E40AF; }
+.hsv-tag.wait { background: #FFFBEB; border-color: #FDE68A; color: #92400E; }
+.hsv-tag.ok { background: #F0FDF4; border-color: #BBF7D0; color: #166534; }
 .hsv-kosong { margin: 16px; color: var(--neutral-600); font-size: 14px; }
 .hsv-kosong.tengah { margin: auto; text-align: center; }
 /* detail */
@@ -4114,3 +4226,133 @@ table.items tr.sub-item td.it-sub { padding-left: 8px; }
 table.items tr.sub-item td.it-sub::before { content: none; }
 .cs-rincian-lepas { overflow-x: auto; }
 .cs-tahap-nama .cs-tahap-sub { display: block; font-size: 12px; line-height: 16px; color: var(--fg-text-2); }
+
+/* "Pesan" in the phone bottom menu (Finance, Head Store): replaces the floating chat button there */
+.cs-nav-item.chat-nav { position: relative; border: 0; background: none; font: inherit; font-size: 13px; cursor: pointer; }
+.cs-nav-item.chat-nav .ms { font-size: 22px; }
+.cs-nav-item.chat-nav .chat-badge { top: 2px; right: calc(50% - 22px); min-width: 16px; height: 16px; line-height: 16px; font-size: 10px; padding: 0 4px; }
+@media (max-width: 767px) { body.chat-di-nav .chat-fab { display: none; } }
+@media (min-width: 768px) { .cs-nav-item.chat-nav { display: none; } }
+
+/* Finance on phones (prototype "Finance monitoring mobile"): the list on its own, a tap opens the payment full screen
+   ("Detail pembayaran" with a back button, the actions fixed at the bottom) */
+.fin2-mkembali { display: none; }
+@media (max-width: 767px) {
+  .fin2 .fin2-rekap-kepala > span { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
+  .fin2 .fin2-grid { display: block; }
+  .fin2 .hsv-antrian { background: none; border: 0; box-shadow: none; padding: 0; }
+  .fin2 .hsv-daftar .hsv-baris { background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 12px 0; }
+  .fin2 .hsv-daftar .hsv-baris.sel { background: none; }
+  .fin2:not(.fin2-mdet) .hsv-detail { display: none; }
+  .fin2.fin2-mdet { padding-top: 0; }
+  .fin2.fin2-mdet > :not(.fin2-grid), .fin2.fin2-mdet .hsv-antrian { display: none; }
+  /* no blur here: a backdrop-filter would make the fixed footer stick to the card instead of the screen */
+  .fin2.fin2-mdet .hsv-detail { background: none; border: 0; box-shadow: none; padding: 0; min-height: 0; overflow: visible; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .fin2-mkembali {
+    display: flex; align-items: center; gap: 8px; position: sticky; top: 0; z-index: 5; margin: 0 -16px 8px; padding: 12px 16px;
+    background: rgba(250, 249, 253, .96); border-bottom: 1px solid var(--line); font-size: 16px; font-weight: 600; color: var(--ink);
+  }
+  .fin2-mkembali button { border: 0; background: none; padding: 4px; display: grid; place-items: center; cursor: pointer; color: inherit; }
+  /* the name first, the chat button and status beside it, the transaction line under it */
+  .fin2.fin2-mdet .hsv-isi { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 14px; overflow: visible; padding: 0 0 96px; }
+  .fin2.fin2-mdet .hsv-isi > * { flex: 1 1 100%; order: 3; min-width: 0; }
+  .fin2.fin2-mdet .hsv-kepala { display: contents; }
+  .fin2.fin2-mdet .hsv-kepala > * { order: 1; flex: none; }
+  .fin2.fin2-mdet .hsv-kepala > .grow { order: 2; flex: 1 1 100%; font-size: 13px; line-height: 18px; margin-top: -4px; }
+  .fin2.fin2-mdet .hsv-isi > .hsv-nama { order: 1; flex: 1 1 0; margin: 0; padding: 0; font-size: 20px; }
+  .fin2.fin2-mdet .fin2-jumlah { display: flex; flex-direction: column; gap: 0; padding: 0 12px; }
+  .fin2.fin2-mdet .fin2-jumlah > div { padding: 12px 0; }
+  .fin2.fin2-mdet .fin2-jumlah > div:first-child { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid #ecdcae; }
+  .fin2.fin2-mdet .fin2-jumlah > div + div { border-top: 0; }
+  .fin2.fin2-mdet .fin2-jumlah .fin2-rek { font-size: 15px; }
+  .fin2.fin2-mdet .fin2-jumlah .hsv-angka { font-size: 18px; }
+  .fin2.fin2-mdet .hsv-kaki {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: #fff; border-top: 1px solid var(--line);
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  }
+  .fin2.fin2-mdet .hsv-kaki .hsv-tombol { flex: 1 1 0; min-width: 0; }
+  .fin2.fin2-mdet .hsv-kaki { flex-wrap: nowrap; }
+  .fin2.fin2-mdet .hsv-kaki > .grow:empty { display: none; }
+  .fin2.fin2-mdet .hsv-isi > .hsv-nama { order: 0; }
+  body.fin2-mdet-buka .cs-nav { display: none; }
+}
+.fin2-titik { font-style: normal; }
+@media (max-width: 767px) { .fin2-titik { display: none; } }
+@media (max-width: 767px) {
+  .fin2.fin2-mdet .fin2-unggah { flex-direction: column; gap: 4px; padding: 16px; text-align: center; }
+}
+/* tablet: a one-line status (e.g. "Petugas sedang memeriksa ulang emas Anda") */
+.tb-info-baris {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 20px; padding: 12px 16px; border-radius: 12px;
+  background: var(--info-50); border: 1px solid #BFDBFE; color: #1E3A8A; font-size: 15px;
+}
+.tb-info-baris .tb-putar { width: 16px; height: 16px; margin: 0; border-width: 2px; flex: none; }
+/* konsol CS V2: kelas harga sebagai chip emas muda, seperti di tablet pelanggan */
+body.has-appnav .cs-halaman .karat { background: var(--secondary-50); color: var(--secondary-700); border: 1px solid var(--secondary-200); border-radius: 999px; font-weight: 500; }
+/* konsol CS V2 · Validasi: tabel awal → validasi dengan tombol Cek ulang per barang */
+.cs-navigasi.cs-navigasi-kanan .btn { min-width: 0; width: min(100%, 360px); }
+.cs-cek-ulang {
+  display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 12px; border-radius: 999px; white-space: nowrap;
+  border: 1px solid var(--primary-700, #3B1F86); background: #fff; color: var(--fg-text, #1F1B2D); font: inherit; font-size: 13px; cursor: pointer;
+}
+.cs-cek-ulang .ms { font-size: 16px; }
+.cs-cek-ulang:hover { background: var(--primary-50, #F5F3FF); }
+/* konsol CS V2 · Pembayaran: detail transfer di kiri, status pembayaran di kanan */
+.cs-bayar { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .cs-bayar { grid-template-columns: 1fr; } }
+.cs-bayar h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; color: var(--fg-text, #1F1B2D); }
+.cs-bayar-detail { padding: 20px; }
+.cs-bayar-detail dl { margin: 12px 0 0; }
+.cs-bayar-detail dl > div { padding: 10px 0; border-bottom: 1px solid var(--neutral-200, #E5E7EB); }
+.cs-bayar-detail dl > div:last-child { border-bottom: 0; }
+.cs-bayar-detail dt { font-size: 13px; color: var(--fg-text-2, #6B7280); }
+.cs-bayar-detail dd { margin: 2px 0 0; font-size: 15px; color: var(--fg-text, #1F1B2D); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cs-bayar-detail dd.cs-bayar-jumlah { font-size: 30px; line-height: 38px; font-weight: 500; color: var(--fg-title, #3B1F86); }
+.cs-salin { border: 0; background: none; padding: 2px; cursor: pointer; color: var(--fg-text-2, #6B7280); display: inline-flex; }
+.cs-salin .ms { font-size: 18px; }
+.cs-bayar-status > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.cs-chat-fin {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; font: inherit; font-size: 13px; cursor: pointer;
+  border: 1px solid var(--primary-700, #3B1F86); background: #fff; color: var(--fg-text, #1F1B2D);
+}
+.cs-chat-fin .ms { font-size: 16px; }
+.cs-bayar-cat { margin: 0 0 8px; font-size: 13px; color: var(--fg-text-2, #6B7280); }
+.cs-bayar-alur { list-style: none; margin: 0 0 16px; padding: 0; }
+.cs-bayar-alur li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--neutral-200, #E5E7EB); font-size: 14px; color: var(--fg-text-2, #6B7280); }
+.cs-bayar-alur li > span:nth-child(2) { flex: 1; }
+.cs-bayar-alur li.ok, .cs-bayar-alur li.kini { color: var(--fg-text, #1F1B2D); }
+.cs-bayar-alur li.kini { font-weight: 600; }
+.cs-bayar-alur li.ok .ms { color: var(--success-700, #15803D); font-size: 18px; }
+.cs-bayar-alur li .cs-status-putar { color: var(--primary-700, #3B1F86); }
+.cs-bayar-alur time { font-size: 12px; color: var(--fg-text-2, #6B7280); }
+.cs-bayar-bulat { width: 14px; height: 14px; margin: 0 1px; flex: none; border-radius: 50%; border: 1.5px solid var(--neutral-300, #D1D5DB); }
+.cs-bayar .card h2, .cs-bayar h2 { font-size: 16px; line-height: 24px; font-weight: 700; color: var(--fg-text, #1F1B2D); }
+/* konsol CS · split pembayaran ke 2 rekening */
+.cs-tawar-aksi { display: flex; gap: 12px; }
+.cs-tawar-aksi .btn { flex: 1 1 0; min-width: 0; }
+.cs-split-ringkas { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0; padding: 12px 0; border-top: 1px solid var(--neutral-200, #E5E7EB); }
+.cs-split-ringkas dt { font-size: 13px; color: var(--fg-text-2, #6B7280); }
+.cs-split-ringkas dd { margin: 2px 0 0; font-size: 16px; font-weight: 600; color: var(--fg-text, #1F1B2D); }
+.cs-split-baris { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--neutral-200, #E5E7EB); font-size: 15px; }
+.cs-split-baris b { font-size: 18px; font-weight: 600; }
+.cs-split-rp { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.cs-split-rp .in { width: 180px; text-align: right; font-size: 18px; font-weight: 600; }
+.cs-dialog-catatan.salah { color: var(--danger-700, #B91C1C); }
+.cs-dialog-kotak .cs-dialog-catatan:not(.salah) { color: var(--fg-text-2, #6B7280); margin: 0; }
+.cs-split-aksi { display: flex; justify-content: flex-end; gap: 12px; }
+/* tablet · dana ke 2 rekening: satu blok per rekening, papan angka mengisi blok yang dipilih */
+.tb-rek-satu { display: flex; flex-direction: column; gap: 12px; }
+.tb-rek-blok { display: flex; flex-direction: column; gap: 10px; }
+.tb-rek-blok.dua { padding: 12px; border-radius: 12px; border: 1px solid var(--primary-100, #EDE9FE); background: #fff; cursor: pointer; }
+.tb-rek-blok.dua.aktif { border-color: var(--primary-300, #A78BFA); box-shadow: 0 0 0 3px rgba(124, 58, 237, .08); }
+.tb-rek-kepala { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 15px; color: var(--fg-text); }
+.tb-rek-jumlah { font-size: 18px; font-weight: 600; color: var(--fg-title); }
+.tb-rek-nama { font-size: 13px; color: var(--fg-text-2); margin-top: -6px; }
+.tb-rek-baris { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 8px; }
+.tb-rek-baris .tb-norek { font-size: 15px !important; }
+.tb-rek-blok.dua:not(.aktif) .tb-norek { border-color: var(--neutral-300, #D1D5DB) !important; }
+/* Finance · dana dibagi ke 2 rekening */
+.fin2-rek-dua { display: flex; flex-direction: column; gap: 12px; }
+.fin2-rek-dua > div + div { padding-top: 12px; border-top: 1px solid var(--neutral-200, #E5E7EB); }
+.fin2-rek-dua .hsv-label { display: flex; align-items: center; gap: 6px; }
+.fin2-rek-dua .hsv-label b { color: var(--fg-text, #1F1B2D); }

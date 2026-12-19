@@ -17,6 +17,7 @@ import {
   terbilang,
   totalBersih,
   totalTx,
+  jumlahSplit,
   pernyataanKepemilikan,
   pernyataanPersetujuan,
   umur,
@@ -27,7 +28,6 @@ import {
   identitas,
   finalPhase,
   kadarAcuan,
-  karatAcuan,
   phaseStarted, laporanPdfUrl } from '@rajaemas/shared';
 import PdfHalaman from '../../components/PdfHalaman';
 import TidakJadi from '../../components/TidakJadi';
@@ -344,7 +344,10 @@ function Validating({ tx }: { tx: Transaction }) {
   return (
     <>
       <h1 className="tb-judul">Validasi emas</h1>
-      <p className="tb-sub">Petugas memeriksa kembali hasil pemeriksaan emas Anda. Mohon tunggu sebentar.</p>
+      <p className="tb-info-baris">
+        <span className="tb-putar" aria-hidden />
+        Petugas sedang memeriksa ulang emas Anda
+      </p>
       <h2 className="tb-judul2">Rincian pemeriksaan</h2>
       <RincianTabel tx={tx} phase="awal" />
     </>
@@ -390,7 +393,6 @@ function Approval({ tx, post, signing, setSigning }: { tx: Transaction; post: (p
       <section className="card tb-tawar">
         <small>Total penawaran untuk {tx.items.length} barang</small>
         <b>{rupiah(total)}</b>
-        <span className="tb-tawar-cat">Berat bersih {gram(totalBersih(tx, 'awal'))} · harga final mengikuti hasil validasi</span>
         {tx.approvedAt ? (
           <p className="tb-ok">
             <span className="ms" aria-hidden>check_circle</span> Terima kasih. Petugas akan memvalidasi emas Anda sekali lagi.
@@ -416,36 +418,8 @@ function Approval({ tx, post, signing, setSigning }: { tx: Transaction; post: (p
           />
         )}
       </section>
-      <h2 className="tb-judul2">Foto dan hasil uji kadar</h2>
-      <div className="tb-hasil-foto">
-        {tx.items.map((it) => {
-          const p = it.awal;
-          const k = kadarAcuan(p);
-          const kr = karatAcuan(p);
-          return (
-            <section className="card" key={it.id}>
-              {p.foto ? <img src={p.foto} alt={`Foto ${it.nama || `barang ${it.no}`}`} /> : <div className="tb-hasil-foto-kosong">Tanpa foto</div>}
-              <div>
-                <b>
-                  {it.no}. {it.jenis}
-                  {it.nama ? `, ${it.nama}` : ''}
-                </b>
-                <span>Berat bersih {gram(beratBersih(p))}</span>
-                <span>
-                  Kadar <b>{persen(k)}</b> {kr != null && <span className="karat">{kr}K</span>}
-                </span>
-              </div>
-            </section>
-          );
-        })}
-      </div>
       <h2 className="tb-judul2">Rincian pemeriksaan</h2>
       <RincianTabel tx={tx} phase="awal" />
-      <p className="tb-catatan">
-        {tx.hargaTabel
-          ? `Harga = berat bersih × harga per gram sesuai kelas karat hasil uji XRF, menurut daftar harga resmi Raja Emas wilayah ${tx.hargaTabel.wilayahKarat.nama} (diperbarui ${new Date(tx.hargaTabel.diperbarui).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}).`
-          : `Harga dihitung dari berat bersih × kadar emas × harga emas murni hari ini (${rupiah(tx.hargaMurni)}/g).`}
-      </p>
     </>
   );
 }
@@ -598,14 +572,13 @@ function OwnershipSign({ tx, post, onBack }: { tx: Transaction; post: (p: string
 
 type BankCheckRes = { status: 'cocok' | 'tidak_cocok' | 'tidak_dicek'; score?: number | null; namaBank?: string | null; pesan?: string; alasan?: string };
 
-function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unknown) => Promise<unknown> | void; token: string }) {
-  const total = totalTx(tx, 'final');
-  const [metode, setMetode] = useState<'transfer' | 'tunai'>('transfer');
+/** One payout account on the tablet: bank, number, and the check against the KTP name (ke = 2 for the second account). */
+function useRekening(token: string, post: (p: string, b: unknown) => Promise<unknown> | void, ke: 1 | 2) {
   const [bank, setBankRaw] = useState('');
   const [norek, setNorekRaw] = useState('');
   // "Lainnya": the customer picks one of every bank the account check supports
   const [others, setOthers] = useState<{ name: string; code: string }[] | null>(null);
-  const [otherCode, setOtherCode] = useState('');
+  const [otherCode, setOtherCodeRaw] = useState('');
   const [check, setCheck] = useState<BankCheckRes | null>(null);
   const [checking, setChecking] = useState(false);
   const setBank = (v: string) => {
@@ -616,25 +589,92 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
         .then((r) => setOthers(r.banks))
         .catch(() => setOthers([]));
   };
-  const setNorek: typeof setNorekRaw = (v) => {
-    setNorekRaw(v);
+  const setOtherCode = (v: string) => {
+    setOtherCodeRaw(v);
+    setCheck(null);
+  };
+  const ketik = (k: string) => {
+    setNorekRaw((n) => (k === 'del' ? n.slice(0, -1) : k === 'clr' ? '' : (n + k).slice(0, 20)));
     setCheck(null);
   };
   const otherBank = others?.find((b) => b.code === otherCode) ?? null;
   const bankName = bank === 'Lainnya' && otherBank ? otherBank.name : bank;
   const bankCode = bank === 'Lainnya' ? otherCode || undefined : undefined;
-  const bankReady = !!bank && (bank !== 'Lainnya' || !others?.length || !!otherCode) && norek.length >= 6;
+  const ready = !!bank && (bank !== 'Lainnya' || !others?.length || !!otherCode) && norek.length >= 6;
   const runCheck = async () => {
     setChecking(true);
-    const r = (await post('check-bank', { bank: bankName, bankCode, norek })) as BankCheckRes | undefined;
+    const r = (await post('check-bank', { bank: bankName, bankCode, norek, ...(ke === 2 ? { ke: 2 } : {}) })) as BankCheckRes | undefined;
     setChecking(false);
     if (r) setCheck(r);
   };
-  const rekeningOk = metode === 'tunai' || check?.status === 'cocok' || check?.status === 'tidak_dicek';
+  const ok = check?.status === 'cocok' || check?.status === 'tidak_dicek';
+  return { ke, bank, setBank, norek, ketik, others, otherCode, setOtherCode, bankName, bankCode, ready, check, checking, runCheck, ok };
+}
+type Rekening = ReturnType<typeof useRekening>;
+
+/** Bank choice and the number typed on the keypad; with two accounts, tapping a block makes it the keypad's target. */
+function RekeningIsian({ r, aktif, onPilih, judul }: { r: Rekening; aktif?: boolean; onPilih?: () => void; judul?: ReactNode }) {
+  return (
+    <div className={`tb-rek-blok${judul ? ' dua' : ''}${aktif ? ' aktif' : ''}`} onClick={onPilih}>
+      {judul}
+      <div className={judul ? 'tb-rek-baris' : 'tb-rek-satu'}>
+        <select className="in" value={r.bank} onChange={(e) => r.setBank(e.target.value)} onFocus={onPilih} aria-label={`Bank rekening ${r.ke}`}>
+          <option value="">Pilih bank…</option>
+          {BANK_OPTIONS.map((b) => (
+            <option key={b}>{b}</option>
+          ))}
+        </select>
+        {r.bank === 'Lainnya' && !!r.others?.length && (
+          <select className="in" value={r.otherCode} onChange={(e) => r.setOtherCode(e.target.value)} onFocus={onPilih} aria-label={`Bank lain rekening ${r.ke}`}>
+            <option value="">Pilih bank lain…</option>
+            {r.others.map((b) => (
+              <option key={b.code} value={b.code}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+        )}
+        <div className={`in tb-norek ${r.norek ? 'isi' : ''}${aktif ? ' fokus' : ''}`}>{r.norek || (judul ? 'Isi nomor rekening' : 'Nomor rekening')}</div>
+      </div>
+      {(!r.check || r.check.status === 'tidak_cocok') && (
+        <button
+          className="btn ghost block"
+          disabled={!r.ready || r.checking}
+          onClick={(e) => {
+            e.stopPropagation();
+            void r.runCheck();
+          }}
+        >
+          {r.checking ? 'Mengecek rekening ke bank… (maks. ±25 detik)' : r.check ? 'Cek ulang rekening' : 'Cek rekening'}
+        </button>
+      )}
+      {r.check?.status === 'cocok' && (
+        <div className="bank-check ok">✓ Rekening terverifikasi — pemilik {r.check.namaBank ? <b>{r.check.namaBank}</b> : 'rekening'} cocok dengan nama di KTP.</div>
+      )}
+      {r.check?.status === 'tidak_cocok' && <div className="bank-check bad">✕ {r.check.pesan}</div>}
+      {r.check?.status === 'tidak_dicek' && (
+        <div className="bank-check warn">Rekening belum bisa dicek otomatis saat ini. Petugas keuangan akan memastikan nama pemilik rekening sebelum mentransfer.</div>
+      )}
+    </div>
+  );
+}
+
+function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unknown) => Promise<unknown> | void; token: string }) {
+  const total = totalTx(tx, 'final');
+  // Set by CS ("Split pembayaran"): the payout goes to two accounts of the seller, always by transfer.
+  const bagi = jumlahSplit(total, tx.split);
+  const [pilihan, setMetode] = useState<'transfer' | 'tunai'>('transfer');
+  const metode = bagi ? 'transfer' : pilihan;
+  const r1 = useRekening(token, post, 1);
+  const r2 = useRekening(token, post, 2);
+  const [aktif, setAktif] = useState<1 | 2>(1);
+  const rAktif = bagi && aktif === 2 ? r2 : r1;
+  const rekeningSiap = metode === 'tunai' || (r1.ready && r1.ok && (!bagi || (r2.ready && r2.ok)));
+  const rekeningBelumDicek = metode === 'transfer' && !rekeningSiap && r1.ready && (!bagi || r2.ready);
   const [sig, setSig] = useState<string | null>(null);
   const [setuju, setSetuju] = useState(false);
   const [busy, setBusy] = useState(false);
-  const key = (k: string) => setNorek((n) => (k === 'del' ? n.slice(0, -1) : k === 'clr' ? '' : (n + k).slice(0, 20)));
+  const pernyataan = pernyataanPersetujuan(tx.documents.find((d) => d.kind === 'kepemilikan')?.no ?? null, metode);
   return (
     <>
       <h1 className="tb-judul">Surat persetujuan transaksi</h1>
@@ -671,9 +711,14 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
             </tbody>
           </table>
           <ol className="tb-daftar">
-            {pernyataanPersetujuan(tx.documents.find((d) => d.kind === 'kepemilikan')?.no ?? null, metode).map((t) => (
+            {pernyataan.map((t) => (
               <li key={t}>{t}</li>
             ))}
+            {bagi && (
+              <li>
+                Dana dikirim ke 2 rekening yang saya isi: {rupiah(bagi[0])} ke rekening 1 dan {rupiah(bagi[1])} ke rekening 2.
+              </li>
+            )}
           </ol>
           <Centang checked={setuju} onChange={setSetuju}>
             Saya sudah membaca dan menyetujui isi surat ini
@@ -685,27 +730,39 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
           </div>
           <button
             className="btn block"
-            disabled={busy || (metode === 'transfer' && (!bankReady || !rekeningOk)) || !sig || !setuju}
+            disabled={busy || !rekeningSiap || !sig || !setuju}
             onClick={async () => {
               setBusy(true);
-              await post('finalize', { metode, bank: bankName, bankCode, norek, signature: sig, setuju });
+              await post('finalize', {
+                metode,
+                bank: r1.bankName,
+                bankCode: r1.bankCode,
+                norek: r1.norek,
+                ...(bagi ? { bank2: r2.bankName, bankCode2: r2.bankCode, norek2: r2.norek } : {}),
+                signature: sig,
+                setuju,
+              });
               setBusy(false);
             }}
           >
             Selanjutnya
           </button>
-          {metode === 'transfer' && bankReady && !rekeningOk && <p className="tb-catatan center">Tekan “Cek rekening” dulu — rekening harus atas nama Anda sendiri.</p>}
+          {rekeningBelumDicek && (
+            <p className="tb-catatan center">Tekan “Cek rekening” dulu — {bagi ? 'kedua rekening' : 'rekening'} harus atas nama Anda sendiri.</p>
+          )}
         </section>
         <section className="card tb-rekening">
-          <h2>{metode === 'transfer' ? 'Rekening untuk menerima dana' : 'Cara menerima dana'}</h2>
-          <div className="tb-metode">
-            <button type="button" className={metode === 'transfer' ? 'on' : ''} onClick={() => setMetode('transfer')}>
-              <span className="ms" aria-hidden>account_balance</span> Transfer bank
-            </button>
-            <button type="button" className={metode === 'tunai' ? 'on' : ''} onClick={() => setMetode('tunai')}>
-              <span className="ms" aria-hidden>payments</span> Tunai
-            </button>
-          </div>
+          <h2>Cara menerima dana</h2>
+          {!bagi && (
+            <div className="tb-metode">
+              <button type="button" className={metode === 'transfer' ? 'on' : ''} onClick={() => setMetode('transfer')}>
+                <span className="ms" aria-hidden>account_balance</span> Transfer bank
+              </button>
+              <button type="button" className={metode === 'tunai' ? 'on' : ''} onClick={() => setMetode('tunai')}>
+                <span className="ms" aria-hidden>payments</span> Tunai
+              </button>
+            </div>
+          )}
           {metode === 'tunai' ? (
             <p className="tb-info">
               <span className="ms" aria-hidden>info</span>
@@ -718,52 +775,50 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
               <p className="tb-info">
                 <span className="ms" aria-hidden>info</span>
                 <span>
-                  Nama pemilik rekening harus sama dengan nama Anda: <b>{tx.customer.nama}</b>.
+                  {bagi ? (
+                    <>Dana Anda dikirim ke 2 rekening. Nama pemilik setiap rekening harus sama dengan nama di KTP: <b>{tx.customer.nama}</b>.</>
+                  ) : (
+                    <>
+                      Nama pemilik rekening harus sama dengan nama Anda: <b>{tx.customer.nama}</b>.
+                    </>
+                  )}
                 </span>
               </p>
-              <select className="in" value={bank} onChange={(e) => setBank(e.target.value)}>
-                <option value="">Pilih bank…</option>
-                {BANK_OPTIONS.map((b) => (
-                  <option key={b}>{b}</option>
-                ))}
-              </select>
-              {bank === 'Lainnya' && !!others?.length && (
-                <select
-                  className="in"
-                  value={otherCode}
-                  onChange={(e) => {
-                    setOtherCode(e.target.value);
-                    setCheck(null);
-                  }}
-                >
-                  <option value="">Pilih bank lain…</option>
-                  {others.map((b) => (
-                    <option key={b.code} value={b.code}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
+              {bagi ? (
+                ([r1, r2] as const).map((r, i) => (
+                  <RekeningIsian
+                    key={r.ke}
+                    r={r}
+                    aktif={aktif === r.ke}
+                    onPilih={() => setAktif(r.ke)}
+                    judul={
+                      <>
+                        <div className="tb-rek-kepala">
+                          <b>Rekening {r.ke}</b>
+                          <b className="tb-rek-jumlah">{rupiah(bagi[i])}</b>
+                        </div>
+                        <small className="tb-rek-nama">
+                          Atas nama <b>{tx.customer.nama}</b>
+                        </small>
+                      </>
+                    }
+                  />
+                ))
+              ) : (
+                <RekeningIsian r={r1} />
               )}
-              <div className={`in tb-norek ${norek ? 'isi' : ''}`}>{norek || 'Nomor rekening'}</div>
               <div className="tb-keypad">
                 {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clr', '0', 'del'].map((k) => (
-                  <button type="button" key={k} onClick={() => key(k)} aria-label={k === 'del' ? 'Hapus satu angka' : k === 'clr' ? 'Hapus semua' : k}>
+                  <button
+                    type="button"
+                    key={k}
+                    onClick={() => rAktif.ketik(k)}
+                    aria-label={k === 'del' ? 'Hapus satu angka' : k === 'clr' ? 'Hapus semua' : bagi ? `${k} (rekening ${aktif})` : k}
+                  >
                     {k === 'del' ? <span className="ms" aria-hidden>backspace</span> : k === 'clr' ? 'Hapus' : k}
                   </button>
                 ))}
               </div>
-              {(!check || check.status === 'tidak_cocok') && (
-                <button className="btn ghost block" disabled={!bankReady || checking} onClick={runCheck}>
-                  {checking ? 'Mengecek rekening ke bank… (maks. ±25 detik)' : check ? 'Cek ulang rekening' : 'Cek rekening'}
-                </button>
-              )}
-              {check?.status === 'cocok' && (
-                <div className="bank-check ok">✓ Rekening terverifikasi — pemilik {check.namaBank ? <b>{check.namaBank}</b> : 'rekening'} cocok dengan nama di KTP.</div>
-              )}
-              {check?.status === 'tidak_cocok' && <div className="bank-check bad">✕ {check.pesan}</div>}
-              {check?.status === 'tidak_dicek' && (
-                <div className="bank-check warn">Rekening belum bisa dicek otomatis saat ini. Petugas keuangan akan memastikan nama pemilik rekening sebelum mentransfer.</div>
-              )}
             </>
           )}
           <BatasTunai total={total} tunai={metode === 'tunai'} />
@@ -889,6 +944,7 @@ const waktuId = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
 
 /** "Konfirmasi penerimaan dana" (jual): waiting for the Head Store, then the transfer / cash. */
 function Dana({ tx, post }: { tx: Transaction; post: (p: string, b: unknown) => Promise<unknown> | void }) {
+  const bagi = jumlahSplit(totalTx(tx, 'final'), tx.split);
   const validasi = tx.status === 'menunggu_validasi' || tx.step === 'headstore';
   const hp = tx.customer.hp ? `nomor ${tx.customer.hp.replace(/\d(?=\d{4})/g, '•')}` : 'WhatsApp Anda';
   return (
@@ -901,7 +957,13 @@ function Dana({ tx, post }: { tx: Transaction; post: (p: string, b: unknown) => 
             <Baris
               rows={[
                 ['Jumlah', <b className="tb-jumlah">{rupiah(totalTx(tx, 'final'))}</b>],
-                ...(tx.bank
+                ...(tx.bank && tx.bank2 && bagi
+                  ? ([
+                      ['Rekening 1', <>{rupiah(bagi[0])} · {tx.bank.bank} {tx.bank.norek}</>],
+                      ['Rekening 2', <>{rupiah(bagi[1])} · {tx.bank2.bank} {tx.bank2.norek}</>],
+                      ['Rekening penerima', tx.bank.atasNama],
+                    ] as [string, ReactNode][])
+                  : tx.bank
                   ? ([
                       ['Bank tujuan', tx.bank.bank],
                       ['Nomor rekening', tx.bank.norek],
@@ -924,7 +986,7 @@ function Dana({ tx, post }: { tx: Transaction; post: (p: string, b: unknown) => 
             <h2>Tanda terima dana</h2>
             <div className="tb-status-isi">
               <span className="tb-putar" aria-hidden />
-              <b>{validasi ? 'Transaksi sedang divalidasi' : tx.bank ? 'Dana sedang dikirim' : 'Petugas menyiapkan uang tunai'}</b>
+              <b>{validasi ? 'Transaksi sedang divalidasi' : tx.bank ? (tx.bank2 ? 'Dana sedang dikirim ke 2 rekening' : 'Dana sedang dikirim') : 'Petugas menyiapkan uang tunai'}</b>
               <span>
                 {validasi
                   ? 'Head Store sedang memeriksa transaksi Anda. Mohon tunggu sebentar di counter.'
@@ -1090,7 +1152,8 @@ function Finished({ tx, post }: { tx: Transaction; post: (p: string, b: unknown)
   const docs = [
     ...(tx.notaUrl ? [{ url: tx.notaUrl, title: 'Nota' }] : []),
     ...tx.documents.map((d) => ({ url: d.url, title: DOC_SHORT[d.kind] })),
-    ...(tx.paidProofUrl ? [{ url: tx.paidProofUrl, title: 'Bukti transfer' }] : []),
+    ...(tx.paidProofUrl ? [{ url: tx.paidProofUrl, title: tx.paidProof2Url ? 'Bukti transfer 1' : 'Bukti transfer' }] : []),
+    ...(tx.paidProof2Url ? [{ url: tx.paidProof2Url, title: 'Bukti transfer 2' }] : []),
     ...tx.items.filter((it) => it.reportUrl).map((it) => ({ url: laporanPdfUrl(it.reportUrl!), title: tx.items.length > 1 ? `Laporan XRF · Barang ${it.no}` : 'Laporan XRF' })),
   ];
   const hp = tx.customer.hp ? ` (${tx.customer.hp.replace(/\d(?=\d{4})/g, '•')})` : '';
@@ -1108,7 +1171,7 @@ function Finished({ tx, post }: { tx: Transaction; post: (p: string, b: unknown)
           <p className="tb-sub">
             {tx.jenis === 'beli'
               ? `${tx.beli.length} keping logam mulia (${rupiah(totalTx(tx, 'final'))}) sudah Anda terima.`
-              : `Dana ${rupiah(totalTx(tx, 'final'))} sudah ${tx.bank ? `ditransfer ke ${tx.bank.bank} •••${tx.bank.norek.slice(-4)}` : 'dibayarkan tunai'}.`}{' '}
+              : `Dana ${rupiah(totalTx(tx, 'final'))} sudah ${tx.bank ? `ditransfer ke ${tx.bank.bank} •••${tx.bank.norek.slice(-4)}${tx.bank2 ? ` dan ${tx.bank2.bank} •••${tx.bank2.norek.slice(-4)}` : ''}` : 'dibayarkan tunai'}.`}{' '}
             {tx.waSentAt ? `Seluruh dokumen transaksi sudah dikirim ke WhatsApp Anda${hp}. ` : ''}Anda juga dapat memindai kode QR di bawah ini, atau mengetuknya untuk membaca di sini.
           </p>
           <hr />

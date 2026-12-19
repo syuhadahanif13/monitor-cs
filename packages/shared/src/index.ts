@@ -143,6 +143,25 @@ export const BANK_CODES: Record<string, string> = {
  * cocok = matched; tidak_dicek = the check service was unavailable, so the account was accepted
  * unchecked and finance must verify the holder name before transferring.
  */
+export interface RekeningBayar {
+  bank: string;
+  norek: string;
+  atasNama: string;
+  bankCode?: string;
+  validasi?: BankValidasi;
+}
+
+/** Usulan jumlah ke rekening 1 saat CS membagi dana: Rp15 juta (batas transfer harian umum), atau separuh bila lebih kecil. */
+export function splitBawaan(total: number): number {
+  return total > 15_000_000 ? 15_000_000 : Math.floor(total / 2000) * 1000;
+}
+
+/** [rekening 1, rekening 2] bila dana dibagi; null bila satu rekening. */
+export function jumlahSplit(total: number, split: { jumlah1: number } | null | undefined): [number, number] | null {
+  if (!split || !(split.jumlah1 > 0) || split.jumlah1 >= total) return null;
+  return [split.jumlah1, total - split.jumlah1];
+}
+
 export interface BankValidasi {
   status: 'cocok' | 'tidak_dicek';
   score?: number | null;
@@ -402,7 +421,11 @@ export interface Transaction {
   /** Official price list (api-harga) frozen when the transaction started. Null = legacy: kadar × hargaMurni. */
   hargaTabel: PriceTable | null;
   approvedAt: string | null;
-  bank: { bank: string; norek: string; atasNama: string; bankCode?: string; validasi?: BankValidasi } | null;
+  bank: RekeningBayar | null;
+  /** Jual, dana dibagi ke dua rekening: rekening kedua (juga atas nama penjual). */
+  bank2?: RekeningBayar | null;
+  /** Jual: CS membagi dana ke dua rekening; jumlah1 ke rekening 1, sisanya ke rekening 2 (lihat jumlahSplit). */
+  split?: { jumlah1: number } | null;
   signatureUrl: string | null;          // TTD BAST
   notaUrl: string | null;
   /** Cek Emas: public result page (weight & kadar of every item, no price), once the check is finished. */
@@ -413,6 +436,8 @@ export interface Transaction {
   rating: number | null;
   ratingComment: string | null;
   paidProofUrl: string | null;          // bukti transfer
+  /** Bukti transfer ke rekening 2 (dana dibagi ke dua rekening). */
+  paidProof2Url?: string | null;
   receiptSignatureUrl: string | null;   // TTD tanda terima dana (tahap akhir)
   receivedAt: string | null;
   waSentAt: string | null;

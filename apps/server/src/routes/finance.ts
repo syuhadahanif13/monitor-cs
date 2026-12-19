@@ -53,7 +53,7 @@ export async function financeRoutes(app: FastifyInstance) {
 
   const daftar = async (s: ReturnType<typeof saring>, cabang: string[] | null, limit: number) =>
     q(
-      `SELECT t.id, t.no, t.status, t.step, t.jenis, t.total, t.bank, t.pembayaran, t.paid_at, t.received_at, t.created_at, t.demo, t.paid_by, t.paid_by_nama,
+      `SELECT t.id, t.no, t.status, t.step, t.jenis, t.total, t.bank, t.bank2, t.split_jumlah1, t.paid_proof2_path, t.pembayaran, t.paid_at, t.received_at, t.created_at, t.demo, t.paid_by, t.paid_by_nama,
               t.hs_validated_at, t.hs_validated_nama, t.paid_proof_path, t.pusat_ttd_at, t.pusat_ttd_nama,
               t.revisi_n, t.revisi_ubah, t.revisi_ke, t.revisi_dari, t.revisi_alasan, t.revisi_oleh, t.revisi_at,
               CASE WHEN t.fin_pegang_at > now() - interval '${PEGANG_MENIT} minutes' THEN t.fin_pegang_by END AS pegang_by,
@@ -147,7 +147,14 @@ export async function financeRoutes(app: FastifyInstance) {
       masukMenunggu,
       ringkasan: Object.fromEntries(sum.map((r) => [r.status, { n: r.n, total: Number(r.total) }])),
       rekap: rekap.map((r) => ({ ...r, total: Number(r.total) })),
-      rows: rows.map(({ paid_proof_path, ...r }) => ({ ...r, total: Number(r.total), paidProofUrl: fileUrl(paid_proof_path), notaUrl: notaUrlOf(r.id, r.status) })),
+      rows: rows.map(({ paid_proof_path, paid_proof2_path, split_jumlah1, ...r }) => ({
+        ...r,
+        total: Number(r.total),
+        split: split_jumlah1 != null ? { jumlah1: Number(split_jumlah1) } : null,
+        paidProofUrl: fileUrl(paid_proof_path),
+        paidProof2Url: fileUrl(paid_proof2_path),
+        notaUrl: notaUrlOf(r.id, r.status),
+      })),
     };
   });
 
@@ -241,12 +248,12 @@ export async function financeRoutes(app: FastifyInstance) {
     if (lain) throw new HttpError(409, `Transaksi sedang dipegang ${lain}`);
   };
 
-  app.post('/api/finance/tx/:id/paid', { bodyLimit: 12 * 1024 * 1024 }, async (req) => {
+  app.post('/api/finance/tx/:id/paid', { bodyLimit: 24 * 1024 * 1024 }, async (req) => {
     const s = financeOf(req);
     const t = await txFinance(s, (req.params as { id: string }).id);
     if (t.status !== 'menunggu_pembayaran') throw bad('Transaksi tidak sedang menunggu pembayaran');
     cekPegang(t, s);
-    await payout(t, s, (req.body as any)?.bukti);
+    await payout(t, s, (req.body as any)?.bukti, (req.body as any)?.bukti2);
     await q('UPDATE transactions SET fin_pegang_by = NULL, fin_pegang_nama = NULL, fin_pegang_at = NULL WHERE id = $1', [t.id]);
     return { ok: true };
   });
@@ -295,7 +302,7 @@ export async function financeRoutes(app: FastifyInstance) {
     if (alasan.length < 5) throw bad('Tulis alasan pembatalan pembayaran');
     cekPegang(t, s);
     await q(
-      `UPDATE transactions SET status = 'menunggu_pembayaran', step = 'pembayaran', paid_at = NULL, completed_at = NULL, paid_proof_path = NULL, paid_by = NULL, paid_by_nama = NULL
+      `UPDATE transactions SET status = 'menunggu_pembayaran', step = 'pembayaran', paid_at = NULL, completed_at = NULL, paid_proof_path = NULL, paid_proof2_path = NULL, paid_by = NULL, paid_by_nama = NULL
         WHERE id = $1 AND status IN ('dibayar', 'lunas') AND received_at IS NULL`,
       [t.id],
     );

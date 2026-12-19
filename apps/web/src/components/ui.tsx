@@ -273,12 +273,14 @@ export function ItemTable({
           ) : (
             <>
               <th>Jenis</th>
-              <th>Item</th>
+              <th>Barang</th>
               <th>Status</th>
-              <th className="num">Bersih · awal → validasi</th>
-              <th className="num">Kadar · awal → validasi</th>
-              <th>Karat</th>
-              <th className="num">Nilai</th>
+              <th className="num">Berat bersih · awal → validasi</th>
+              <th className="num">{cek ? 'Kadar' : 'Kadar harga'} · awal → validasi</th>
+              <th>{cek ? 'Karat' : 'Kelas'}</th>
+              {!cek && <th className="num">Harga/gr</th>}
+              {!cek && <th className="num">Estimasi</th>}
+              {aksi && <th aria-label="Aksi" />}
             </>
           )}
         </tr>
@@ -333,10 +335,10 @@ export function ItemTable({
               ) : (
                 <>
                   <td className="muted" data-label="Jenis">{it.jenis}</td>
-                  <td data-label="Item" className="m-title">
+                  <td data-label="Barang" className="m-title">
                     <b>{it.nama}</b>
                   </td>
-                  <td data-label="Status">{pakaiAwal ? <span className="pill ok">✓ Hasil cek awal</span> : status(p, phase, terkunci, it.jenis)}</td>
+                  <td data-label="Status">{pakaiAwal ? status(it.awal, 'awal', true, it.jenis) : status(p, phase, terkunci, it.jenis)}</td>
                   <td className="num" data-label="Berat bersih">
                     <span className="arrow">{gram(beratBersih(it.awal))} → </span>
                     <b>{gram(beratBersih(p))}</b>
@@ -349,9 +351,17 @@ export function ItemTable({
                     <Delta a={kadarAcuan(it.awal)} b={k} unit="%" />
                   </td>
                   <td data-label="Kelas harga">{k != null && <span className="karat">{hargaItem(tx, it, p).kelas ?? '–'}</span>}</td>
-                  <td className="num" data-label="Nilai">
-                    <b>{rupiah(nilaiPhase(tx, it, p))}</b>
-                  </td>
+                  {!cek && <td className="num" data-label="Harga/gr">{k != null ? rupiah(hargaItem(tx, it, p).perGram) : '–'}</td>}
+                  {!cek && (
+                    <td className="num" data-label="Estimasi">
+                      <b>{rupiah(nilaiPhase(tx, it, p))}</b>
+                    </td>
+                  )}
+                  {aksi && (
+                    <td className="it-aksi" onClick={(e) => e.stopPropagation()}>
+                      {aksi(it)}
+                    </td>
+                  )}
                 </>
               )}
             </tr>
@@ -379,15 +389,18 @@ export function ItemTable({
                 <tr key={pt.id} className="sub-item">
                   <td data-label="No">{subNo(it.no, pi)}</td>
                   <td className="muted" data-label="Jenis">
-                    sub item
+                    Sub item
                   </td>
                   <td data-label="Sub item" className="m-title">
                     {pt.nama}
                   </td>
-                  <td />
-                  <td colSpan={4} className="muted sub-note">
-                    {pt.berat != null ? `${gram(pt.berat)} · ` : ''}termasuk dalam berat item {it.no}
+                  <td>
+                    <span className="ms it-info" title={`Termasuk dalam berat barang ${it.no}`} aria-label={`Termasuk dalam berat barang ${it.no}`}>
+                      info
+                    </span>
                   </td>
+                  <td className="num">{pt.berat != null ? gram(pt.berat) : ''}</td>
+                  <td colSpan={(cek ? 2 : 4) + (aksi ? 1 : 0)} />
                 </tr>
               ),
             )}
@@ -396,6 +409,24 @@ export function ItemTable({
           );
         })}
       </tbody>
+      {total && phase === 'validasi' && (
+        <tfoot>
+          <tr className="it-total">
+            <td colSpan={3} />
+            <td className="num">Total</td>
+            <td className="num">
+              <b>{gram(tx.items.reduce((a, it) => a + (beratBersih(phaseStarted(it.validasi) ? it.validasi : it.awal) ?? 0), 0))}</b>
+            </td>
+            <td colSpan={cek ? 2 : 3} />
+            {!cek && (
+              <td className="num">
+                <b>{rupiah(tx.items.reduce((a, it) => a + (nilaiPhase(tx, it, phaseStarted(it.validasi) ? it.validasi : it.awal) ?? 0), 0))}</b>
+              </td>
+            )}
+            {aksi && <td />}
+          </tr>
+        </tfoot>
+      )}
       {total && phase === 'awal' && (
         <tfoot>
           <tr className="it-total">
@@ -419,7 +450,7 @@ export function ItemTable({
 }
 
 /** XRF average of a set of points, "–" when there are none. */
-function rataXrf(xs: { au: number }[]): string {
+export function rataXrf(xs: { au: number }[]): string {
   if (!xs.length) return '–';
   return persen(Math.round((xs.reduce((a, x) => a + x.au, 0) / xs.length) * 100) / 100);
 }

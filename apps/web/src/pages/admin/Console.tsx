@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import AdminLinks from './AdminLinks';
 import BranchSwitch from '../../components/BranchSwitch';
@@ -31,6 +32,8 @@ import {
   persen,
   rupiah,
   totalTx,
+  splitBawaan,
+  jumlahSplit,
   type Item,
   type Phase,
   type GoogleReview,
@@ -55,6 +58,7 @@ import {
 import { api, fmtTime, getToken, setToken, useCounterLive, type AntrianCall, type UnassignedXrf } from '../../api';
 import { ELEMENT_NAMES } from '../../components/customer';
 import { CamPanel, FotoBesar, RunClock, ItemTable, Qr, RekeningBadge, ScaleBadge, TopBar, namaCabang, scaleSourceText, useToast } from '../../components/ui';
+import { bukaChat } from '../../components/Chat';
 import { DeviceVideo, ambilBingkai, captureJpeg, captureJpegTunggu, fotoBukti, kecilkanGambar, useVideoDevices } from '../../components/deviceCam';
 import { BeliDone, BeliItems } from './Beli';
 import { TtdCs } from '../../components/TtdCs';
@@ -630,6 +634,67 @@ function HargaDialog({ me, onClose, onSaved, run }: { me: Me; onClose: () => voi
           ))}
       </div>
     </div>
+  );
+}
+
+/**
+ * Jual, Surat persetujuan: CS divides the payout over two accounts of the seller (e.g. a bank's daily transfer
+ * limit). CS sets the amount to account 1; account 2 gets the rest. The customer's tablet then asks for both accounts.
+ */
+function SplitDialog({ tx, run, onClose }: { tx: Transaction; run: (fn: () => Promise<unknown>, ok?: string) => void; onClose: () => void }) {
+  const total = totalTx(tx, 'final');
+  const [v, setV] = useState(String(tx.split?.jumlah1 ?? splitBawaan(total)));
+  const j1 = Number(v) || 0;
+  const j2 = total - j1;
+  const salah = j1 < 10_000 ? 'Jumlah ke rekening 1 minimal Rp10.000' : j2 < 10_000 ? 'Jumlah ke rekening 2 minimal Rp10.000' : null;
+  const simpan = (jumlah1: number | null) =>
+    run(async () => {
+      await api(`/api/tx/${tx.id}/split`, { body: { jumlah1 } });
+      onClose();
+    }, jumlah1 ? 'Dana dibagi ke 2 rekening' : 'Dana kembali ke 1 rekening');
+  return createPortal(
+    <div className="pair-overlay cs-dialog" role="dialog" aria-label="Split pembayaran" onClick={onClose}>
+      <div className="cs-dialog-kotak" onClick={(e) => e.stopPropagation()}>
+        <div className="cs-dialog-kepala">
+          <div>
+            <h2>Split pembayaran</h2>
+            <p>Dana {rupiah(total)} dikirim ke 2 rekening atas nama {tx.customer.nama}.</p>
+          </div>
+          <button type="button" className="cs-tutup" aria-label="Tutup" onClick={onClose}>
+            <img src="/figma-cs/tutup.svg" alt="" width={20} height={20} />
+          </button>
+        </div>
+        <label className="cs-split-baris">
+          <span>Rekening 1</span>
+          <span className="cs-split-rp">
+            Rp
+            <input
+              className="in"
+              inputMode="numeric"
+              aria-label="Jumlah ke rekening 1"
+              value={j1 ? j1.toLocaleString('id-ID') : ''}
+              onChange={(e) => setV(e.target.value.replace(/\D/g, ''))}
+            />
+          </span>
+        </label>
+        <div className="cs-split-baris">
+          <span>Rekening 2</span>
+          <b>{j2 > 0 ? rupiah(j2) : '–'}</b>
+        </div>
+        <p className={`cs-dialog-catatan${salah ? ' salah' : ''}`}>{salah ?? 'Pelanggan mengisi kedua rekening di tablet. Nama pemilik setiap rekening harus sama dengan nama di KTP.'}</p>
+        <div className="cs-split-aksi">
+          {tx.split && (
+            <button type="button" className="btn ghost" onClick={() => simpan(null)}>
+              Kembali ke 1 rekening
+            </button>
+          )}
+          <button type="button" className="btn" disabled={!!salah} onClick={() => simpan(j1)}>
+            Simpan
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -1401,10 +1466,10 @@ function ActiveTx({
   const goto = (step: StepKey) => run(() => api(`/api/tx/${tx.id}/step`, { body: { step } }));
   // Validasi = CS confirms the first check; re-weighing / XRF is optional (opened on demand).
   const started = tx.items.some((it) => phaseStarted(it.validasi));
-  const [ulang, setUlang] = useState(started);
-  useEffect(() => {
-    if (started) setUlang(true);
-  }, [started]);
+  // Validasi opens on the comparison table; "Cek ulang" on a row opens that item's check (ulang).
+  const [ulang, setUlang] = useState(false);
+  const [splitBuka, setSplitBuka] = useState(false);
+  const bagi = jumlahSplit(totalTx(tx, 'final'), tx.split);
   const [batal, setBatal] = useState(false);
   const measuring = tx.step === 'cek' || tx.step === 'welcome' || (tx.step === 'validasi' && ulang);
 
@@ -1619,6 +1684,83 @@ function ActiveTx({
       </>
     );
 
+  if (!beli && !cek && tx.step === 'tinjau')
+    return (
+      <>
+        <div className="cs-tawar">
+          <StepHint tx={tx} />
+          <div className="card cs-tawar-kartu">
+            <div className="cs-tawar-total">
+              <small>Jumlah yang diterima pelanggan</small>
+              <b>{rupiah(totalTx(tx, 'final'))}</b>
+            </div>
+            {bagi && (
+              <dl className="cs-split-ringkas">
+                <div>
+                  <dt>Rekening 1</dt>
+                  <dd>{rupiah(bagi[0])}</dd>
+                </div>
+                <div>
+                  <dt>Rekening 2</dt>
+                  <dd>{rupiah(bagi[1])}</dd>
+                </div>
+              </dl>
+            )}
+            <div className="cs-tawar-aksi">
+              <button type="button" className="btn ghost" onClick={() => setSplitBuka(true)}>
+                {bagi ? 'Ubah split pembayaran' : 'Split pembayaran'}
+              </button>
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => confirm('Kembali ke Validasi? Tablet pelanggan ikut kembali; pelanggan belum menandatangani apa pun.') && goto('validasi')}
+              >
+                Kembali ke validasi
+              </button>
+            </div>
+          </div>
+        </div>
+        {splitBuka && <SplitDialog tx={tx} run={run} onClose={() => setSplitBuka(false)} />}
+        {kaki}
+      </>
+    );
+
+  if (!beli && tx.step === 'validasi' && !ulang)
+    return (
+      <>
+        <StepHint tx={tx} />
+        <div className="cs-rincian-lepas">
+          <h2>Rincian pemeriksaan</h2>
+          <ItemTable
+            tx={tx}
+            phase="validasi"
+            total
+            aksi={(it) => (
+              <button
+                type="button"
+                className="cs-cek-ulang"
+                onClick={() => {
+                  setSel(it.id);
+                  setUlang(true);
+                }}
+              >
+                <span className="ms" aria-hidden>
+                  refresh
+                </span>
+                Cek ulang
+              </button>
+            )}
+          />
+        </div>
+        <div className="cs-navigasi cs-navigasi-kanan">
+          <button className="btn" onClick={() => goto('tinjau')}>
+            Selanjutnya
+          </button>
+        </div>
+        {kaki}
+      </>
+    );
+
   return (
     <>
       <StepHint tx={tx} />
@@ -1707,11 +1849,12 @@ function ActiveTx({
                     : 'Periksa hasil cek awal di tabel. Bila sesuai, lanjutkan — harga final memakai hasil cek awal. Timbang ulang / XRF hanya bila perlu.'}
                 </p>
                 <div className="cs-validasi-aksi">
-                  {!started && (
-                    <button className="btn ghost" onClick={() => setUlang((u) => !u)}>
-                      {ulang ? 'Tutup pengukuran ulang' : 'Ukur ulang (opsional)'}
-                    </button>
-                  )}
+                  <button className="btn ghost" onClick={() => setUlang(false)}>
+                    <span className="ms" aria-hidden>
+                      arrow_back
+                    </span>
+                    Rincian validasi
+                  </button>
                   <button className="btn" onClick={() => goto('tinjau')}>
                     Validasi sesuai, lanjut
                   </button>
@@ -2078,20 +2221,25 @@ function StepHint({ tx }: { tx: Transaction }) {
   } else {
     const hint: Partial<Record<StepKey, string>> = {
       welcome: 'Pelanggan mengisi survei di tablet. Tambahkan item emas.',
-      cek: 'Pelanggan sudah selesai mengisi data. Timbang, foto, dan uji kadar tiap item.',
-      persetujuan: tx.approvedAt ? 'Pelanggan setuju estimasi & surat kepemilikan ditandatangani' : 'Menunggu pelanggan menyetujui estimasi & menandatangani surat kepemilikan di tablet…',
-      validasi: 'Validasi hasil cek awal. Timbang ulang / XRF hanya bila perlu.',
-      tinjau: 'Menunggu pelanggan mengisi rekening & menandatangani surat persetujuan transaksi di tablet…',
+      cek: 'Pelanggan sudah selesai mengisi data',
+      persetujuan: tx.approvedAt ? 'Surat kepemilikan sudah ditandatangani pelanggan' : 'Menunggu persetujuan dan tanda tangan pelanggan',
+      validasi: 'Pastikan data semua barang sudah benar. Lakukan pemeriksaan ulang barang jika diperlukan.',
+      tinjau: 'Menunggu pelanggan mengisi rekening dan tanda tangan',
     };
     teks = hint[tx.step];
     ok = tx.step === 'cek' || (tx.step === 'persetujuan' && !!tx.approvedAt);
   }
   if (!teks) return null;
+  const tunggu = !ok && teks.startsWith('Menunggu');
   return (
     <div className={`cs-status${ok ? ' ok' : ''}`} role="status">
-      <span className="ms" aria-hidden>
-        {ok ? 'check_circle' : 'info'}
-      </span>
+      {tunggu ? (
+        <span className="cs-status-putar" aria-hidden />
+      ) : (
+        <span className="ms" aria-hidden>
+          {ok ? 'check_circle' : 'info'}
+        </span>
+      )}
       {teks}
     </div>
   );
@@ -2649,48 +2797,122 @@ function DoneTx({
   const wa = waNumber(tx.customer.hp);
   const waLink = wa ? `https://wa.me/${wa}?text=${encodeURIComponent(waMessage(tx, location.origin))}` : null;
 
+  const jam = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '');
+  const lunas = tx.status === 'lunas';
+  const disetujui = tx.status === 'menunggu_pembayaran' || lunas;
+  // Payment progress as in Konsol CS V2: done (✓ + time), the current one (spinner), the rest still to come.
+  const alur: { teks: string; selesai: boolean; at?: string | null }[] = [
+    { teks: 'Pembayaran diajukan ke head store', selesai: true },
+    { teks: 'Pembayaran disetujui oleh head store', selesai: disetujui, at: tx.headStore?.validatedAt },
+    { teks: tx.bank ? 'Pembayaran sedang diproses oleh tim finance' : 'Uang tunai disiapkan di loket', selesai: lunas },
+    { teks: tx.bank ? (tx.bank2 ? 'Dana berhasil dikirim ke 2 rekening pelanggan' : 'Dana berhasil dikirim ke pelanggan') : 'Uang tunai diserahkan ke pelanggan', selesai: lunas, at: tx.paidAt },
+    { teks: 'Pelanggan mengonfirmasi penerimaan dana', selesai: !!tx.receivedAt, at: tx.receivedAt },
+  ];
+  const sekarang = alur.findIndex((a) => !a.selesai);
+
   return (
-    <div className="row" style={{ flexWrap: 'wrap' }}>
-      <div className="total-card grow" style={{ minWidth: 300 }}>
-        <div className="eyebrow">Total dibayarkan ke {tx.customer.nama}</div>
-        <div className="big">{rupiah(total)}</div>
-        <div style={{ fontSize: 15 }}>
-          {tx.bank ? (
+    <div className="cs-bayar">
+      <div className="card cs-bayar-detail">
+        <h2>{tx.bank ? 'Detail transfer' : 'Detail pembayaran'}</h2>
+        <dl>
+          <div>
+            <dt>{tx.bank ? 'Jumlah yang dikirim' : 'Jumlah yang dibayar tunai'}</dt>
+            <dd className="cs-bayar-jumlah">{rupiah(total)}</dd>
+          </div>
+          {tx.bank && tx.bank2 && jumlahSplit(total, tx.split) ? (
+            ([tx.bank, tx.bank2] as const).map((b, i) => (
+              <div key={i}>
+                <dt>
+                  Rekening {i + 1} · {rupiah(jumlahSplit(total, tx.split)![i])}
+                </dt>
+                <dd className="cs-bayar-norek">
+                  {b.bank} · {b.norek}
+                  <button type="button" className="cs-salin" title={`Salin nomor rekening ${i + 1}`} aria-label={`Salin nomor rekening ${i + 1}`} onClick={() => navigator.clipboard.writeText(b.norek)}>
+                    <span className="ms" aria-hidden>
+                      content_copy
+                    </span>
+                  </button>
+                </dd>
+                <dd>
+                  a.n. {b.atasNama} <RekeningBadge v={b.validasi} />
+                </dd>
+              </div>
+            ))
+          ) : tx.bank ? (
             <>
-              {tx.bank.bank} · <b style={{ letterSpacing: 1 }}>{tx.bank.norek}</b> a.n. {tx.bank.atasNama}
-              <div style={{ marginTop: 6 }}>
-                <RekeningBadge v={tx.bank.validasi} />
+              <div>
+                <dt>Bank tujuan</dt>
+                <dd>{tx.bank.bank}</dd>
+              </div>
+              <div>
+                <dt>Nomor rekening</dt>
+                <dd className="cs-bayar-norek">
+                  {tx.bank.norek}
+                  <button type="button" className="cs-salin" title="Salin nomor rekening" aria-label="Salin nomor rekening" onClick={() => navigator.clipboard.writeText(tx.bank!.norek)}>
+                    <span className="ms" aria-hidden>
+                      content_copy
+                    </span>
+                  </button>
+                </dd>
+              </div>
+              <div>
+                <dt>Nama pemilik rekening</dt>
+                <dd>
+                  {tx.bank.atasNama} <RekeningBadge v={tx.bank.validasi} />
+                </dd>
               </div>
             </>
           ) : (
-            <b>💵 Dibayar tunai di counter</b>
+            <div>
+              <dt>Cara pembayaran</dt>
+              <dd>Tunai di loket</dd>
+            </div>
           )}
-        </div>
-        {tx.bank && (
-          <button className="btn gold sm" style={{ marginTop: 10 }} onClick={() => navigator.clipboard.writeText(tx.bank!.norek)}>
-            Salin nomor rekening
-          </button>
-        )}
-        <div style={{ marginTop: 12, fontSize: 13, opacity: 0.85 }}>
-          {tx.items.length} item · {tx.no}
-          {tx.rating != null && (
-            <>
-              {' '}
-              · penilaian pelanggan {'★'.repeat(tx.rating)}
-              {tx.ratingComment ? ` — “${tx.ratingComment}”` : ''}
-            </>
-          )}
-        </div>
+          <div>
+            <dt>Transaksi</dt>
+            <dd>
+              {tx.no} · {tx.items.length} barang
+              {tx.rating != null && (
+                <>
+                  {' '}
+                  · penilaian {'★'.repeat(tx.rating)}
+                  {tx.ratingComment ? ` — “${tx.ratingComment}”` : ''}
+                </>
+              )}
+            </dd>
+          </div>
+        </dl>
       </div>
 
-      <div className="card grow" style={{ minWidth: 320 }}>
+      <div className="card cs-bayar-status">
         <header>
-          {tx.status === 'menunggu_validasi' && '6 · Validasi Head Store'}
-          {tx.status === 'menunggu_pembayaran' && '7 · Pembayaran'}
-          {tx.status === 'lunas' && 'Selesai'}
-          <span className={`pill ${tx.status === 'lunas' ? 'ok' : 'live'}`}>{STATUS_LABEL[tx.status]}</span>
+          <h2>Status pembayaran</h2>
+          <button type="button" className="cs-chat-fin" onClick={() => bukaChat(`tx:${tx.id}`)}>
+            <span className="ms" aria-hidden>
+              chat
+            </span>
+            Chat finance
+          </button>
         </header>
         <div className="body">
+          {!lunas && <p className="cs-bayar-cat">Pembayaran sedang diproses. Status akan diperbarui secara otomatis.</p>}
+          <ol className="cs-bayar-alur">
+            {alur.map((a, i) => (
+              <li key={a.teks} className={a.selesai ? 'ok' : i === sekarang ? 'kini' : ''}>
+                {a.selesai ? (
+                  <span className="ms" aria-hidden>
+                    check_circle
+                  </span>
+                ) : i === sekarang ? (
+                  <span className="cs-status-putar" aria-hidden />
+                ) : (
+                  <span className="cs-bayar-bulat" aria-hidden />
+                )}
+                <span>{a.teks}</span>
+                {a.selesai && a.at && <time>{jam(a.at)}</time>}
+              </li>
+            ))}
+          </ol>
           {tx.status === 'menunggu_validasi' && (
             <p style={{ marginTop: 0 }}>
               <span className="analysing" style={{ color: 'var(--maroon)', justifyContent: 'flex-start' }}>
@@ -2703,17 +2925,6 @@ function DoneTx({
             </p>
           )}
           {tx.status === 'menunggu_validasi' && <TtdCs tx={tx} run={run} />}
-          {tx.status === 'menunggu_pembayaran' && tx.bank && role === 'cs' && (
-            <p style={{ marginTop: 0 }}>
-              <span className="analysing" style={{ color: 'var(--maroon)', justifyContent: 'flex-start' }}>
-                <span className="dot" style={{ background: 'var(--gold)' }} />
-                <span>
-                  ✓ Divalidasi Head Store{tx.headStore?.by ? ` (${tx.headStore.by})` : ''} · diteruskan ke <b>Finance pusat</b>.
-                </span>
-              </span>{' '}
-              Tablet pelanggan menampilkan bahwa dana sedang dikirim dan notifikasi menyusul lewat WhatsApp. Pelanggan boleh meninggalkan counter.
-            </p>
-          )}
           {tx.status === 'menunggu_pembayaran' && !(tx.bank && role === 'cs') && (
             <>
               <p style={{ marginTop: 0 }}>

@@ -19,6 +19,7 @@ import {
   hargaItem,
   karat,
   nilaiPhase,
+  totalTx,
 } from '@rajaemas/shared';
 import { cleanAgama, cleanDob, readIdDoc, readKtp } from '../ktp.ts';
 import { IdvError, idvEnabled, verifyIdentity } from '../idv.ts';
@@ -625,6 +626,28 @@ export async function transaksiRoutes(app: FastifyInstance) {
     }));
   });
 
+  // Jual, tahap Surat persetujuan: CS membagi dana ke dua rekening (jumlah1 ke rekening 1, sisanya ke rekening 2),
+  // atau kembali ke satu rekening (jumlah1 = null). Tablet pelanggan langsung meminta dua rekening.
+  app.post('/api/tx/:id/split', async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const tx = await loadTx(id);
+    if (!tx || tx.branch.id !== s.branchId) throw new HttpError(404, 'Transaksi tidak ditemukan');
+    if (tx.jenis !== 'jual' || tx.status !== 'aktif' || tx.step !== 'tinjau') throw bad('Dana bisa dibagi di tahap Surat persetujuan');
+    const raw = (req.body as { jumlah1?: number | null } | null)?.jumlah1;
+    let jumlah1: number | null = null;
+    if (raw != null) {
+      const total = totalTx(tx, 'final');
+      jumlah1 = Math.round(Number(raw));
+      if (!Number.isFinite(jumlah1) || jumlah1 < 10_000) throw bad('Jumlah ke rekening 1 minimal Rp10.000');
+      if (total - jumlah1 < 10_000) throw bad('Jumlah ke rekening 2 minimal Rp10.000');
+    }
+    await q('UPDATE transactions SET split_jumlah1 = $1 WHERE id = $2', [jumlah1, id]);
+    await audit(id, s.nama, jumlah1 ? 'tx.split' : 'tx.split_batal', jumlah1 ? { jumlah1, total: totalTx(tx, 'final') } : {});
+    await publishTx(tx.counter.id);
+    return { ok: true };
+  });
+
   app.post('/api/tx/:id/step', async (req) => {
     const s = staffOf(req);
     const { id } = req.params as { id: string };
@@ -740,7 +763,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  app.post('/api/tx/:id/paid', { bodyLimit: 12 * 1024 * 1024 }, async (req) => {
+  app.post('/api/tx/:id/paid', { bodyLimit: 24 * 1024 * 1024 }, async (req) => {
     const s = staffOf(req);
     const { id } = req.params as { id: string };
     const t = await txForStaff(s, id);
@@ -772,7 +795,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
       await publishTx(t.counter_id);
       return { ok: true, menungguFinance: true };
     }
-    await payout(t, s, bukti);
+    await payout(t, s, bukti, (req.body as { bukti2?: string } | null)?.bukti2);
     return { ok: true };
   });
 

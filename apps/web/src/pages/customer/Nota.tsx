@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { DOC_SHORT, laporanPdfUrl, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rupiah, teksSni, terbilang, titikTampil, totalTx, type Ownership, type Transaction, identitas } from '@rajaemas/shared';
+import { DOC_SHORT, laporanPdfUrl, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rupiah, teksSni, terbilang, titikTampil, totalTx, jumlahSplit, type Ownership, type Transaction, identitas } from '@rajaemas/shared';
 import { api, fmtDate } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
 import { COMPANY } from '../../config';
@@ -169,17 +169,36 @@ function NotaJual({ tx }: { tx: NotaTx }) {
               <span>{kotak(transfer)} Transfer</span>
               <span>{kotak(false)} Lainnya</span>
             </div>
-            <div className="nota-rek">
-              <span>
-                No Rek : <b>{tx.bank?.norek ?? '……………'}</b>
-              </span>
-              <span>
-                Bank : <b>{tx.bank?.bank ?? '……………'}</b>
-              </span>
-              <span>
-                A.N : <b>{tx.bank?.atasNama ?? '……………'}</b>
-              </span>
-            </div>
+            {tx.bank && tx.bank2 && jumlahSplit(total, tx.split) ? (
+              ([tx.bank, tx.bank2] as const).map((b, i) => (
+                <div className="nota-rek" key={b.norek + i}>
+                  <span>
+                    Rek {i + 1} : <b>{b.norek}</b>
+                  </span>
+                  <span>
+                    Bank : <b>{b.bank}</b>
+                  </span>
+                  <span>
+                    A.N : <b>{b.atasNama}</b>
+                  </span>
+                  <span>
+                    Jumlah : <b>{rupiah(jumlahSplit(total, tx.split)![i])}</b>
+                  </span>
+                </div>
+              ))
+            ) : (
+              <div className="nota-rek">
+                <span>
+                  No Rek : <b>{tx.bank?.norek ?? '……………'}</b>
+                </span>
+                <span>
+                  Bank : <b>{tx.bank?.bank ?? '……………'}</b>
+                </span>
+                <span>
+                  A.N : <b>{tx.bank?.atasNama ?? '……………'}</b>
+                </span>
+              </div>
+            )}
             <div className="muted nota-terbilang">Terbilang: {terbilang(total)} rupiah</div>
           </div>
           <table className="nota-total">

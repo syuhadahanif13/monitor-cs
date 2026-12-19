@@ -6,7 +6,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { finalPhase, identitas, rupiah, totalTx, type Transaction, type TxStatus } from '@rajaemas/shared';
+import { finalPhase, identitas, jumlahSplit, rupiah, totalTx, type Transaction, type TxStatus } from '@rajaemas/shared';
 import { api, getToken } from '../../api';
 import { ItemTable, RekeningBadge, TopBar, namaCabang, useJudul, useToast } from '../../components/ui';
 import BranchSwitch from '../../components/BranchSwitch';
@@ -295,6 +295,18 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
                   </div>
                 ))
               )
+            ) : tx.bank && tx.bank2 && jumlahSplit(totalTx(tx, 'final'), tx.split) ? (
+              ([tx.bank, tx.bank2] as const).map((b, i) => (
+                <div key={i}>
+                  <div className="hsv-label">
+                    Rekening {i + 1} · {rupiah(jumlahSplit(totalTx(tx, 'final'), tx.split)![i])}
+                  </div>
+                  <b>
+                    {b.bank} · {b.norek}
+                  </b>
+                  <div className="hsv-label">a.n. {b.atasNama}</div>
+                </div>
+              ))
             ) : tx.bank ? (
               <>
                 <div className="hsv-label">Rekening tujuan</div>
@@ -315,7 +327,8 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
         <div className="hsv-cek">
           {tx.idv?.result === 'verified' && <Cek ok>Data cocok Dukcapil</Cek>}
           {tx.idv?.result === 'override' && <Cek title={tx.idv.alasan}>Tanpa verifikasi Dukcapil</Cek>}
-          {!beli && tx.bank?.validasi && (tx.bank.validasi.status === 'cocok' ? <Cek ok>Rekening cocok dengan KTP</Cek> : <Cek title={tx.bank.validasi.alasan ?? ''}>Rekening belum dicek</Cek>)}
+          {!beli && tx.bank?.validasi && (tx.bank.validasi.status === 'cocok' ? <Cek ok>Rekening{tx.bank2 ? ' 1' : ''} cocok dengan KTP</Cek> : <Cek title={tx.bank.validasi.alasan ?? ''}>Rekening{tx.bank2 ? ' 1' : ''} belum dicek</Cek>)}
+          {!beli && tx.bank2?.validasi && (tx.bank2.validasi.status === 'cocok' ? <Cek ok>Rekening 2 cocok dengan KTP</Cek> : <Cek title={tx.bank2.validasi.alasan ?? ''}>Rekening 2 belum dicek</Cek>)}
           {tx.documents.some((d) => d.meterai?.status === 'selesai') && <Cek ok>Surat bermeterai</Cek>}
           {beli && (tx.paidProofUrl ? <Cek ok>{tunai ? 'Foto uang tunai diunggah CS' : 'Bukti transfer diunggah CS'}</Cek> : <Cek>{tunai ? 'Tanpa foto uang tunai' : 'Tanpa bukti transfer'}</Cek>)}
           {!beli && (tx.ttdCs ? <Cek ok>Nota ditandatangani CS</Cek> : !tx.demo && perlu && <Cek>CS belum tanda tangan</Cek>)}
@@ -408,10 +421,19 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
                 <dd>
                   {tx.bank ? (
                     <>
+                      {tx.bank2 && 'Rekening 1: '}
                       {tx.bank.bank} · {tx.bank.norek} · a.n. {tx.bank.atasNama}
                       <div style={{ marginTop: 6 }}>
                         <RekeningBadge v={tx.bank.validasi} />
                       </div>
+                      {tx.bank2 && (
+                        <div style={{ marginTop: 8 }}>
+                          Rekening 2: {tx.bank2.bank} · {tx.bank2.norek} · a.n. {tx.bank2.atasNama}
+                          <div style={{ marginTop: 6 }}>
+                            <RekeningBadge v={tx.bank2.validasi} />
+                          </div>
+                        </div>
+                      )}
                     </>
                   ) : (
                     'Tunai'

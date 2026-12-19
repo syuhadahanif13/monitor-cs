@@ -25,7 +25,7 @@ import {
   type Transaction,
 } from '@rajaemas/shared';
 import type { useCounterLive } from '../../api';
-import { CamPanel } from '../../components/ui';
+import { CamPanel, rataXrf } from '../../components/ui';
 import { AirReveal, XrfReveal } from '../../components/customer';
 
 /** Labels of the numbered step bar per kind of transaction. */
@@ -112,15 +112,19 @@ export function RincianTabel({ tx, phase, aktifId }: { tx: Transaction; phase: P
     return (
       <tr key={it.id} className={it.id === aktifId ? 'sel' : ''}>
         <td>{it.no}</td>
-        <td>{it.jenis}</td>
         <td className="tb-barang">
-          {it.nama}
-          {!!it.parts?.length && <small>termasuk {it.parts.map((pt) => pt.nama).join(', ')}</small>}
+          <b>{it.nama || it.jenis}</b>
+          <small>
+            {it.jenis}
+            {it.parts?.length ? ` · termasuk ${it.parts.map((pt) => pt.nama).join(', ')}` : ''}
+          </small>
         </td>
         <td>{statusItem(it, phase, aktifId)}</td>
         <td className="num">{p.berat != null ? gram(p.berat) : '–'}</td>
         <td className="num">{p.berat != null ? gram(p.nonEmas ?? 0) : '–'}</td>
         <td className="num"><b>{bersih != null ? gram(bersih) : '–'}</b></td>
+        <td className="num">{rataXrf(xrfSebelumBongkar(p))}</td>
+        <td className="num">{rataXrf(xrfSetelahBongkar(p))}</td>
         <td className="num"><b>{k != null ? persen(k) : '–'}</b></td>
         <td>{h?.kelas ? <span className="karat">{h.kelas}</span> : '–'}</td>
         {!cek && <td className="num">{rupiah(h?.perGram)}</td>}
@@ -134,24 +138,25 @@ export function RincianTabel({ tx, phase, aktifId }: { tx: Transaction; phase: P
         <thead>
           <tr>
             <th>No</th>
-            <th>Jenis</th>
             <th>Barang</th>
             <th>Status</th>
             <th className="num">Berat</th>
             <th className="num">Non-emas</th>
             <th className="num">Berat bersih</th>
-            <th className="num">Kadar</th>
+            <th className="num">XRF 1</th>
+            <th className="num">XRF 2</th>
+            <th className="num">{cek ? 'Kadar' : 'Kadar harga'}</th>
             <th>Kelas</th>
             {!cek && <th className="num">Harga/gr</th>}
-            {!cek && <th className="num">Jumlah harga</th>}
+            {!cek && <th className="num">Estimasi</th>}
           </tr>
         </thead>
         <tbody>{rows}</tbody>
         <tfoot>
           <tr>
-            <td colSpan={6} className="num">Total</td>
+            <td colSpan={5} className="num">Total</td>
             <td className="num"><b>{gram(berat)}</b></td>
-            <td colSpan={cek ? 2 : 3} />
+            <td colSpan={cek ? 4 : 5} />
             {!cek && <td className="num"><b>{rupiah(total)}</b></td>}
           </tr>
         </tfoot>
