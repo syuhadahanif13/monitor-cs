@@ -19,12 +19,15 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 
 | Fitur | Ringkas | Bagian |
 |---|---|---|
-| Chat Finance ↔ Head Store ↔ CS | Tombol chat melayang dengan hitungan belum dibaca; dua pilihan ruang: **per transaksi** (tombol *Chat* di detail Finance, Head Store, halaman revisi) dan **per cabang** | [5.7b](#57b-chat-finance--head-store--cs) |
+| Split pembayaran ke dua rekening | CS membagi dana Jual ke dua rekening atas nama penjual di tahap Surat persetujuan; tablet meminta dan mengecek kedua rekening; Finance wajib mengunggah bukti untuk tiap transfer | [5.6](#56-persetujuan-validasi-bast) · [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
+| Finance v2 & tampilan HP | Tab Proses / Selesai / Semua, saringan grup · cabang · petugas · periode di panel *Filter*, tombol *Revisi* / *Konfirmasi*; di HP daftar saja, detail layar penuh dengan tombol tetap di bawah, *Pesan* di menu bawah | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
+| Konsol CS & tablet Jual V2 | Rincian barang dengan kolom XRF 1, XRF 2, Kadar harga, Kelas, Estimasi; Validasi sebagai tabel awal → validasi dengan *Cek ulang* per barang; layar Pembayaran CS dengan detail transfer, status 5 tahap, dan *Chat finance* | [6](#6-alur-kerja-di-counter-8-tahap) |
+| Chat Finance ↔ Head Store ↔ CS | Ruang **per transaksi** dan **per cabang**, masing-masing dua percakapan (Finance ↔ CS, Finance ↔ Head Store); lampiran foto/PDF dan kartu transaksi; panel kanan dengan tab, cari, pesan baru, notifikasi | [5.7b](#57b-chat-finance--head-store--cs) |
 | Revisi & rollback transaksi | Finance mengembalikan transaksi yang belum dibayar ke cabang (Head Store / CS) bila data tidak sesuai; Head Store merevisi sendiri atau meminta CS; CS hanya bisa mengubah data yang sudah diunggah selama revisi | [5.7a](#57a-revisi-transaksi-rollback) |
 | Grup finance & semua akses | Semua akun finance melihat dan membayar semua cabang; grup A (EMA) sampai I (tabel Mba Beti, 132 cabang) menjadi saringan di daftar dan unduhan | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | Transaksi dipegang satu finance | Transaksi yang dibuka finance A terkunci untuk finance lain (tampil *dipegang A*), lepas otomatis 15 menit tanpa kegiatan | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | Ekspor finance | Daftar pembayaran ke Excel dan PDF sesuai saringan (status, grup, cabang, periode, petugas); tercatat di audit | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
-| Rekonsiliasi bank (`/finance/rekonsiliasi`) | Impor mutasi rekening perusahaan (CSV/Excel), dicocokkan otomatis dengan pembayaran, cocok manual, tandai bukan pembayaran | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
+| Rekonsiliasi bank (`/finance/rekonsiliasi`, admin pusat) | Impor mutasi rekening perusahaan (CSV/Excel), dicocokkan otomatis dengan pembayaran, cocok manual, tandai bukan pembayaran | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | API CRM kunjungan IONBIT | `GET /api/crm/v1/ionbit-visits`: nasabah mana datang ke outlet mana di tanggal berapa menurut CRM IONBIT (riwayat sejak Juli 2024) | [12](#12-referensi-api) · [panduan](docs/CRM-API.md) |
 | API CRM antrian | `GET /api/crm/v1/queue-calls`: data antrian yang diterima dari mesin antrian, ditautkan ke kunjungan dan pelanggan yang dilayani | [12](#12-referensi-api) · [panduan](docs/CRM-API.md) |
 | API CRM ulasan Google | `GET /api/crm/v1/google-reviews`: siapa yang sudah / belum mengulas di Google Maps, cabang, waktu, dan foto bukti dari CS | [12](#12-referensi-api) · [panduan](docs/CRM-API.md) |
@@ -100,7 +103,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 | **Admin pusat** (`superadmin`) | Ya (`/admin/login`) | Semua fitur admin di **cabang mana pun**: pilih cabang di app bar (konsol, Pengaturan, `/edge`). Hanya admin pusat yang bisa mengubah password akun admin pusat |
 | **Admin cabang** | Ya (`/admin/login`, username + PIN 6 digit) | Semua fitur CS + ubah harga emas, tambah counter & petugas, lihat token edge & QR pemasangan |
 | **CS / petugas** | Ya | Konsol transaksi (jual & beli LM), timbang, foto, XRF, timbangan air, pilih pengukuran untuk harga, bayar tunai, riwayat. Data transaksi yang sudah dikirim tidak bisa diubah CS, kecuali saat transaksi dikembalikan kepadanya untuk revisi ([5.7a](#57a-revisi-transaksi-rollback)) |
-| **Finance** (`finance`) | Ya → langsung ke `/finance` | **Semua akun finance melihat dan membayar semua cabang** (grup hanya saringan). Pembayaran transfer ke penjual: unggah bukti, batalkan status dibayar (dengan alasan), kembalikan ke cabang untuk revisi, tanda tangan Pusat di nota, ekspor Excel/PDF, rekonsiliasi bank. Setiap pembayaran mencatat petugas finance yang melakukannya. Hanya admin pusat yang bisa membuat akun finance dan mengatur grupnya |
+| **Finance** (`finance`) | Ya → langsung ke `/finance` | **Semua akun finance melihat dan membayar semua cabang** (grup hanya saringan). Pembayaran transfer ke penjual: unggah bukti, batalkan status dibayar (dengan alasan), kembalikan ke cabang untuk revisi, tanda tangan Pusat di nota, ekspor Excel/PDF, chat dengan CS dan Head Store. Setiap pembayaran mencatat petugas finance yang melakukannya. Hanya admin pusat yang bisa membuat akun finance dan mengatur grupnya |
 | **Checker emas** (`checker`) | Ya → langsung ke `/checker` | Melihat emas yang dibeli cabangnya dan mencetak label termal |
 | **Head Store** (`headstore`) | Ya → langsung ke `/headstore` | Kepala toko cabang. Memeriksa setiap transaksi jual cabangnya setelah pelanggan menandatangani BAST (hasil timbang & kadar awal → final, foto, identitas, rekening tujuan), lalu **Validasi** (naik ke Finance / CS tunai) atau **Tolak** dengan alasan (transaksi batal). Bisa **merevisi** data transaksi yang menunggu validasinya, meminta CS merevisi, atau menarik transaksi yang sudah divalidasi tetapi belum dibayar ([5.7a](#57a-revisi-transaksi-rollback)). Akun pribadi tiap Head Store / Vice Head dari data karyawan REI (username = NIP, mis. `ema.0223004`; lihat bagian *Head Store dari data karyawan REI*). Cabang tanpa akun pribadi memakai akun umum `headstore.<kode>`. Admin pusat membuat PIN-nya sekaligus (*Buat akun / PIN Head Store*, CSV diunduh sekali) |
 | **Akun demo** (`staff.demo = true`) | Ya | Seperti CS, tetapi tanpa foto KTP & verifikasi Dukcapil, dan bisa **mengisi berat + XRF otomatis**. Transaksinya ditandai `demo` dan disembunyikan dari Finance secara bawaan. Untuk peragaan saja |
@@ -538,6 +541,14 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
    - **Transfer ke rekening** — pilih bank, ketik nomor rekening dengan keypad di layar. Rekening selalu
      **atas nama penjual sesuai KTP**.
    - **Tunai (cash)** — tanpa rekening; uang diserahkan CS di counter.
+   - **Split ke dua rekening** (transfer saja) — sebelum pelanggan mengisi rekening, CS menekan *Split pembayaran*
+     di kartu Surat persetujuan dan mengisi jumlah ke rekening 1 (isian awal Rp15 juta, atau separuh total bila
+     total di bawah Rp30 juta); sisanya ke rekening 2, masing-masing minimal Rp10.000 (`POST /api/tx/:id/split`,
+     `transactions.split_jumlah1`). Tablet lalu menampilkan dua blok *Rekening 1* / *Rekening 2* dengan jumlahnya;
+     papan angka mengisi blok yang dipilih, tiap rekening dicek ke bank, **keduanya atas nama penjual sesuai KTP**
+     dan tidak boleh sama. Pilihan Tunai disembunyikan selama dana dibagi (*Kembali ke 1 rekening* untuk
+     membatalkan). Rekening kedua disimpan di `transactions.bank2`; surat persetujuan, nota, Head Store, Finance,
+     dan ekspor mencantumkan kedua rekening dan jumlahnya (migrasi `0019`).
 
    Lalu pelanggan membubuhkan tanda tangan dan mencentang pernyataan (teksnya menyesuaikan cara bayar).
    Server menyimpan tanda tangan (PNG), mengunci total, menyimpan `pembayaran.metode`, dan mengubah
@@ -556,8 +567,10 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
 
 1. Setelah divalidasi Head Store:
    - **Transfer** → transaksi masuk ke **Finance pusat** (`/finance`). Petugas finance melihat total dan
-     rekening (tombol salin), mentransfer, lalu mengunggah **bukti transfer** (JPG/PNG/PDF). Konsol CS
-     menampilkan *Diteruskan ke Finance pusat* (admin cabang tetap bisa mengunggah sebagai cadangan).
+     rekening (tombol salin), mentransfer, lalu mengunggah **bukti transfer** (JPG/PNG/PDF, bisa ditempel ⌘+V).
+     Bila dana dibagi ke dua rekening, Finance mengunggah **satu bukti per transfer** dan *Konfirmasi* baru aktif
+     setelah keduanya ada (`paid_proof2_path`). Konsol CS menampilkan layar Pembayaran (detail transfer, status
+     5 tahap, *Chat finance*); admin cabang tetap bisa mengunggah sebagai cadangan (satu rekening saja).
    - **Tunai** → CS menyerahkan uang, memotret **bukti serah terima uang (wajib)**, lalu menekan *Uang tunai sudah
      diserahkan*. Bukti itu tampil di halaman Finance bersama bukti transfer.
 
@@ -584,10 +597,11 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
    yang 15 menit tanpa kegiatan dianggap lepas.
 6. **Ekspor.** Tombol *Excel* dan *PDF* mengunduh daftar sesuai saringan (status, grup, cabang, cari, petugas,
    periode tanggal transaksi / dibayar), tanpa batas 300 baris; setiap ekspor tercatat di audit.
-7. **Rekonsiliasi bank** (`/finance/rekonsiliasi`): mutasi rekening perusahaan diimpor dari CSV/Excel internet
+7. **Rekonsiliasi bank** (`/finance/rekonsiliasi`, hanya admin pusat; tidak lagi di menu Finance): mutasi rekening perusahaan diimpor dari CSV/Excel internet
    banking (kolom dikenali dari judulnya, impor ulang tidak menggandakan) lalu dicocokkan otomatis dengan pembayaran
    (jumlah sama, maks. 3 hari, nama / nomor rekening di keterangan). Sisanya dicocokkan manual, dilepas, atau
-   ditandai bukan pembayaran; daftar transfer yang dibayar tanpa mutasi ikut ditampilkan.
+   ditandai bukan pembayaran; daftar transfer yang dibayar tanpa mutasi ikut ditampilkan. Transaksi split dicocokkan
+   manual (pencocokan otomatis hanya satu mutasi per transaksi).
 8. **Ulasan Google.** CS menandai pelanggan sudah mengulas dengan **memotret ulasan itu** sebagai bukti
    (`transactions.google_review_bukti_path`); tanpa foto, status *sudah* ditolak. Pelanggan yang pernah mengulas
    (di Monitoring CS atau menurut CRM IONBIT) tercatat di `customers.google_review_sudah`, jadi transaksi barunya
@@ -611,7 +625,7 @@ Transaksi jual yang **belum dibayar** bisa dikembalikan ke cabang bila datanya k
 4. Head Store memvalidasi ulang (tanda tangan lagi), dan transaksi muncul lagi di daftar *Perlu dibayar*.
 
 Yang bisa diubah saat revisi: **nomor HP dan alamat** pelanggan, **foto identitas**, **foto barang** (cek awal /
-validasi), dan **rekening tujuan** (dicek lagi ke bank dengan nama KTP; yang tidak cocok ditolak). **Berat, kadar,
+validasi), dan **rekening tujuan** (rekening 1 saja pada transaksi split; dicek lagi ke bank dengan nama KTP; yang tidak cocok ditolak). **Berat, kadar,
 dan harga tidak bisa diubah** karena sudah disetujui penjual; bila itu yang salah, Head Store menolak transaksi dan
 CS membuat transaksi baru. Transaksi yang sudah dibayar tidak bisa direvisi (batalkan status dibayar dulu bila perlu).
 
@@ -620,17 +634,20 @@ Setiap perubahan dicatat (apa, oleh siapa, kapan) di `transactions.revisi_ubah` 
 
 ### 5.7b Chat Finance ↔ Head Store ↔ CS
 
-Tombol chat (kanan bawah) ada untuk Finance, admin pusat, Head Store, CS, dan admin cabang, dengan hitungan pesan
-belum dibaca. Panelnya punya dua pilihan di atas (pilihan terakhir diingat):
+Tombol chat (kanan bawah, di Finance juga *Pesan* di menu) ada untuk Finance, admin pusat, Head Store, CS, dan admin
+cabang, dengan hitungan pesan belum dibaca. Panel kanan punya tab **Transaksi** dan **Cabang**, kolom cari, dan
+*Pesan baru*:
 
-- **Per transaksi** — satu ruang untuk satu transaksi, mis. menanyakan data yang tidak sesuai atau revisi. Dibuka dari
-  tombol *Chat* di detail transaksi (Finance, Head Store, halaman revisi) atau dari daftar ruang.
-- **Per cabang** — satu ruang per cabang untuk hal lain. Finance memilih cabang (*Mulai chat dengan cabang…*); Head
-  Store dan CS memakai ruang cabangnya sendiri.
+- **Per transaksi** — dibuka dari tombol *Chat* di detail transaksi (Finance, Head Store, halaman revisi, layar
+  Pembayaran CS) dengan jumlah belum dibaca, atau dari daftar.
+- **Per cabang** — satu ruang per cabang untuk hal lain.
 
-Finance dan admin pusat bisa membuka ruang semua cabang; Head Store, CS, dan admin cabang hanya cabangnya. Pesan
-masuk muncul dalam beberapa detik (ruang yang terbuka diperbarui tiap 4 detik, hitungan belum dibaca tiap 20 detik).
-Tabel `chat_pesan` dan `chat_baca` (migrasi `0012`), rute di `apps/server/src/routes/chat.ts`.
+Setiap ruang dibagi **dua percakapan**: Finance ↔ CS dan Finance ↔ Head Store. CS hanya melihat percakapan CS, Head
+Store hanya percakapan Head Store; Finance, admin pusat, dan admin cabang melihat keduanya. Pesan bisa membawa
+**foto/PDF** atau **kartu transaksi** (no., pelanggan, cabang, total, status). Pesan baru memunculkan notifikasi.
+Finance dan admin pusat bisa membuka ruang semua cabang; lainnya hanya cabangnya. Ruang yang terbuka diperbarui tiap
+4 detik, hitungan belum dibaca tiap 20 detik.
+Tabel `chat_pesan` dan `chat_baca` (migrasi `0012`; pembagian percakapan, lampiran, dan kartu di `0018`; pesan lama dipindahkan otomatis ke percakapan CS, atau Head Store bila hanya Head Store yang menjawab), rute di `apps/server/src/routes/chat.ts`.
 
 ### 5.8 Identitas pelanggan: KTP & verifikasi Dukcapil (atau SIM / paspor)
 
@@ -854,8 +871,8 @@ Lebih dari satu item: kapan konsol pindah ke item berikutnya dijelaskan di [docs
 | 1 Selamat datang | Tambah item | Sapaan + nama CS yang melayani + survei (kepemilikan, jumlah barang, sumber, termasuk *Sudah pernah* dan *BPRS*) + *Mulai pemeriksaan* |
 | 2 Cek emas | Per item: foto, timbang, XRF (3 titik), timbangan air (opsional), **pilih pengukuran untuk harga**. Perhiasan: XRF 1 → persetujuan bongkar di tablet → XRF 2 → timbangan air | 4 kartu: foto, timbangan, timbangan air, XRF; tabel *Rincian pemeriksaan*; perhiasan: *Setuju dibongkar* / *Tidak* |
 | 3 Persetujuan | Menunggu | Estimasi → *Setuju* / *Tidak jadi* → surat kepemilikan (TTD) |
-| 4 Validasi emas | CS memvalidasi hasil cek awal; timbang ulang + XRF / timbangan air opsional | Hasil pemeriksaan (atau perbandingan awal → validasi bila diukur ulang) |
-| 5 Tinjau | Menunggu | BAST, **transfer (bank + rekening) atau tunai**, **TTD BAST** |
+| 4 Validasi emas | CS memvalidasi hasil cek awal di tabel awal → validasi; *Cek ulang* per barang untuk timbang ulang + XRF / timbangan air (opsional) | Hasil pemeriksaan (atau perbandingan awal → validasi bila diukur ulang) |
+| 5 Tinjau | Menunggu; bisa *Split pembayaran* ke dua rekening | BAST, **transfer (bank + rekening, atau dua rekening bila split) atau tunai**, **TTD BAST** |
 | 6 Validasi Head Store | **Tanda tangan CS di nota**, lalu menunggu **Head Store** memvalidasi (atau menolak) | *Transaksi Anda sedang divalidasi* + rating ★1–5; setelah 15 detik rincian, materi grafis Raja Emas tampil otomatis (tanpa tombol) |
 | 7 Pembayaran | Transfer → **Finance pusat**; tunai → CS menyerahkan uang → selesai | Transfer: *Dana sedang dalam proses pengiriman, silakan tunggu notifikasi via WhatsApp*; tunai: uang disiapkan |
 | 8 Selesai | Kirim WhatsApp (otomatis/manual), cetak nota/laporan, tutup counter | Dokumen transaksi (QR + *Lihat*) + ulasan Google |
@@ -1239,6 +1256,7 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | GET | `/api/tx/:id` | Detail transaksi |
 | POST | `/api/tx/:id/step` | `{step}` pindah tahap (dengan pemeriksaan syarat) |
 | POST | `/api/tx/:id/cancel` | `{alasanKode, catatan?}` tidak jadi / batalkan |
+| POST | `/api/tx/:id/split` | Jual di tahap Tinjau: `{jumlah1}` bagi dana ke dua rekening (rekening 1 = `jumlah1`, rekening 2 = sisa, masing-masing ≥ Rp10.000), `{jumlah1: null}` kembali ke satu rekening |
 | POST | `/api/tx/:id/items` | Tambah item `{jenis, nama}` |
 | PATCH | `/api/items/:id` | Ubah `jenis`, `nama`, `kondisi`, `awalNonEmas`, `validasiNonEmas` |
 | DELETE | `/api/items/:id` | Hapus item (hanya sebelum persetujuan) |
@@ -1278,7 +1296,7 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | GET | `/api/finance/branches` | Semua cabang + `grup_id` |
 | POST | `/api/finance/tx/:id/pegang` | Ambil / perbarui pegangan → `{ok}` atau `{ok: false, oleh}` bila dipegang finance lain |
 | POST | `/api/finance/tx/:id/lepas` | Lepas pegangan sendiri |
-| POST | `/api/finance/tx/:id/paid` | `{bukti}` tandai dibayar (bukti wajib untuk transfer); 409 bila dipegang finance lain |
+| POST | `/api/finance/tx/:id/paid` | `{bukti, bukti2?}` tandai dibayar (bukti wajib untuk transfer; `bukti2` wajib bila dana dibagi ke dua rekening); 409 bila dipegang finance lain |
 | POST | `/api/finance/tx/:id/batal-bayar` | `{alasan}` kembalikan ke menunggu pembayaran |
 | POST | `/api/finance/tx/:id/ttd-pusat` | `{ttd}` tanda tangan Pusat di nota |
 | POST | `/api/finance/tx/:id/kembalikan` | `{alasan, ke: headstore\|cs}` kembalikan ke cabang untuk revisi |
@@ -1328,7 +1346,7 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | GET | `/api/display/:token/info` | `{counter, branch, cs}`; 404 bila tablet dilepas, akun CS nonaktif, atau counter dihapus (tablet kembali ke layar masuk) |
 | POST | `/api/display/:token/survey` | `{sumber, kepemilikan, jumlah}` |
 | POST | `/api/display/:token/approve` | Jual: `{setuju, kepemilikan, pernyataan, signature}` (surat kepemilikan). Beli: `{setuju, metode, pernyataan, signature}` (surat pembelian). Tidak jadi: `{setuju: false, alasanKode, catatan?}` |
-| POST | `/api/display/:token/finalize` | `{metode:'transfer'|'tunai', bank?, norek?, signature(PNG dataURL), setuju}` (TTD BAST) |
+| POST | `/api/display/:token/finalize` | `{metode:'transfer'|'tunai', bank?, norek?, bank2?, norek2?, signature(PNG dataURL), setuju}` (TTD BAST; `bank2`/`norek2` wajib bila CS membagi dana ke dua rekening) |
 | POST | `/api/display/:token/rating` | `{rating 1–5, comment}` |
 | POST | `/api/display/:token/receipt` | Beli LM: `{signature, konfirmasi}` — TTD serah terima, tahap akhir (jual tidak memakai tanda terima) |
 
