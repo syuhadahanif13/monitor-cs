@@ -22,6 +22,12 @@ function phase(row: any, prefix: 'awal' | 'val', xrf: XrfPoint[]): PhaseData {
 }
 
 /** Public nota link: only statuses that have a nota. */
+/** NIK tersamar untuk layar: 4 digit awal dan akhir. */
+export const samarNik = (nik: string) => (nik.length > 8 ? `${nik.slice(0, 4)}${'•'.repeat(nik.length - 8)}${nik.slice(-4)}` : nik);
+/** Pemilik rekening 2 (split, atas nama orang lain) untuk tampilan: tanpa NIK lengkap dan tanpa path foto KTP. */
+export const pihak2View = (p: { nama: string; nik: string; hubungan: string } | null | undefined) =>
+  p ? { nama: p.nama, nikSamar: samarNik(p.nik), hubungan: p.hubungan } : null;
+
 export const notaUrlOf = (id: string, status: string) => (hasNota(status as Transaction['status']) ? `/nota/${notaSlug(id)}` : null);
 
 /** Cek Emas result link: only after the check is finished. */
@@ -151,7 +157,7 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     approvedAt: t.approved_at?.toISOString() ?? null,
     bank: t.bank,
     bank2: t.bank2 ?? null,
-    split: t.split_jumlah1 != null ? { jumlah1: Number(t.split_jumlah1) } : null,
+    split: t.split_jumlah1 != null ? { jumlah1: Number(t.split_jumlah1), pihak2: pihak2View(t.split_pihak2) } : null,
     signatureUrl: fileUrl(t.signature_path),
     notaUrl: notaUrlOf(t.id, t.status),
     hasilUrl: hasilUrlOf(t.id, t.status),

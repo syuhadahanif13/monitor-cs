@@ -232,8 +232,8 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
       setBusy(false);
     }
   };
-  const openKtp = async () => {
-    const res = await fetch(`/api/tx/${tx.id}/ktp`, { headers: { authorization: `Bearer ${getToken()}` } });
+  const openKtp = async (ke?: 2) => {
+    const res = await fetch(`/api/tx/${tx.id}/ktp${ke ? '?ke=2' : ''}`, { headers: { authorization: `Bearer ${getToken()}` } });
     if (!res.ok) return onError('Foto identitas tidak bisa dibuka');
     window.open(URL.createObjectURL(await res.blob()), '_blank');
   };
@@ -304,7 +304,9 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
                   <b>
                     {b.bank} · {b.norek}
                   </b>
-                  <div className="hsv-label">a.n. {b.atasNama}</div>
+                  <div className="hsv-label">
+                    a.n. {b.atasNama} {b.hubungan && <span className="rek-hubungan">{b.hubungan} penjual</span>}
+                  </div>
                 </div>
               ))
             ) : tx.bank ? (
@@ -328,7 +330,7 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
           {tx.idv?.result === 'verified' && <Cek ok>Data cocok Dukcapil</Cek>}
           {tx.idv?.result === 'override' && <Cek title={tx.idv.alasan}>Tanpa verifikasi Dukcapil</Cek>}
           {!beli && tx.bank?.validasi && (tx.bank.validasi.status === 'cocok' ? <Cek ok>Rekening{tx.bank2 ? ' 1' : ''} cocok dengan KTP</Cek> : <Cek title={tx.bank.validasi.alasan ?? ''}>Rekening{tx.bank2 ? ' 1' : ''} belum dicek</Cek>)}
-          {!beli && tx.bank2?.validasi && (tx.bank2.validasi.status === 'cocok' ? <Cek ok>Rekening 2 cocok dengan KTP</Cek> : <Cek title={tx.bank2.validasi.alasan ?? ''}>Rekening 2 belum dicek</Cek>)}
+          {!beli && tx.bank2?.validasi && (tx.bank2.validasi.status === 'cocok' ? <Cek ok>Rekening 2 cocok dengan KTP{tx.bank2.hubungan ? ' kedua' : ''}</Cek> : <Cek title={tx.bank2.validasi.alasan ?? ''}>Rekening 2 belum dicek</Cek>)}
           {tx.documents.some((d) => d.meterai?.status === 'selesai') && <Cek ok>Surat bermeterai</Cek>}
           {beli && (tx.paidProofUrl ? <Cek ok>{tunai ? 'Foto uang tunai diunggah CS' : 'Bukti transfer diunggah CS'}</Cek> : <Cek>{tunai ? 'Tanpa foto uang tunai' : 'Tanpa bukti transfer'}</Cek>)}
           {!beli && (tx.ttdCs ? <Cek ok>Nota ditandatangani CS</Cek> : !tx.demo && perlu && <Cek>CS belum tanda tangan</Cek>)}
@@ -429,6 +431,15 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
                       {tx.bank2 && (
                         <div style={{ marginTop: 8 }}>
                           Rekening 2: {tx.bank2.bank} · {tx.bank2.norek} · a.n. {tx.bank2.atasNama}
+                          {tx.split?.pihak2 && (
+                            <>
+                              {' '}
+                              ({tx.split.pihak2.hubungan.toLowerCase()} penjual, NIK {tx.split.pihak2.nikSamar}) ·{' '}
+                              <a href="#" onClick={(e) => (e.preventDefault(), void openKtp(2))}>
+                                Lihat KTP kedua
+                              </a>
+                            </>
+                          )}
                           <div style={{ marginTop: 6 }}>
                             <RekeningBadge v={tx.bank2.validasi} />
                           </div>

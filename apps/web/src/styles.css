@@ -4356,3 +4356,24 @@ body.has-appnav .cs-halaman .karat { background: var(--secondary-50); color: var
 .fin2-rek-dua > div + div { padding-top: 12px; border-top: 1px solid var(--neutral-200, #E5E7EB); }
 .fin2-rek-dua .hsv-label { display: flex; align-items: center; gap: 6px; }
 .fin2-rek-dua .hsv-label b { color: var(--fg-text, #1F1B2D); }
+
+/* Split pembayaran: rekening 2 atas nama orang lain (KTP kedua) */
+.cs-split-kotak { max-height: calc(100vh - 48px); overflow-y: auto; }
+.cs-split-cek { display: flex; gap: 10px; align-items: flex-start; padding: 12px 0 4px; cursor: pointer; }
+.cs-split-cek input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--primary-600, #5B3FA6); }
+.cs-split-cek span { display: grid; gap: 2px; font-size: 14px; }
+.cs-split-cek small { color: var(--fg-text-2, #6B7280); font-size: 13px; }
+.cs-split-pihak2 { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--neutral-200, #E5E7EB); border-radius: 12px; background: var(--neutral-50, #F9FAFB); }
+.cs-split-ktp { display: flex; gap: 12px; align-items: center; }
+.cs-split-ktp > img { width: 132px; height: 84px; object-fit: cover; border-radius: 8px; border: 1px solid var(--neutral-200, #E5E7EB); }
+.cs-split-ktp-kosong, .cs-split-ktp-ada { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 132px; min-height: 84px; padding: 6px; border: 1px dashed var(--neutral-300, #D1D5DB); border-radius: 8px; font-size: 12px; color: var(--fg-text-2, #6B7280); text-align: center; }
+.cs-split-ktp-ada { border-style: solid; color: var(--fg-text, #1F1B2D); }
+.cs-split-ktp-aksi { display: grid; gap: 6px; }
+.cs-split-ktp-aksi .btn { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.cs-split-ktp-aksi .ms { font-size: 18px; }
+.cs-split-baca { margin: 0; font-size: 12px; color: var(--fg-text-2, #6B7280); }
+.cs-split-isian { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.cs-split-isian label { display: grid; gap: 4px; font-size: 12px; color: var(--fg-text-2, #6B7280); }
+.cs-split-isian label:nth-child(-n + 2) { grid-column: 1 / -1; }
+.cs-split-isian .in { width: 100%; box-sizing: border-box; font-size: 14px; }
+.rek-hubungan { display: inline-block; margin-left: 4px; padding: 1px 8px; border-radius: 999px; background: var(--primary-50, #F3EEFC); color: var(--primary-700, #45307F); font-size: 12px; font-weight: 600; }

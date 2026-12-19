@@ -149,6 +149,23 @@ export interface RekeningBayar {
   atasNama: string;
   bankCode?: string;
   validasi?: BankValidasi;
+  /** Rekening 2 atas nama orang lain (split): hubungannya dengan penjual, mis. "Istri". */
+  hubungan?: string;
+}
+
+/** Hubungan pemilik rekening 2 dengan penjual, bila rekening itu atas nama orang lain. */
+export const HUBUNGAN_PIHAK2 = ['Suami', 'Istri', 'Anak', 'Orang tua', 'Saudara kandung'] as const;
+
+/** Pemilik rekening 2 yang bukan penjual (split): dari KTP kedua yang difoto CS. NIK tampil tersamar. */
+export interface Pihak2 {
+  nama: string;
+  nikSamar: string;
+  hubungan: string;
+}
+
+/** Kalimat pernyataan penjual tentang pemilik rekening 2 (tablet, surat persetujuan). */
+export function pernyataanPihak2(p: { nama: string; nik: string; hubungan: string }): string {
+  return `Pemilik rekening 2, ${p.nama} (NIK ${p.nik}), benar berstatus sebagai ${p.hubungan.toLowerCase()} saya. Dana yang ditransfer ke rekening tersebut saya terima sebagai pembayaran kepada saya sendiri, dan saya membebaskan Raja Emas dari tuntutan pihak mana pun atas transfer itu.`;
 }
 
 /** Usulan jumlah ke rekening 1 saat CS membagi dana: Rp15 juta (batas transfer harian umum), atau separuh bila lebih kecil. */
@@ -422,10 +439,10 @@ export interface Transaction {
   hargaTabel: PriceTable | null;
   approvedAt: string | null;
   bank: RekeningBayar | null;
-  /** Jual, dana dibagi ke dua rekening: rekening kedua (juga atas nama penjual). */
+  /** Jual, dana dibagi ke dua rekening: rekening kedua (atas nama penjual, atau pemilik KTP kedua: split.pihak2). */
   bank2?: RekeningBayar | null;
   /** Jual: CS membagi dana ke dua rekening; jumlah1 ke rekening 1, sisanya ke rekening 2 (lihat jumlahSplit). */
-  split?: { jumlah1: number } | null;
+  split?: { jumlah1: number; pihak2?: Pihak2 | null } | null;
   signatureUrl: string | null;          // TTD BAST
   notaUrl: string | null;
   /** Cek Emas: public result page (weight & kadar of every item, no price), once the check is finished. */
@@ -845,12 +862,15 @@ export function pernyataanKepemilikan(o: Ownership): string[] {
   ];
 }
 
-export function pernyataanPersetujuan(kepemilikanNo: string | null, metode: MetodeBayar = 'transfer'): string[] {
+/** pihak2: rekening 2 atas nama orang lain (split), dinyatakan dalam butir tersendiri (pernyataanPihak2). */
+export function pernyataanPersetujuan(kepemilikanNo: string | null, metode: MetodeBayar = 'transfer', pihak2 = false): string[] {
   return [
     'Saya telah menyaksikan sendiri penimbangan dan uji kadar emas, serta menyetujui hasil dan harganya sebagaimana tercantum dalam surat ini.',
     metode === 'tunai'
       ? 'Saya menjual dan menyerahkan emas tersebut kepada Raja Emas dengan harga total di atas, yang dibayarkan tunai kepada saya di gerai.'
-      : 'Saya menjual dan menyerahkan emas tersebut kepada Raja Emas dengan harga total di atas, yang dibayarkan melalui transfer ke rekening atas nama saya sendiri.',
+      : pihak2
+        ? 'Saya menjual dan menyerahkan emas tersebut kepada Raja Emas dengan harga total di atas, yang dibayarkan melalui transfer ke rekening atas nama saya sendiri dan rekening pihak yang saya tunjuk di bawah ini.'
+        : 'Saya menjual dan menyerahkan emas tersebut kepada Raja Emas dengan harga total di atas, yang dibayarkan melalui transfer ke rekening atas nama saya sendiri.',
     kepemilikanNo
       ? `Emas yang dijual sesuai dengan Surat Keterangan Kepemilikan Emas No. ${kepemilikanNo} yang telah saya tandatangani.`
       : 'Emas yang dijual adalah milik sah saya, bukan hasil kejahatan, dan tidak dalam sengketa atau jaminan.',

@@ -64,7 +64,7 @@ test('split pembayaran ke dua rekening', { skip: TEST_DATABASE_URL ? false : 'TE
   assert.equal((await call(cs.tok, 'POST', `/api/tx/${tx.id}/split`, { jumlah1: 5000 })).status, 400, 'rekening 1 terlalu kecil');
   assert.equal((await call(cs.tok, 'POST', `/api/tx/${tx.id}/split`, { jumlah1: TOTAL - 5000 })).status, 400, 'rekening 2 terlalu kecil');
   assert.equal((await call(cs.tok, 'POST', `/api/tx/${tx.id}/split`, { jumlah1: 15_000_000 })).status, 200);
-  assert.deepEqual((await lihat()).split, { jumlah1: 15_000_000 });
+  assert.deepEqual((await lihat()).split, { jumlah1: 15_000_000, pihak2: null });
 
   const ttd = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   const finalize = (b: object) => call(null, 'POST', `/api/display/${token}/finalize`, { metode: 'transfer', bank: 'BCA', norek: '1234567088', signature: ttd, setuju: true, ...b });
@@ -80,7 +80,7 @@ test('split pembayaran ke dua rekening', { skip: TEST_DATABASE_URL ? false : 'TE
   assert.equal(v.bank.norek, '1234567088');
   assert.equal(v.bank2.bank, 'MANDIRI');
   assert.equal(v.bank2.atasNama, 'SITI UJI', 'rekening 2 atas nama penjual');
-  assert.deepEqual(v.split, { jumlah1: 15_000_000 });
+  assert.deepEqual(v.split, { jumlah1: 15_000_000, pihak2: null });
   // the signed approval letter names both accounts and amounts
   const surat = await one(`SELECT content FROM documents WHERE tx_id = $1 AND kind = 'persetujuan'`, [tx.id]);
   assert.equal(surat.content.rekening.jumlah, 15_000_000);
@@ -90,13 +90,50 @@ test('split pembayaran ke dua rekening', { skip: TEST_DATABASE_URL ? false : 'TE
   await q(`UPDATE transactions SET status = 'menunggu_pembayaran', step = 'pembayaran', hs_validated_at = now() WHERE id = $1`, [tx.id]);
   const baris = (await call(fin.tok, 'GET', '/api/finance/tx?status=menunggu_pembayaran')).body.rows.find((r: any) => r.id === tx.id);
   assert.equal(baris.bank2.norek, '1370012345678');
-  assert.deepEqual(baris.split, { jumlah1: 15_000_000 });
+  assert.deepEqual(baris.split, { jumlah1: 15_000_000, pihak2: null });
   const satu = await call(fin.tok, 'POST', `/api/finance/tx/${tx.id}/paid`, { bukti: PNG });
   assert.equal(satu.status, 400, 'bukti transfer ke rekening 2 wajib');
   assert.equal((await call(fin.tok, 'POST', `/api/finance/tx/${tx.id}/paid`, { bukti: PNG, bukti2: PNG })).status, 200);
   const lunas = await lihat();
   assert.equal(lunas.status, 'lunas');
   assert.ok(lunas.paidProofUrl && lunas.paidProof2Url && lunas.paidProofUrl !== lunas.paidProof2Url);
+
+  // Rekening 2 atas nama orang lain: KTP kedua + hubungan, dicatat di surat persetujuan.
+  const tx3 = await one(
+    `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, jenis, step, status, approved_at)
+     VALUES ($1,$2,$3,$4,$5,2000000,'jual','tinjau','aktif', now()) RETURNING id`,
+    [`SP3/${x}`, branch.id, counter.id, cs.id, JSON.stringify({ nama: 'SITI UJI', nik: '3201010101010009', hp: '081234567890' })],
+  );
+  await q('UPDATE counters SET active_tx_id = $1 WHERE id = $2', [tx3.id, counter.id]);
+  const item3 = await one(`INSERT INTO items (tx_id, no, jenis, nama, report_code, awal_berat) VALUES ($1, 1, 'Lainnya', 'Batangan', $2, 20) RETURNING id`, [tx3.id, `SR${x}`]);
+  for (let i = 0; i < 3; i++)
+    await q(`INSERT INTO xrf_measurements (counter_id, item_id, phase, au, elements, measured_at, row_hash) VALUES ($1, $2, 'awal', 99, '[]', now(), $3)`, [counter.id, item3.id, `sr${x}${i}`]);
+  const foto = await call(cs.tok, 'POST', `/api/counters/${counter.id}/ktp`, { image: PNG, jenis: 'ktp', pratinjau: false });
+  assert.equal(foto.status, 200, JSON.stringify(foto.body));
+  const ktpRef = foto.body.ref as string;
+  const split3 = (pihak2: object | string) => call(cs.tok, 'POST', `/api/tx/${tx3.id}/split`, { jumlah1: 15_000_000, pihak2 });
+  assert.equal((await split3({ ktpRef, nik: '3201010101010009', nama: 'BUDI', hubungan: 'Suami' })).status, 400, 'KTP kedua sama dengan penjual');
+  assert.equal((await split3({ ktpRef, nik: '3201', nama: 'BUDI', hubungan: 'Suami' })).status, 400, 'NIK 16 digit');
+  assert.equal((await split3({ ktpRef, nik: '3201010101010010', nama: 'BUDI', hubungan: '' })).status, 400, 'hubungan wajib');
+  assert.equal((await split3({ ktpRef: 'x', nik: '3201010101010010', nama: 'BUDI', hubungan: 'Suami' })).status, 400, 'foto KTP wajib');
+  assert.equal((await split3({ ktpRef, nik: '3201010101010010', nama: 'budi  santoso', hubungan: 'Suami' })).status, 200);
+  // only the amounts changed: the saved identity stays (views, also the tablet's, carry only the masked NIK)
+  assert.equal((await call(cs.tok, 'POST', `/api/tx/${tx3.id}/split`, { jumlah1: 16_000_000, pihak2: 'tetap' })).status, 200);
+  const v3 = (await call(cs.tok, 'GET', `/api/tx/${tx3.id}`)).body;
+  assert.deepEqual(v3.split, { jumlah1: 16_000_000, pihak2: { nama: 'BUDI SANTOSO', nikSamar: '3201••••••••0010', hubungan: 'Suami' } });
+  const ktp2 = await app.inject({ method: 'GET', url: `/api/tx/${tx3.id}/ktp?ke=2`, headers: { authorization: `Bearer ${cs.tok}` } });
+  assert.equal(ktp2.statusCode, 200);
+  const ok3 = await call(null, 'POST', `/api/display/${token}/finalize`, {
+    metode: 'transfer', bank: 'BCA', norek: '1234567088', bank2: 'MANDIRI', norek2: '1370012345678', signature: ttd, setuju: true,
+  });
+  assert.equal(ok3.status, 200, JSON.stringify(ok3.body));
+  const f3 = (await call(cs.tok, 'GET', `/api/tx/${tx3.id}`)).body;
+  assert.equal(f3.bank.atasNama, 'SITI UJI');
+  assert.equal(f3.bank2.atasNama, 'BUDI SANTOSO');
+  assert.equal(f3.bank2.hubungan, 'Suami');
+  const surat3 = await one(`SELECT content FROM documents WHERE tx_id = $1 AND kind = 'persetujuan'`, [tx3.id]);
+  assert.deepEqual(surat3.content.rekening_2.pemilik, { nama: 'BUDI SANTOSO', nik: '3201010101010010', hubungan: 'Suami' });
+  assert.match(surat3.content.rekening_2.pernyataan, /BUDI SANTOSO \(NIK 3201010101010010\), benar berstatus sebagai suami saya/);
 
   // Cash ignores the split: paid at once at the counter.
   const tx2 = await one(

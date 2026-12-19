@@ -25,6 +25,7 @@ import {
   pernyataanKepemilikan,
   pernyataanPembelian,
   pernyataanPersetujuan,
+  pernyataanPihak2,
   umur,
   type MetodeBayar,
   terbilang,
@@ -140,7 +141,12 @@ export function persetujuanContent(
   bank: { bank: string; norek: string; atasNama: string } | null,
   kepemilikanNo: string | null,
   /** dana dibagi: rekening kedua dan [jumlah ke rekening 1, jumlah ke rekening 2] */
-  bagi: { bank2: { bank: string; norek: string; atasNama: string }; jumlah: [number, number] } | null = null,
+  bagi: {
+    bank2: { bank: string; norek: string; atasNama: string };
+    jumlah: [number, number];
+    /** rekening 2 atas nama orang lain: pemilik KTP kedua dan hubungannya dengan penjual */
+    pihak2?: { nama: string; nik: string; hubungan: string } | null;
+  } | null = null,
 ) {
   const total = totalTx(tx, 'final');
   return {
@@ -177,10 +183,22 @@ export function persetujuanContent(
     total,
     terbilang: terbilang(total) + ' rupiah',
     rekening: bank ? { bank: bank.bank, norek: bank.norek, atas_nama: bank.atasNama, ...(bagi ? { jumlah: bagi.jumlah[0] } : {}) } : null,
-    ...(bagi ? { rekening_2: { bank: bagi.bank2.bank, norek: bagi.bank2.norek, atas_nama: bagi.bank2.atasNama, jumlah: bagi.jumlah[1] } } : {}),
+    ...(bagi
+      ? {
+          rekening_2: {
+            bank: bagi.bank2.bank,
+            norek: bagi.bank2.norek,
+            atas_nama: bagi.bank2.atasNama,
+            jumlah: bagi.jumlah[1],
+            ...(bagi.pihak2
+              ? { pemilik: { nama: bagi.pihak2.nama, nik: bagi.pihak2.nik, hubungan: bagi.pihak2.hubungan }, pernyataan: pernyataanPihak2(bagi.pihak2) }
+              : {}),
+          },
+        }
+      : {}),
     metode_bayar: bank ? METODE_BAYAR_LABEL.transfer : METODE_BAYAR_LABEL.tunai,
     kepemilikan_no: kepemilikanNo,
-    pernyataan: pernyataanPersetujuan(kepemilikanNo, bank ? 'transfer' : 'tunai'),
+    pernyataan: pernyataanPersetujuan(kepemilikanNo, bank ? 'transfer' : 'tunai', !!bagi?.pihak2),
   };
 }
 

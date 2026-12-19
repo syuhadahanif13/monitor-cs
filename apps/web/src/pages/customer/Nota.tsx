@@ -180,6 +180,7 @@ function NotaJual({ tx }: { tx: NotaTx }) {
                   </span>
                   <span>
                     A.N : <b>{b.atasNama}</b>
+                    {b.hubungan && <> ({b.hubungan.toLowerCase()} penjual)</>}
                   </span>
                   <span>
                     Jumlah : <b>{rupiah(jumlahSplit(total, tx.split)![i])}</b>

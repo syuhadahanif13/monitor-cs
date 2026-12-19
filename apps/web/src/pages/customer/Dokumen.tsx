@@ -49,7 +49,15 @@ interface Doc {
     total?: number;
     terbilang?: string;
     rekening?: { bank: string; norek: string; atas_nama: string; jumlah?: number } | null;
-    rekening_2?: { bank: string; norek: string; atas_nama: string; jumlah: number } | null;
+    rekening_2?: {
+      bank: string;
+      norek: string;
+      atas_nama: string;
+      jumlah: number;
+      /** rekening 2 atas nama orang lain (KTP kedua) */
+      pemilik?: { nama: string; nik: string; hubungan: string };
+      pernyataan?: string;
+    } | null;
     kepemilikan_no?: string | null;
     keping?: { no: number; sku: string | null; jenis?: string; nama: string; berat: number; serial: string | null; harga: number }[];
     metode_bayar?: string;
@@ -304,7 +312,7 @@ export default function Dokumen() {
                 ? `Harga per gram menurut daftar harga resmi Raja Emas wilayah ${c.daftar_harga.wilayah} (diperbarui ${new Date(c.daftar_harga.diperbarui).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB), sesuai kelas karat hasil uji XRF.`
                 : `Harga emas murni ${rupiah(c.harga_murni)}/g.`}{' '}
               {c.rekening && c.rekening_2
-                ? `Dibayar melalui transfer ke dua rekening: ${rupiah(c.rekening.jumlah ?? 0)} ke ${c.rekening.bank} ${c.rekening.norek} a.n. ${c.rekening.atas_nama}, dan ${rupiah(c.rekening_2.jumlah)} ke ${c.rekening_2.bank} ${c.rekening_2.norek} a.n. ${c.rekening_2.atas_nama}.`
+                ? `Dibayar melalui transfer ke dua rekening: ${rupiah(c.rekening.jumlah ?? 0)} ke ${c.rekening.bank} ${c.rekening.norek} a.n. ${c.rekening.atas_nama}, dan ${rupiah(c.rekening_2.jumlah)} ke ${c.rekening_2.bank} ${c.rekening_2.norek} a.n. ${c.rekening_2.atas_nama}${c.rekening_2.pemilik ? ` (${c.rekening_2.pemilik.hubungan.toLowerCase()} penjual, NIK ${c.rekening_2.pemilik.nik})` : ''}.`
                 : c.rekening
                   ? `Dibayar melalui transfer ke ${c.rekening.bank} ${c.rekening.norek} a.n. ${c.rekening.atas_nama}.`
                   : 'Dibayar tunai di gerai.'}
@@ -317,6 +325,7 @@ export default function Dokumen() {
           {c.pernyataan.map((t) => (
             <li key={t}>{t}</li>
           ))}
+          {c.rekening_2?.pernyataan && <li>{c.rekening_2.pernyataan}</li>}
         </ol>
 
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 28 }}>

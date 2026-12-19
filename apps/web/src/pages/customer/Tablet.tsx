@@ -18,6 +18,7 @@ import {
   totalBersih,
   totalTx,
   jumlahSplit,
+  pernyataanPihak2,
   pernyataanKepemilikan,
   pernyataanPersetujuan,
   umur,
@@ -663,6 +664,7 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
   const total = totalTx(tx, 'final');
   // Set by CS ("Split pembayaran"): the payout goes to two accounts of the seller, always by transfer.
   const bagi = jumlahSplit(total, tx.split);
+  const pihak2 = bagi ? (tx.split?.pihak2 ?? null) : null;
   const [pilihan, setMetode] = useState<'transfer' | 'tunai'>('transfer');
   const metode = bagi ? 'transfer' : pilihan;
   const r1 = useRekening(token, post, 1);
@@ -674,7 +676,7 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
   const [sig, setSig] = useState<string | null>(null);
   const [setuju, setSetuju] = useState(false);
   const [busy, setBusy] = useState(false);
-  const pernyataan = pernyataanPersetujuan(tx.documents.find((d) => d.kind === 'kepemilikan')?.no ?? null, metode);
+  const pernyataan = pernyataanPersetujuan(tx.documents.find((d) => d.kind === 'kepemilikan')?.no ?? null, metode, !!pihak2);
   return (
     <>
       <h1 className="tb-judul">Surat persetujuan transaksi</h1>
@@ -719,6 +721,7 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
                 Dana dikirim ke 2 rekening yang saya isi: {rupiah(bagi[0])} ke rekening 1 dan {rupiah(bagi[1])} ke rekening 2.
               </li>
             )}
+            {bagi && pihak2 && <li className="tb-pihak2">{pernyataanPihak2({ nama: pihak2.nama, nik: pihak2.nikSamar, hubungan: pihak2.hubungan })}</li>}
           </ol>
           <Centang checked={setuju} onChange={setSetuju}>
             Saya sudah membaca dan menyetujui isi surat ini
@@ -748,7 +751,9 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
             Selanjutnya
           </button>
           {rekeningBelumDicek && (
-            <p className="tb-catatan center">Tekan “Cek rekening” dulu — {bagi ? 'kedua rekening' : 'rekening'} harus atas nama Anda sendiri.</p>
+            <p className="tb-catatan center">
+              Tekan “Cek rekening” dulu — {bagi ? (pihak2 ? `rekening 1 atas nama Anda, rekening 2 atas nama ${pihak2.nama}` : 'kedua rekening harus atas nama Anda sendiri') : 'rekening harus atas nama Anda sendiri'}.
+            </p>
           )}
         </section>
         <section className="card tb-rekening">
@@ -776,7 +781,16 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
                 <span className="ms" aria-hidden>info</span>
                 <span>
                   {bagi ? (
-                    <>Dana Anda dikirim ke 2 rekening. Nama pemilik setiap rekening harus sama dengan nama di KTP: <b>{tx.customer.nama}</b>.</>
+                    pihak2 ? (
+                      <>
+                        Dana Anda dikirim ke 2 rekening: rekening 1 atas nama Anda (<b>{tx.customer.nama}</b>), rekening 2 atas nama{' '}
+                        <b>{pihak2.nama}</b> ({pihak2.hubungan.toLowerCase()} Anda) sesuai KTP yang diserahkan ke petugas.
+                      </>
+                    ) : (
+                      <>
+                        Dana Anda dikirim ke 2 rekening. Nama pemilik setiap rekening harus sama dengan nama di KTP: <b>{tx.customer.nama}</b>.
+                      </>
+                    )
                   ) : (
                     <>
                       Nama pemilik rekening harus sama dengan nama Anda: <b>{tx.customer.nama}</b>.
@@ -798,7 +812,8 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
                           <b className="tb-rek-jumlah">{rupiah(bagi[i])}</b>
                         </div>
                         <small className="tb-rek-nama">
-                          Atas nama <b>{tx.customer.nama}</b>
+                          Atas nama <b>{r.ke === 2 && pihak2 ? pihak2.nama : tx.customer.nama}</b>
+                          {r.ke === 2 && pihak2 && <> · {pihak2.hubungan}</>}
                         </small>
                       </>
                     }
@@ -961,7 +976,7 @@ function Dana({ tx, post }: { tx: Transaction; post: (p: string, b: unknown) => 
                   ? ([
                       ['Rekening 1', <>{rupiah(bagi[0])} · {tx.bank.bank} {tx.bank.norek}</>],
                       ['Rekening 2', <>{rupiah(bagi[1])} · {tx.bank2.bank} {tx.bank2.norek}</>],
-                      ['Rekening penerima', tx.bank.atasNama],
+                      ['Rekening penerima', tx.bank2.atasNama === tx.bank.atasNama ? tx.bank.atasNama : `${tx.bank.atasNama} · ${tx.bank2.atasNama} (${tx.bank2.hubungan ?? ''})`],
                     ] as [string, ReactNode][])
                   : tx.bank
                   ? ([

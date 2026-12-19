@@ -33,6 +33,7 @@ import {
   rupiah,
   totalTx,
   splitBawaan,
+  HUBUNGAN_PIHAK2,
   jumlahSplit,
   type Item,
   type Phase,
@@ -638,27 +639,78 @@ function HargaDialog({ me, onClose, onSaved, run }: { me: Me; onClose: () => voi
 }
 
 /**
- * Jual, Surat persetujuan: CS divides the payout over two accounts of the seller (e.g. a bank's daily transfer
- * limit). CS sets the amount to account 1; account 2 gets the rest. The customer's tablet then asks for both accounts.
+ * Jual, Surat persetujuan: CS divides the payout over two accounts (e.g. a bank's daily transfer limit). CS sets the
+ * amount to account 1; account 2 gets the rest. Account 2 may belong to someone else (spouse, child, …): CS then
+ * photographs that person's KTP and records how they relate to the seller, who declares it on the tablet.
  */
 function SplitDialog({ tx, run, onClose }: { tx: Transaction; run: (fn: () => Promise<unknown>, ok?: string) => void; onClose: () => void }) {
   const total = totalTx(tx, 'final');
+  const lama = tx.split?.pihak2 ?? null;
   const [v, setV] = useState(String(tx.split?.jumlah1 ?? splitBawaan(total)));
+  const [lain, setLain] = useState(!!lama);
+  const [ktp, setKtp] = useState<{ ref: string; preview: string } | null>(null);
+  const [nik, setNik] = useState('');
+  const [nama, setNama] = useState(lama?.nama ?? '');
+  const baku = (HUBUNGAN_PIHAK2 as readonly string[]).includes(lama?.hubungan ?? '');
+  const [hub, setHub] = useState(lama ? (baku ? lama.hubungan : 'Lainnya') : '');
+  const [hubLain, setHubLain] = useState(lama && !baku ? lama.hubungan : '');
+  const [baca, setBaca] = useState<string | null>(null);
+  const [sibuk, setSibuk] = useState(false);
   const j1 = Number(v) || 0;
   const j2 = total - j1;
-  const salah = j1 < 10_000 ? 'Jumlah ke rekening 1 minimal Rp10.000' : j2 < 10_000 ? 'Jumlah ke rekening 2 minimal Rp10.000' : null;
+  const hubungan = hub === 'Lainnya' ? hubLain.trim() : hub;
+  // an identity saved earlier stays as it is unless CS takes a new KTP photo
+  const tetap = lain && lama && !ktp && nama.trim().toUpperCase() === lama.nama && hubungan === lama.hubungan;
+  const salah =
+    j1 < 10_000
+      ? 'Jumlah ke rekening 1 minimal Rp10.000'
+      : j2 < 10_000
+        ? 'Jumlah ke rekening 2 minimal Rp10.000'
+        : lain && !tetap
+          ? !ktp
+            ? 'Foto KTP pemilik rekening 2'
+            : nik.length !== 16
+              ? 'NIK pemilik rekening 2 harus 16 digit'
+              : nama.trim().length < 2
+                ? 'Isi nama pemilik rekening 2 sesuai KTP'
+                : hubungan.length < 2
+                  ? 'Pilih hubungan pemilik rekening 2 dengan penjual'
+                  : null
+          : null;
+  async function fotoKtp(dariBaki: boolean) {
+    const image = dariBaki ? undefined : await fotoBukti();
+    if (!dariBaki && !image) return;
+    setSibuk(true);
+    setBaca(null);
+    try {
+      const r = await api<{ ref: string; preview?: string; nik?: string | null; nama: string | null; note?: string }>(`/api/counters/${tx.counter.id}/ktp`, {
+        body: dariBaki ? { fromCamera: true, jenis: 'ktp' } : { image, jenis: 'ktp', pratinjau: false },
+      });
+      setKtp({ ref: r.ref, preview: r.preview ?? image ?? '' });
+      if (r.nik) setNik(r.nik.replace(/\D/g, '').slice(0, 16));
+      if (r.nama) setNama(r.nama);
+      setBaca(r.nik ? 'Terisi otomatis dari KTP — cocokkan dengan KTP aslinya.' : `${r.note ? r.note + '. ' : ''}Isi NIK dan nama manual.`);
+    } catch (e: any) {
+      setBaca(e.message);
+    } finally {
+      setSibuk(false);
+    }
+  }
   const simpan = (jumlah1: number | null) =>
     run(async () => {
-      await api(`/api/tx/${tx.id}/split`, { body: { jumlah1 } });
+      const pihak2 = jumlah1 && lain ? (tetap ? 'tetap' : { ktpRef: ktp!.ref, nik, nama, hubungan }) : null;
+      await api(`/api/tx/${tx.id}/split`, { body: { jumlah1, pihak2 } });
       onClose();
     }, jumlah1 ? 'Dana dibagi ke 2 rekening' : 'Dana kembali ke 1 rekening');
   return createPortal(
     <div className="pair-overlay cs-dialog" role="dialog" aria-label="Split pembayaran" onClick={onClose}>
-      <div className="cs-dialog-kotak" onClick={(e) => e.stopPropagation()}>
+      <div className="cs-dialog-kotak cs-split-kotak" onClick={(e) => e.stopPropagation()}>
         <div className="cs-dialog-kepala">
           <div>
             <h2>Split pembayaran</h2>
-            <p>Dana {rupiah(total)} dikirim ke 2 rekening atas nama {tx.customer.nama}.</p>
+            <p>
+              Dana {rupiah(total)} dikirim ke 2 rekening. Rekening 1 atas nama {tx.customer.nama}.
+            </p>
           </div>
           <button type="button" className="cs-tutup" aria-label="Tutup" onClick={onClose}>
             <img src="/figma-cs/tutup.svg" alt="" width={20} height={20} />
@@ -681,14 +733,87 @@ function SplitDialog({ tx, run, onClose }: { tx: Transaction; run: (fn: () => Pr
           <span>Rekening 2</span>
           <b>{j2 > 0 ? rupiah(j2) : '–'}</b>
         </div>
-        <p className={`cs-dialog-catatan${salah ? ' salah' : ''}`}>{salah ?? 'Pelanggan mengisi kedua rekening di tablet. Nama pemilik setiap rekening harus sama dengan nama di KTP.'}</p>
+        <label className="cs-split-cek">
+          <input type="checkbox" checked={lain} onChange={(e) => setLain(e.target.checked)} />
+          <span>
+            <b>Rekening 2 atas nama orang lain</b>
+            <small>Mis. suami/istri atau anak penjual. Perlu KTP pemilik rekening 2.</small>
+          </span>
+        </label>
+        {lain && (
+          <div className="cs-split-pihak2">
+            <div className="cs-split-ktp">
+              {ktp ? (
+                <img src={ktp.preview} alt="KTP pemilik rekening 2" />
+              ) : tetap ? (
+                <span className="cs-split-ktp-ada">
+                  <span className="ms" aria-hidden>person_check</span>
+                  KTP tersimpan · NIK {lama!.nikSamar}
+                </span>
+              ) : (
+                <span className="cs-split-ktp-kosong">Belum ada foto KTP</span>
+              )}
+              <div className="cs-split-ktp-aksi">
+                <button type="button" className="btn ghost" disabled={sibuk} onClick={() => void fotoKtp(true)}>
+                  <span className="ms" aria-hidden>photo_camera</span>
+                  {sibuk ? 'Membaca KTP…' : 'Kamera baki'}
+                </button>
+                <button type="button" className="btn ghost" disabled={sibuk} onClick={() => void fotoKtp(false)}>
+                  <span className="ms" aria-hidden>upload</span>
+                  Foto / unggah
+                </button>
+              </div>
+            </div>
+            {baca && <p className="cs-split-baca">{baca}</p>}
+            <div className="cs-split-isian">
+              <label>
+                <span>NIK</span>
+                <input
+                  className="in"
+                  inputMode="numeric"
+                  placeholder={tetap ? lama!.nikSamar : '16 digit'}
+                  value={nik}
+                  onChange={(e) => setNik(e.target.value.replace(/\D/g, '').slice(0, 16))}
+                />
+              </label>
+              <label>
+                <span>Nama sesuai KTP</span>
+                <input className="in" value={nama} onChange={(e) => setNama(e.target.value.toUpperCase())} />
+              </label>
+              <label>
+                <span>Hubungan dengan penjual</span>
+                <select className="in" value={hub} onChange={(e) => setHub(e.target.value)}>
+                  <option value="" disabled>
+                    Pilih
+                  </option>
+                  {HUBUNGAN_PIHAK2.map((h) => (
+                    <option key={h}>{h}</option>
+                  ))}
+                  <option>Lainnya</option>
+                </select>
+              </label>
+              {hub === 'Lainnya' && (
+                <label>
+                  <span>Hubungan lainnya</span>
+                  <input className="in" maxLength={40} placeholder="mis. Menantu" value={hubLain} onChange={(e) => setHubLain(e.target.value)} />
+                </label>
+              )}
+            </div>
+          </div>
+        )}
+        <p className={`cs-dialog-catatan${salah ? ' salah' : ''}`}>
+          {salah ??
+            (lain
+              ? `Pelanggan mengisi kedua rekening di tablet dan menyatakan bahwa pemilik rekening 2 benar berstatus sebagai ${hubungan.toLowerCase() || '…'}-nya. Rekening 2 dicek dengan nama di KTP kedua.`
+              : 'Pelanggan mengisi kedua rekening di tablet. Nama pemilik setiap rekening harus sama dengan nama di KTP.')}
+        </p>
         <div className="cs-split-aksi">
           {tx.split && (
             <button type="button" className="btn ghost" onClick={() => simpan(null)}>
               Kembali ke 1 rekening
             </button>
           )}
-          <button type="button" className="btn" disabled={!!salah} onClick={() => simpan(j1)}>
+          <button type="button" className="btn" disabled={!!salah || sibuk} onClick={() => simpan(j1)}>
             Simpan
           </button>
         </div>
@@ -1701,7 +1826,7 @@ function ActiveTx({
                   <dd>{rupiah(bagi[0])}</dd>
                 </div>
                 <div>
-                  <dt>Rekening 2</dt>
+                  <dt>Rekening 2{tx.split?.pihak2 ? ` · a.n. ${tx.split.pihak2.nama} (${tx.split.pihak2.hubungan})` : ''}</dt>
                   <dd>{rupiah(bagi[1])}</dd>
                 </div>
               </dl>
@@ -2834,7 +2959,7 @@ function DoneTx({
                   </button>
                 </dd>
                 <dd>
-                  a.n. {b.atasNama} <RekeningBadge v={b.validasi} />
+                  a.n. {b.atasNama} {b.hubungan && <span className="rek-hubungan">{b.hubungan} penjual</span>} <RekeningBadge v={b.validasi} />
                 </dd>
               </div>
             ))

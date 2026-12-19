@@ -360,7 +360,7 @@ export async function resolveBankCode(bank: string, bankCode?: string): Promise<
 
 /** Checks the account against the KTP name; result null + err = no verdict from the service. */
 export async function bankCheckFor(txId: string, bankCode: string, norek: string, name: string): Promise<BankCheckEntry> {
-  const key = `${bankCode}|${norek}`;
+  const key = `${bankCode}|${norek}|${name}`; // a new holder name (KTP kedua diganti) needs a new check
   const prev = bankChecks.get(txId);
   if (prev && prev.key === key && Date.now() - prev.at < 30 * 60_000 && prev.result) return prev;
   const tries = (prev?.tries ?? 0) + 1;
@@ -379,6 +379,9 @@ export async function bankCheckFor(txId: string, bankCode: string, norek: string
 /** The bank did not answer (often a wrong account number): ask to re-check, accept unchecked only after 2 tries. */
 export const needsRecheck = (c: BankCheckEntry) => !c.result && c.err?.status === 504 && c.timeouts < 2;
 export const NO_ANSWER = 'Bank tidak menjawab untuk rekening ini — periksa kembali nomor rekening dan banknya, lalu tekan Cek rekening lagi.';
+
+export const MISMATCH2 = (nama: string) =>
+  `Nama pemilik rekening 2 tidak cocok dengan nama di KTP kedua (${nama}) — periksa nomor rekening dan banknya, atau minta petugas memeriksa data KTP kedua.`;
 
 export const MISMATCH = (nama: string) =>
   `Nama pemilik rekening tidak cocok dengan nama di KTP (${nama}). Dana hanya bisa ditransfer ke rekening atas nama Anda sendiri — periksa nomor rekening dan banknya, atau pilih tunai.`;

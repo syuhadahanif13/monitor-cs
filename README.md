@@ -19,7 +19,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 
 | Fitur | Ringkas | Bagian |
 |---|---|---|
-| Split pembayaran ke dua rekening | CS membagi dana Jual ke dua rekening atas nama penjual di tahap Surat persetujuan; tablet meminta dan mengecek kedua rekening; Finance wajib mengunggah bukti untuk tiap transfer | [5.6](#56-persetujuan-validasi-bast) · [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
+| Split pembayaran ke dua rekening | CS membagi dana Jual ke dua rekening di tahap Surat persetujuan; rekening 2 boleh atas nama orang lain (suami/istri, anak, …) dengan KTP kedua dan pernyataan hubungan dari penjual; tablet meminta dan mengecek kedua rekening; Finance wajib mengunggah bukti untuk tiap transfer | [5.6](#56-persetujuan-validasi-bast) · [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | Finance v2 & tampilan HP | Tab Proses / Selesai / Semua, saringan grup · cabang · petugas · periode di panel *Filter*, tombol *Revisi* / *Konfirmasi*; di HP daftar saja, detail layar penuh dengan tombol tetap di bawah, *Pesan* di menu bawah | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | Konsol CS & tablet Jual V2 | Rincian barang dengan kolom XRF 1, XRF 2, Kadar harga, Kelas, Estimasi; Validasi sebagai tabel awal → validasi dengan *Cek ulang* per barang; layar Pembayaran CS dengan detail transfer, status 5 tahap, dan *Chat finance* | [6](#6-alur-kerja-di-counter-8-tahap) |
 | Chat Finance ↔ Head Store ↔ CS | Ruang **per transaksi** dan **per cabang**, masing-masing dua percakapan (Finance ↔ CS, Finance ↔ Head Store); lampiran foto/PDF dan kartu transaksi; panel kanan dengan tab, cari, pesan baru, notifikasi | [5.7b](#57b-chat-finance--head-store--cs) |
@@ -545,10 +545,21 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
      di kartu Surat persetujuan dan mengisi jumlah ke rekening 1 (isian awal Rp15 juta, atau separuh total bila
      total di bawah Rp30 juta); sisanya ke rekening 2, masing-masing minimal Rp10.000 (`POST /api/tx/:id/split`,
      `transactions.split_jumlah1`). Tablet lalu menampilkan dua blok *Rekening 1* / *Rekening 2* dengan jumlahnya;
-     papan angka mengisi blok yang dipilih, tiap rekening dicek ke bank, **keduanya atas nama penjual sesuai KTP**
-     dan tidak boleh sama. Pilihan Tunai disembunyikan selama dana dibagi (*Kembali ke 1 rekening* untuk
+     papan angka mengisi blok yang dipilih, tiap rekening dicek ke bank, dan keduanya tidak boleh sama. Rekening 1
+     selalu **atas nama penjual sesuai KTP**. Pilihan Tunai disembunyikan selama dana dibagi (*Kembali ke 1 rekening* untuk
      membatalkan). Rekening kedua disimpan di `transactions.bank2`; surat persetujuan, nota, Head Store, Finance,
      dan ekspor mencantumkan kedua rekening dan jumlahnya (migrasi `0019`).
+   - **Rekening 2 atas nama orang lain** (hanya saat split) — CS mencentang *Rekening 2 atas nama orang lain* di
+     dialog split, memotret **KTP kedua** (kamera baki atau unggah; NIK dan nama terbaca otomatis, bisa dikoreksi),
+     dan memilih **hubungan** dengan penjual (Suami, Istri, Anak, Orang tua, Saudara kandung, atau Lainnya).
+     NIK harus 16 digit dan berbeda dari NIK penjual. Data disimpan di `transactions.split_pihak2`
+     (`{nama, nik, hubungan, ktp_path}`, migrasi `0020`); foto KTP-nya privat, dibuka lewat
+     `GET /api/tx/:id/ktp?ke=2` (tercatat di audit). Rekening 2 dicek ke bank dengan **nama di KTP kedua**.
+     Tablet menampilkan nama dan hubungannya (NIK tersamar) dan surat persetujuan memuat butir pernyataan penjual
+     (`pernyataanPihak2`): pemilik rekening 2 benar berstatus sebagai hubungan tersebut, dana yang ditransfer ke
+     rekening itu diterima sebagai pembayaran kepada penjual, dan Raja Emas dibebaskan dari tuntutan pihak lain.
+     Surat yang tersimpan memuat NIK lengkap. Head Store (tautan *Lihat KTP kedua*), Finance, layar Pembayaran
+     CS, dan nota menampilkan *a.n. NAMA · hubungan penjual*. KTP kedua tidak diverifikasi ke Dukcapil.
 
    Lalu pelanggan membubuhkan tanda tangan dan mencentang pernyataan (teksnya menyesuaikan cara bayar).
    Server menyimpan tanda tangan (PNG), mengunci total, menyimpan `pembayaran.metode`, dan mengubah
@@ -1256,7 +1267,7 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | GET | `/api/tx/:id` | Detail transaksi |
 | POST | `/api/tx/:id/step` | `{step}` pindah tahap (dengan pemeriksaan syarat) |
 | POST | `/api/tx/:id/cancel` | `{alasanKode, catatan?}` tidak jadi / batalkan |
-| POST | `/api/tx/:id/split` | Jual di tahap Tinjau: `{jumlah1}` bagi dana ke dua rekening (rekening 1 = `jumlah1`, rekening 2 = sisa, masing-masing ≥ Rp10.000), `{jumlah1: null}` kembali ke satu rekening |
+| POST | `/api/tx/:id/split` | Jual di tahap Tinjau: `{jumlah1, pihak2?}` bagi dana ke dua rekening (rekening 1 = `jumlah1`, rekening 2 = sisa, masing-masing ≥ Rp10.000); `pihak2: {ktpRef, nik, nama, hubungan}` bila rekening 2 atas nama orang lain (`ktpRef` dari `POST /api/counters/:cid/ktp`), `'tetap'` untuk memakai KTP kedua yang sudah tersimpan; `{jumlah1: null}` kembali ke satu rekening |
 | POST | `/api/tx/:id/items` | Tambah item `{jenis, nama}` |
 | PATCH | `/api/items/:id` | Ubah `jenis`, `nama`, `kondisi`, `awalNonEmas`, `validasiNonEmas` |
 | DELETE | `/api/items/:id` | Hapus item (hanya sebelum persetujuan) |
@@ -1273,7 +1284,7 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | POST | `/api/counters/:cid/ktp` | `{fromCamera}` atau `{image}` → simpan foto KTP + OCR (nama, NIK, tgl lahir) |
 | POST | `/api/counters/:cid/ktp-verify` | `{ktpRef, nik, nama, tglLahir}` → verifikasi Dukcapil (pelanggan terverifikasi tidak dipanggil ulang) |
 | GET | `/api/customers/:nik` | Data pelanggan terdaftar (untuk isi otomatis & lewati verifikasi) |
-| GET | `/api/tx/:id/ktp` | Foto KTP (privat) |
+| GET | `/api/tx/:id/ktp` | Foto KTP (privat); `?ke=2` foto KTP pemilik rekening 2 (split atas nama orang lain) |
 | POST | `/api/tx/:id/paid` | Jual (setelah validasi Head Store): `{bukti}` (wajib untuk transfer, opsional untuk tunai) → selesai + WhatsApp. Beli: `{metode, bukti?, diterima?}` → tahap Serah terima; mencatat pembayar |
 | POST | `/api/tx/:id/whatsapp` | Kirim nota & laporan lewat gateway WhatsApp |
 

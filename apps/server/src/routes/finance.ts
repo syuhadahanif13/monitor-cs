@@ -2,7 +2,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { audit, one, q } from '../db.ts';
 import { type StaffSession } from '../auth.ts';
-import { notaUrlOf } from '../txview.ts';
+import { notaUrlOf, pihak2View } from '../txview.ts';
 import { saveFile, fileUrl } from '../storage.ts';
 import { publishTx } from '../realtime.ts';
 import { HttpError, PEGANG_MENIT, bad, cabangGrup, cakupanFinance, decodeUpload, dipegangLain, payout, staffOf } from './bersama.ts';
@@ -53,7 +53,7 @@ export async function financeRoutes(app: FastifyInstance) {
 
   const daftar = async (s: ReturnType<typeof saring>, cabang: string[] | null, limit: number) =>
     q(
-      `SELECT t.id, t.no, t.status, t.step, t.jenis, t.total, t.bank, t.bank2, t.split_jumlah1, t.paid_proof2_path, t.pembayaran, t.paid_at, t.received_at, t.created_at, t.demo, t.paid_by, t.paid_by_nama,
+      `SELECT t.id, t.no, t.status, t.step, t.jenis, t.total, t.bank, t.bank2, t.split_jumlah1, t.split_pihak2, t.paid_proof2_path, t.pembayaran, t.paid_at, t.received_at, t.created_at, t.demo, t.paid_by, t.paid_by_nama,
               t.hs_validated_at, t.hs_validated_nama, t.paid_proof_path, t.pusat_ttd_at, t.pusat_ttd_nama,
               t.revisi_n, t.revisi_ubah, t.revisi_ke, t.revisi_dari, t.revisi_alasan, t.revisi_oleh, t.revisi_at,
               CASE WHEN t.fin_pegang_at > now() - interval '${PEGANG_MENIT} minutes' THEN t.fin_pegang_by END AS pegang_by,
@@ -147,10 +147,10 @@ export async function financeRoutes(app: FastifyInstance) {
       masukMenunggu,
       ringkasan: Object.fromEntries(sum.map((r) => [r.status, { n: r.n, total: Number(r.total) }])),
       rekap: rekap.map((r) => ({ ...r, total: Number(r.total) })),
-      rows: rows.map(({ paid_proof_path, paid_proof2_path, split_jumlah1, ...r }) => ({
+      rows: rows.map(({ paid_proof_path, paid_proof2_path, split_jumlah1, split_pihak2, ...r }) => ({
         ...r,
         total: Number(r.total),
-        split: split_jumlah1 != null ? { jumlah1: Number(split_jumlah1) } : null,
+        split: split_jumlah1 != null ? { jumlah1: Number(split_jumlah1), pihak2: pihak2View(split_pihak2) } : null,
         paidProofUrl: fileUrl(paid_proof_path),
         paidProof2Url: fileUrl(paid_proof2_path),
         notaUrl: notaUrlOf(r.id, r.status),

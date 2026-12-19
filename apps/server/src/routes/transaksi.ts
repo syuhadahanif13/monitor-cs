@@ -336,11 +336,15 @@ export async function transaksiRoutes(app: FastifyInstance) {
   app.get('/api/tx/:id/ktp', async (req, reply) => {
     const s = staffOf(req);
     const { id } = req.params as { id: string };
-    const t = /^[0-9a-f-]{36}$/.test(id) ? await one('SELECT id, branch_id, ktp_path FROM transactions WHERE id = $1', [id]) : null;
+    // ?ke=2: KTP pemilik rekening 2 (split atas nama orang lain)
+    const ke2 = (req.query as { ke?: string }).ke === '2';
+    const t = /^[0-9a-f-]{36}$/.test(id)
+      ? await one(`SELECT id, branch_id, ${ke2 ? "split_pihak2->>'ktp_path'" : 'ktp_path'} AS ktp_path FROM transactions WHERE id = $1`, [id])
+      : null;
     if (!t || !(await fotoMentahBoleh(s, t.branch_id))) throw new HttpError(404, 'Transaksi tidak ditemukan');
     if (!t.ktp_path) throw new HttpError(404, 'Foto identitas tidak ada');
     const buf = await readStored(t.ktp_path);
-    await audit(t.id, s.nama, 'ktp.buka', { role: s.role });
+    await audit(t.id, s.nama, 'ktp.buka', { role: s.role, ...(ke2 ? { ke: 2 } : {}) });
     return reply.type(t.ktp_path.endsWith('.png') ? 'image/png' : 'image/jpeg').header('cache-control', 'private, no-store').send(buf);
   });
 
@@ -634,16 +638,41 @@ export async function transaksiRoutes(app: FastifyInstance) {
     const tx = await loadTx(id);
     if (!tx || tx.branch.id !== s.branchId) throw new HttpError(404, 'Transaksi tidak ditemukan');
     if (tx.jenis !== 'jual' || tx.status !== 'aktif' || tx.step !== 'tinjau') throw bad('Dana bisa dibagi di tahap Surat persetujuan');
-    const raw = (req.body as { jumlah1?: number | null } | null)?.jumlah1;
+    // pihak2: 'tetap' keeps the second identity already saved (CS only changed the amounts)
+    const body = (req.body ?? {}) as { jumlah1?: number | null; pihak2?: { ktpRef?: string; nik?: string; nama?: string; hubungan?: string } | 'tetap' | null };
+    const raw = body.jumlah1;
     let jumlah1: number | null = null;
+    // Rekening 2 atas nama orang lain: KTP kedua (difoto CS) dan hubungannya dengan penjual.
+    let pihak2: { nama: string; nik: string; hubungan: string; ktp_path: string } | null = null;
     if (raw != null) {
       const total = totalTx(tx, 'final');
       jumlah1 = Math.round(Number(raw));
       if (!Number.isFinite(jumlah1) || jumlah1 < 10_000) throw bad('Jumlah ke rekening 1 minimal Rp10.000');
       if (total - jumlah1 < 10_000) throw bad('Jumlah ke rekening 2 minimal Rp10.000');
+      if (body.pihak2 === 'tetap') {
+        pihak2 = (await one('SELECT split_pihak2 FROM transactions WHERE id = $1', [id]))?.split_pihak2 ?? null;
+        if (!pihak2) throw bad('Data KTP pemilik rekening 2 belum ada — foto KTP-nya dulu');
+      } else if (body.pihak2) {
+        const p = body.pihak2;
+        const ktp_path = parseKtpRef(p.ktpRef ?? '');
+        if (!ktp_path) throw bad('Foto KTP pemilik rekening 2 wajib');
+        const nik = String(p.nik ?? '').replace(/\D/g, '');
+        if (nik.length !== 16) throw bad('NIK pemilik rekening 2 harus 16 digit');
+        if (nik === String(tx.customer.nik ?? '').replace(/\D/g, '')) throw bad('KTP kedua sama dengan KTP penjual — pilih rekening atas nama penjual');
+        const nama = String(p.nama ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+        if (nama.length < 2 || nama.length > 100) throw bad('Nama pemilik rekening 2 wajib diisi');
+        const hubungan = String(p.hubungan ?? '').trim().replace(/\s+/g, ' ');
+        if (hubungan.length < 2 || hubungan.length > 40) throw bad('Isi hubungan pemilik rekening 2 dengan penjual');
+        pihak2 = { nama, nik, hubungan, ktp_path };
+      }
     }
-    await q('UPDATE transactions SET split_jumlah1 = $1 WHERE id = $2', [jumlah1, id]);
-    await audit(id, s.nama, jumlah1 ? 'tx.split' : 'tx.split_batal', jumlah1 ? { jumlah1, total: totalTx(tx, 'final') } : {});
+    await q('UPDATE transactions SET split_jumlah1 = $1, split_pihak2 = $2 WHERE id = $3', [jumlah1, pihak2 && JSON.stringify(pihak2), id]);
+    await audit(
+      id,
+      s.nama,
+      jumlah1 ? 'tx.split' : 'tx.split_batal',
+      jumlah1 ? { jumlah1, total: totalTx(tx, 'final'), ...(pihak2 ? { pihak2: { nama: pihak2.nama, nik4: pihak2.nik.slice(-4), hubungan: pihak2.hubungan } } : {}) } : {},
+    );
     await publishTx(tx.counter.id);
     return { ok: true };
   });

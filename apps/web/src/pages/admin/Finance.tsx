@@ -886,7 +886,7 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
                       <Salin teks={b.norek} label={`Salin nomor rekening ${i + 1}`} />
                     </div>
                     <div className="fin2-an">
-                      a.n. {b.atasNama} <RekeningBadge v={b.validasi} compact />
+                      a.n. {b.atasNama} {b.hubungan && <span className="rek-hubungan">{b.hubungan} penjual</span>} <RekeningBadge v={b.validasi} compact />
                     </div>
                   </div>
                 ))}
@@ -1036,8 +1036,17 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
           <p>
             {row.bank && row.bank2 && bagi ? (
               <>
-                Pastikan Anda sudah mentransfer <b>{rupiah(bagi[0])}</b> ke {row.bank.bank} {row.bank.norek} dan <b>{rupiah(bagi[1])}</b> ke {row.bank2.bank} {row.bank2.norek}, keduanya a.n.{' '}
-                <b>{row.bank.atasNama}</b>.
+                Pastikan Anda sudah mentransfer <b>{rupiah(bagi[0])}</b> ke {row.bank.bank} {row.bank.norek} dan <b>{rupiah(bagi[1])}</b> ke {row.bank2.bank} {row.bank2.norek}
+                {row.bank2.atasNama === row.bank.atasNama ? (
+                  <>
+                    , keduanya a.n. <b>{row.bank.atasNama}</b>.
+                  </>
+                ) : (
+                  <>
+                    {' '}
+                    a.n. <b>{row.bank2.atasNama}</b> ({row.bank2.hubungan?.toLowerCase()} penjual <b>{row.bank.atasNama}</b>).
+                  </>
+                )}
               </>
             ) : row.bank ? (
               <>
