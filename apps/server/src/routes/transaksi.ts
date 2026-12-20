@@ -20,6 +20,10 @@ import {
   karat,
   nilaiPhase,
   totalTx,
+  STATUS_LABEL,
+  STATUS_MANUAL,
+  type TxJenis,
+  type TxStatus,
 } from '@rajaemas/shared';
 import { cleanAgama, cleanDob, readIdDoc, readKtp } from '../ktp.ts';
 import { IdvError, idvEnabled, verifyIdentity } from '../idv.ts';
@@ -52,6 +56,7 @@ import {
   parseIdvRef,
   parseKtpRef,
   payout,
+  pusatOf,
   simpanMentahKtp,
   staffOf,
   stepGuard,
@@ -628,6 +633,71 @@ export async function transaksiRoutes(app: FastifyInstance) {
       documents: docs.map((d: any) => ({ kind: d.kind, no: d.no, url: docUrl(d.id) })),
       xrf: xrf.map((i: any) => ({ no: i.no, nama: i.nama, url: `/api/public/laporan/${reportSlug(i.id)}/pdf` })), // items with an XRF result: the report PDF
     }));
+  });
+
+  // Ubah status manual dari Riwayat (khusus admin pusat): koreksi transaksi yang macet atau salah status. Tahap,
+  // waktu selesai/bayar, dan data pembatalan ikut disesuaikan agar daftar Head Store, Finance, dan laporan konsisten;
+  // nilai lamanya disimpan di audit log ('tx.status_manual') sehingga bisa dikembalikan.
+  app.post('/api/admin/tx/:id/status', async (req) => {
+    const s = await pusatOf(req);
+    const { id } = req.params as { id: string };
+    if (!/^[0-9a-f-]{36}$/.test(id)) throw new HttpError(404, 'Transaksi tidak ditemukan');
+    const b = (req.body ?? {}) as { status?: string; alasan?: string };
+    const alasan = String(b.alasan ?? '').trim().replace(/\s+/g, ' ').slice(0, 300);
+    if (alasan.length < 5) throw bad('Tulis alasan perubahan status (minimal 5 huruf)');
+    const t = await one(
+      `SELECT id, no, jenis, status, step, counter_id, completed_at, paid_at, paid_by, paid_by_nama, paid_proof_path, paid_proof2_path,
+              hs_validated_at, hs_validated_by, hs_validated_nama, batal_kode, batal_alasan, batal_catatan, batal_oleh, batal_nama, invalid_at
+         FROM transactions WHERE id = $1`,
+      [id],
+    );
+    if (!t) throw new HttpError(404, 'Transaksi tidak ditemukan');
+    if (t.invalid_at) throw bad('Transaksi yang sudah diinvalidasi tidak bisa diubah statusnya');
+    const pilihan = STATUS_MANUAL[t.jenis as TxJenis] ?? STATUS_MANUAL.jual;
+    const ke = String(b.status ?? '') as TxStatus;
+    if (!pilihan.includes(ke)) throw bad(`Status tidak tersedia untuk ${t.jenis}`);
+    if (ke === t.status) throw bad(`Status sudah ${STATUS_LABEL[ke]}`);
+
+    // The step that belongs to the new status; 'aktif' goes back to the last step before the status-bound ones.
+    const beli = t.jenis === 'beli', cek = t.jenis === 'cek';
+    const terikat = cek ? ['selesai'] : beli ? ['pembayaran', 'tanda_terima', 'selesai'] : ['headstore', 'pembayaran', 'selesai'];
+    const step =
+      ke === 'aktif' ? (terikat.includes(t.step) ? (cek ? 'cek' : beli ? 'persetujuan' : 'tinjau') : t.step)
+      : ke === 'menunggu_validasi' ? 'headstore'
+      : ke === 'menunggu_pembayaran' ? 'pembayaran'
+      : ke === 'dibayar' ? 'tanda_terima'
+      : ke === 'lunas' || ke === 'dicek' ? 'selesai'
+      : t.step; // batal: stays where it stopped
+    const selesai = ke === 'lunas' || ke === 'dicek' || ke === 'batal';
+    const sudahBayar = ke === 'lunas' || ke === 'dibayar';
+    const sebelumBayar = ke === 'aktif' || ke === 'menunggu_validasi' || ke === 'menunggu_pembayaran';
+    const sebelumHs = ke === 'aktif' || ke === 'menunggu_validasi';
+    const oleh = `${s.nama} (admin pusat)`;
+
+    const r = await q(
+      `UPDATE transactions SET status = $2, step = $3,
+              completed_at = CASE WHEN $4 THEN COALESCE(completed_at, now()) ELSE NULL END,
+              paid_at = CASE WHEN $5 THEN COALESCE(paid_at, now()) WHEN $6 THEN NULL ELSE paid_at END,
+              paid_by_nama = CASE WHEN $5 THEN COALESCE(paid_by_nama, $7) WHEN $6 THEN NULL ELSE paid_by_nama END,
+              paid_by = CASE WHEN $6 THEN NULL ELSE paid_by END,
+              paid_proof_path = CASE WHEN $6 THEN NULL ELSE paid_proof_path END,
+              paid_proof2_path = CASE WHEN $6 THEN NULL ELSE paid_proof2_path END,
+              hs_validated_at = CASE WHEN $8 THEN NULL ELSE hs_validated_at END,
+              hs_validated_by = CASE WHEN $8 THEN NULL ELSE hs_validated_by END,
+              hs_validated_nama = CASE WHEN $8 THEN NULL ELSE hs_validated_nama END,
+              batal_kode = NULL,
+              batal_alasan = CASE WHEN $2 = 'batal' THEN 'Dibatalkan admin pusat' ELSE NULL END,
+              batal_catatan = CASE WHEN $2 = 'batal' THEN $9 ELSE NULL END,
+              batal_oleh = CASE WHEN $2 = 'batal' THEN 'admin_pusat' ELSE NULL END,
+              batal_nama = CASE WHEN $2 = 'batal' THEN $10 ELSE NULL END
+        WHERE id = $1 AND status = $11 AND invalid_at IS NULL RETURNING id`,
+      [t.id, ke, step, selesai, sudahBayar, sebelumBayar, oleh, sebelumHs, alasan, s.nama, t.status],
+    );
+    if (!r.length) throw new HttpError(409, 'Status transaksi baru saja berubah. Muat ulang lalu coba lagi.');
+    const { id: _i, no, jenis, counter_id, invalid_at: _v, ...lama } = t;
+    await audit(t.id, oleh, 'tx.status_manual', { no, jenis, dari: { status: t.status, step: t.step }, ke: { status: ke, step }, alasan, sebelumnya: lama });
+    if (counter_id) await publishTx(counter_id).catch(() => {});
+    return { ok: true, status: ke, step };
   });
 
   // Jual, tahap Surat persetujuan: CS membagi dana ke dua rekening (jumlah1 ke rekening 1, sisanya ke rekening 2),

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import AdminLinks from './AdminLinks';
-import { GOOGLE_REVIEW_LABEL, JENIS_TX_LABEL, STATUS_LABEL, hasNota, persen, rupiah, stepLabel, teksPembatalan, type GoogleReview, type TxJenis, type TxStatus } from '@rajaemas/shared';
+import { GOOGLE_REVIEW_LABEL, JENIS_TX_LABEL, STATUS_LABEL, STATUS_MANUAL, hasNota, persen, rupiah, stepLabel, teksPembatalan, type GoogleReview, type TxJenis, type TxStatus } from '@rajaemas/shared';
 import { api, getToken } from '../../api';
 import BranchSwitch from '../../components/BranchSwitch';
 import { FotoBesar, TopBar } from '../../components/ui';
@@ -50,6 +50,101 @@ interface RingkasItem {
   kelas: string | null;
   harga: number | null;
   foto: string | null;
+}
+
+
+/** Ubah status (khusus admin pusat): pilih status baru sesuai jenis transaksi, wajib alasan; tercatat di audit log. */
+function UbahStatusDialog({ r, onClose, onDone }: { r: Row; onClose: () => void; onDone: () => void }) {
+  const pilihan = (STATUS_MANUAL[r.jenis] ?? STATUS_MANUAL.jual).filter((x) => x !== r.status);
+  const [ke, setKe] = useState<TxStatus | ''>('');
+  const [alasan, setAlasan] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose();
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [busy]);
+  const efek: Partial<Record<TxStatus, string>> = {
+    aktif: 'Transaksi kembali aktif di konsol CS. Validasi Head Store dan data pembayaran dikosongkan.',
+    menunggu_validasi: 'Masuk lagi ke daftar validasi Head Store. Validasi dan pembayaran sebelumnya dikosongkan.',
+    menunggu_pembayaran: 'Masuk ke daftar Perlu dibayar Finance. Data pembayaran sebelumnya (waktu, bukti) dikosongkan.',
+    dibayar: 'Pembayaran dianggap sudah masuk; menunggu serah terima.',
+    lunas: 'Transaksi selesai. Bila belum ada waktu bayar, dicatat sekarang atas nama Anda.',
+    dicek: 'Cek emas dianggap selesai.',
+    batal: 'Transaksi dibatalkan dengan alasan di bawah (tercatat oleh admin pusat).',
+  };
+  const simpan = async () => {
+    if (!ke) return;
+    setBusy(true);
+    setErr('');
+    try {
+      await api(`/api/admin/tx/${r.id}/status`, { body: { status: ke, alasan: alasan.trim() } });
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(false);
+    }
+  };
+  return createPortal(
+    <div className="pair-overlay cs-dialog" role="dialog" aria-modal="true" aria-label={`Ubah status ${r.no}`} onClick={() => !busy && onClose()}>
+      <div className="cs-dialog-kotak rw-ubah-status" onClick={(e) => e.stopPropagation()}>
+        <div className="cs-dialog-kepala">
+          <div>
+            <h2>Ubah status</h2>
+            <p>
+              {r.no} · {JENIS_TX_LABEL[r.jenis] ?? r.jenis} · {r.nama}
+            </p>
+          </div>
+          <button type="button" className="cs-tutup" aria-label="Tutup" disabled={busy} onClick={onClose}>
+            <img src="/figma-cs/tutup.svg" alt="" width={20} height={20} />
+          </button>
+        </div>
+        <div>
+          <label className="f">Status sekarang</label>
+          <div className="rw-ubah-kini">
+            {STATUS_LABEL[r.status] ?? r.status} <span className="rw-abu">· tahap {stepLabel(r.step, r.jenis)}</span>
+          </div>
+        </div>
+        <div>
+          <label className="f" htmlFor="rw-ubah-ke">Status baru</label>
+          <select id="rw-ubah-ke" className="in" value={ke} disabled={busy} onChange={(e) => setKe(e.target.value as TxStatus)}>
+            <option value="">Pilih status…</option>
+            {pilihan.map((x) => (
+              <option key={x} value={x}>
+                {STATUS_LABEL[x]}
+              </option>
+            ))}
+          </select>
+          {ke && <p className="rw-ubah-efek">{efek[ke]}</p>}
+        </div>
+        <div>
+          <label className="f" htmlFor="rw-ubah-alasan">Alasan <b className="wajib">*</b></label>
+          <textarea
+            id="rw-ubah-alasan"
+            className="in"
+            rows={3}
+            maxLength={300}
+            value={alasan}
+            disabled={busy}
+            placeholder="Mis. sudah ditransfer manual di luar sistem, bukti di grup Finance"
+            onChange={(e) => setAlasan(e.target.value)}
+          />
+        </div>
+        {err && <div className="error">{err}</div>}
+        <div className="rw-ubah-aksi">
+          <button type="button" className="btn ghost" disabled={busy} onClick={onClose}>
+            Batal
+          </button>
+          <button type="button" className={ke === 'batal' ? 'btn danger' : 'btn'} disabled={busy || !ke || alasan.trim().length < 5} onClick={simpan}>
+            {busy ? 'Menyimpan…' : 'Simpan status'}
+          </button>
+        </div>
+        <p className="rw-kecil rw-abu" style={{ margin: 0 }}>Perubahan dicatat di audit log beserta nilai sebelumnya.</p>
+      </div>
+    </div>,
+    document.body,
+  );
 }
 
 /** Ringkasan dialog (from the Lihat menu): transaction number, then each item with photo, name, fineness and price. */
@@ -103,7 +198,7 @@ function RingkasanDialog({ r, onClose }: { r: Row; onClose: () => void }) {
   );
 }
 
-const OLEH: Record<string, string> = { pelanggan: 'Pelanggan', petugas: 'Petugas', head_store: 'Head Store' };
+const OLEH: Record<string, string> = { pelanggan: 'Pelanggan', petugas: 'Petugas', head_store: 'Head Store', admin_pusat: 'Admin pusat' };
 
 interface FotoMentah {
   id: string;
@@ -307,6 +402,7 @@ export default function Riwayat() {
   const [branches, setBranches] = useState<{ id: string; nama: string }[]>([]);
   const [staffList, setStaffList] = useState<{ id: string; nama: string; role: string; active: boolean; branchId: string }[]>([]);
   const [me, setMe] = useState<{ staff: { role: string; nama?: string }; branch: { nama: string } } | null>(null);
+  const [ubah, setUbah] = useState<Row | null>(null);
   const role = me?.staff.role;
   // several branches: show the branch column and filter. Admin pusat sees every branch and CS.
   const lintas = role === 'finance' || role === 'superadmin';
@@ -428,6 +524,11 @@ export default function Riwayat() {
                     <td data-label="Status">
                       <span className={`rw-status ${warna}`}>{r.invalid_at ? 'Tidak berlaku' : STATUS_LABEL[r.status] ?? r.status}</span>
                       {r.invalid_at && <div className="rw-kecil" title={r.invalid_alasan ?? ''}>{STATUS_LABEL[r.status] ?? r.status} · diinvalidasi</div>}
+                      {role === 'superadmin' && !r.invalid_at && (
+                        <button type="button" className="btn ghost sm rw-ubah" onClick={() => setUbah(r)}>
+                          Ubah status
+                        </button>
+                      )}
                       {r.demo && (
                         <span className="hsv-tag" style={{ marginTop: 4 }} title="Transaksi akun demo: tidak masuk Perlu dibayar Finance kecuali transaksi demo ditampilkan">
                           Demo
@@ -483,6 +584,16 @@ export default function Riwayat() {
               })}
             </tbody>
           </table>
+          {ubah && (
+            <UbahStatusDialog
+              r={ubah}
+              onClose={() => setUbah(null)}
+              onDone={() => {
+                setUbah(null);
+                load();
+              }}
+            />
+          )}
           {!rows.length && <p className="rw-abu" style={{ padding: 16, margin: 0 }}>{memuat ? 'Memuat…' : 'Tidak ada transaksi.'}</p>}
         </div>
         {!habis && rows.length > 0 && (

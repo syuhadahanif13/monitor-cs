@@ -53,6 +53,16 @@ export const STATUS_LABEL: Record<TxStatus, string> = {
   dibayar: 'Menunggu serah terima',
   lunas: 'Selesai',
 };
+/**
+ * Ubah status manual (Riwayat, khusus admin pusat): status yang boleh dipilih per jenis, urut sesuai alurnya.
+ * Untuk koreksi data (mis. transaksi yang macet di sebuah tahap); selalu dengan alasan dan tercatat di audit log.
+ */
+export const STATUS_MANUAL: Record<TxJenis, readonly TxStatus[]> = {
+  jual: ['aktif', 'menunggu_validasi', 'menunggu_pembayaran', 'lunas', 'batal'],
+  tukar: ['aktif', 'menunggu_validasi', 'menunggu_pembayaran', 'lunas', 'batal'],
+  beli: ['aktif', 'menunggu_pembayaran', 'dibayar', 'lunas', 'batal'],
+  cek: ['aktif', 'dicek', 'batal'],
+};
 /** Transactions that already have a nota (BAST signed). */
 export const hasNota = (s: TxStatus) => s === 'menunggu_validasi' || s === 'menunggu_pembayaran' || s === 'dibayar' || s === 'lunas';
 
