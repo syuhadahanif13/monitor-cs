@@ -2008,14 +2008,21 @@ function ActiveTx({
               Kembali
             </button>
           )}
-          <button
-            className="btn"
-            disabled={!tx.items.length || (!belumSelesai.length && !lanjut)}
-            onClick={() => (belumSelesai.length ? bukaItem(belumSelesai[0].id) : keLanjut())}
-            title={belumSelesai.length ? `Periksa barang ${belumSelesai[0].no} · ${belumSelesai[0].nama}` : undefined}
-          >
-            {belumSelesai.length ? 'Selanjutnya' : lanjutLabel}
-          </button>
+          {tx.step === 'welcome' ? (
+            // as before V2: the welcome step always has Selanjutnya, which moves the customer's tablet to Pemeriksaan
+            <button className="btn" title="Lanjut ke Pemeriksaan" onClick={() => goto('cek')}>
+              Selanjutnya
+            </button>
+          ) : (
+            <button
+              className="btn"
+              disabled={!tx.items.length || (!belumSelesai.length && !lanjut)}
+              onClick={() => (belumSelesai.length ? bukaItem(belumSelesai[0].id) : keLanjut())}
+              title={belumSelesai.length ? `Periksa barang ${belumSelesai[0].no} · ${belumSelesai[0].nama}` : undefined}
+            >
+              {belumSelesai.length ? 'Selanjutnya' : lanjutLabel}
+            </button>
+          )}
         </div>
       ) : (
         (idx > 0 || lanjut) && (
