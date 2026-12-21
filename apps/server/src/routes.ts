@@ -19,6 +19,7 @@ import { beliRoutes } from './routes/beli.ts';
 import { edgeRoutes } from './routes/edge.ts';
 import { tabletRoutes } from './routes/tablet.ts';
 import { publikRoutes } from './routes/publik.ts';
+import { rapigRoutes } from './routes/rapig.ts';
 import { websocketRoutes } from './routes/websocket.ts';
 
 export async function routes(app: FastifyInstance) {
@@ -45,5 +46,6 @@ export async function routes(app: FastifyInstance) {
   await edgeRoutes(app);
   await tabletRoutes(app);
   await publikRoutes(app);
+  await rapigRoutes(app);
   await websocketRoutes(app);
 }

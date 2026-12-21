@@ -190,7 +190,9 @@ const callOut = (p: any) =>
     startedAt: iso(p.mulai_at),
     // The customer is called but CS has not pressed "Mulai layanan" at the queue machine yet. Only in a branch whose
     // queue machine sends that (any start in 30 days), so counters keep working while it does not.
-    menungguMulai: p.status === 'dipanggil' && p.source === 'api' && !p.mulai_at && !!p.cabang_mulai,
+    // ANTRIAN_TUNGGU_MULAI (staging) forces the lock from the first call: the queue app there does send start,
+    // so a branch with no start history yet must still show "sedang dipanggil" before the identity form.
+    menungguMulai: p.status === 'dipanggil' && p.source === 'api' && !p.mulai_at && (env.antrianTungguMulai || !!p.cabang_mulai),
   };
 
 /** Ticket type: service_type from the queue machine, else read from the service name ("Jual emas"). */
