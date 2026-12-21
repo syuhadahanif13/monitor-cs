@@ -2,7 +2,7 @@ import { StrictMode, Suspense, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
 import './styles.css';
-import { startAutoUpdate } from './autoUpdate';
+import { startAutoUpdate, startChunkRecovery } from './autoUpdate';
 
 // Installable on Android ("Instal aplikasi"): staff app starts at /admin, a customer tablet at its own link.
 {
@@ -15,6 +15,8 @@ import { startAutoUpdate } from './autoUpdate';
 
 // Reload by itself when a new version is deployed (apps stay open for days)
 startAutoUpdate();
+// A deploy in progress can leave a page file missing for a moment: fetch it again and reload instead of a blank page
+startChunkRecovery();
 
 // Two sides, loaded separately so the customer tablet never downloads staff code.
 // Admin / petugas

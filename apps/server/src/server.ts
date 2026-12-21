@@ -158,7 +158,9 @@ if (hasWeb) {
     // Public document links end in "<id>.<signature>": the dot is not a file extension, so these pages
     // always get the app (otherwise nota/laporan/dokumen links shared on WhatsApp would 404).
     const page = /^\/(nota|hasil|laporan|dokumen|tablet|tampilan)\//.test(p);
-    if (/^\/(api|ws|files)(\/|$)/.test(p) || (path.extname(p) && !page)) return reply.code(404).send({ error: 'Not found' });
+    // A missing file is never cached: during a rolling deploy a new page can ask an old instance for a new chunk,
+    // and a cached 404 (Cloudflare gives responses without cache-control 4 hours) would keep the app blank afterwards.
+    if (/^\/(api|ws|files)(\/|$)/.test(p) || (path.extname(p) && !page)) return reply.code(404).header('cache-control', 'no-store').send({ error: 'Not found' });
     reply.header('cache-control', 'no-cache');
     return reply.type('text/html; charset=utf-8').send(fs.createReadStream(path.join(webDist, 'index.html')));
   });

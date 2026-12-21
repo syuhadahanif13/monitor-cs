@@ -48,3 +48,39 @@ export function startAutoUpdate() {
   window.addEventListener('online', () => void check());
   setTimeout(check, 20_000);
 }
+
+// A page file that fails to load (a deploy in progress: the new page asked an old server for a new chunk) leaves the
+// app blank. Fetch the files that failed again past the browser cache (a 404 may be cached there), then reload.
+// At most 3 times in 2 minutes, waiting longer each time, so a real outage does not reload forever.
+const KUNCI_ULANG = 'muat-ulang-aset';
+
+export function startChunkRecovery() {
+  let terjadwal = false; // several files of one page can fail together: one attempt per page load
+  window.addEventListener('vite:preloadError', (ev) => {
+    if (terjadwal) return;
+    terjadwal = true;
+    const now = Date.now();
+    let catatan: { n: number; sejak: number } = { n: 0, sejak: now };
+    try {
+      const c = JSON.parse(sessionStorage.getItem(KUNCI_ULANG) ?? 'null');
+      if (c && now - c.sejak < 2 * 60_000) catatan = c;
+    } catch {
+      /* no session storage: still try once */
+    }
+    if (catatan.n >= 3) return;
+    catatan.n++;
+    try {
+      sessionStorage.setItem(KUNCI_ULANG, JSON.stringify(catatan));
+    } catch {
+      /* ignore */
+    }
+    const disebut = /https?:\/\/\S+\.(?:js|css)/.exec(String((ev as Event & { payload?: unknown }).payload ?? ''))?.[0];
+    const gagal = (performance.getEntriesByType('resource') as (PerformanceResourceTiming & { responseStatus?: number })[])
+      .filter((e) => new URL(e.name).pathname.startsWith('/assets/') && (e.responseStatus ?? 0) >= 400)
+      .map((e) => e.name);
+    const ulang = [...new Set([...(disebut ? [disebut] : []), ...gagal])];
+    setTimeout(() => {
+      void Promise.allSettled(ulang.map((u) => fetch(u, { cache: 'reload' }))).then(() => location.reload());
+    }, [2_000, 5_000, 10_000][catatan.n - 1]);
+  });
+}
