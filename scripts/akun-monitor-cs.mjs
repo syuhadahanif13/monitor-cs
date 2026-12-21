@@ -4,6 +4,8 @@
 //   node scripts/akun-monitor-cs.mjs        (macOS asks the password in a dialog; or set AKUN_PASSWORD)
 //
 //   --buat-pin       accounts with no PIN yet (new CS from the employee data) get a random PIN, written to the database
+//   --reset-diatur-admin  accounts whose PIN is not known (shown "diatur admin") get a new random PIN; the old one stops
+//                    working. Only when the PIN has not changed since it was read.
 //   --ganti-sandi    a new password for the page (otherwise it must open the existing page)
 //   --out <file>     default akun-monitor-cs.html in the repo root (git-ignored, like every akun-*.html)
 //
@@ -26,6 +28,7 @@ const arg = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.a
 const out = path.resolve(arg('--out') ?? path.join(root, 'akun-monitor-cs.html'));
 const buatPin = process.argv.includes('--buat-pin');
 const gantiSandi = process.argv.includes('--ganti-sandi');
+const resetDiatur = process.argv.includes('--reset-diatur-admin');
 // No AKUN_PASSWORD: ask in a macOS dialog with hidden input, so the command also works where nothing can be typed
 // (the Claude message box). The password never appears on screen, in the shell history or in a file.
 function tanyaSandi() {
@@ -109,6 +112,7 @@ await db.end();
 
 const hitung = { pinDikenal: 0, belumAdaPin: 0, diaturAdmin: 0 };
 const baru = [];
+const reset = [];
 for (const a of akun) {
   if (!a.pin_hash) {
     if (buatPin) { a.pin = pinAcak(); a.hash = hashPin(a.pin); baru.push(a); }
@@ -118,8 +122,33 @@ for (const a of akun) {
   }
   const p = dikenal.get(a.username);
   if (p && checkPin(p, a.pin_hash)) { a.pin = p; hitung.pinDikenal++; continue; }
+  if (resetDiatur) { a.lama = a.pin_hash; a.pin = pinAcak(); a.hash = hashPin(a.pin); reset.push(a); continue; }
   a.pin = 'diatur admin';
   hitung.diaturAdmin++;
+}
+
+if (reset.length) {
+  db = await buka();
+  try {
+    await db.query('BEGIN');
+    // Only rows whose PIN is still the one read above: a PIN changed in the app meanwhile is never overwritten.
+    const u = await db.query(
+      `UPDATE staff s SET pin_hash = x.h FROM unnest($1::uuid[], $2::text[], $3::text[]) x(id, h, lama)
+        WHERE s.id = x.id AND s.pin_hash = x.lama AND s.active`,
+      [reset.map((a) => a.id), reset.map((a) => a.hash), reset.map((a) => a.lama)],
+    );
+    if (u.rowCount !== reset.length) throw new Error(`hanya ${u.rowCount} dari ${reset.length} PIN yang belum berubah; tidak ada yang diubah, jalankan ulang`);
+    await db.query('INSERT INTO audit_log (tx_id, actor, action, data) VALUES (NULL, $1, $2, $3)', [
+      'sistem', 'staff.pin', JSON.stringify({ alasan: 'Reset PIN "diatur admin" untuk akun-monitor-cs', jumlah: reset.length, usernames: reset.map((a) => a.username) }),
+    ]);
+    await db.query('COMMIT');
+  } catch (e) {
+    await db.query('ROLLBACK').catch(() => {});
+    await db.end().catch(() => {});
+    console.error(String(e.message ?? e));
+    process.exit(1);
+  }
+  await db.end();
 }
 
 if (baru.length) {
@@ -171,6 +200,8 @@ console.log({
   csTanpaNip: akun.filter((a) => a.role === 'cs' && !a.nip).length,
   ...hitung,
   ...(buatPin ? { pinBaruDibuat: baru.length } : {}),
+  ...(resetDiatur ? { pinDireset: reset.length } : {}),
+  diaturAdminPerPeran: Object.fromEntries(['cs', 'headstore', 'finance', 'checker', 'superadmin'].map((r) => [r, akun.filter((a) => a.role === r && (a.pin === 'diatur admin' || reset.includes(a))).length])),
   perubahanSinkronKaryawanTerakhir: sk?.at ? new Date(sk.at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) : 'belum ada',
 });
 console.log(`${path.basename(out)} ditulis (${Math.round(size / 1024)} KB).${!buatPin && hitung.belumAdaPin ? ` ${hitung.belumAdaPin} akun belum punya PIN: tambahkan --buat-pin.` : ''}`);
