@@ -1664,7 +1664,14 @@ function ActiveTx({
   const [ubahKadar, setUbahKadar] = useState(false);
   useEffect(() => setUbahKadar(false), [item?.id]);
   const belumSelesai = tx.items.filter((i) => !selesai(i));
-  const bukaItem = (id: string) => (setSel(id), setFokus(true), window.scrollTo(0, 0));
+  // Opening an item starts the check: still at the welcome step, the step moves to Pemeriksaan so the customer's
+  // tablet leaves the welcome form and shows the testing screen.
+  const bukaItem = (id: string) => {
+    setSel(id);
+    setFokus(true);
+    window.scrollTo(0, 0);
+    if (tx.step === 'welcome' && tx.status === 'aktif') goto('cek');
+  };
   const tahap = item && p ? tahapItem(item, phase, live.xrfProcessing?.itemId === item.id) : null;
   // every stage saved but the measurement for the price is not chosen yet: the kadar screen
   const layarKadar = !!(fokus && item && p && tahap?.lengkap && !selesai(item) && perluPilihKadar(p));
