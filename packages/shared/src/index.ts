@@ -286,6 +286,8 @@ export interface PhaseData {
 export interface Bongkar {
   status: 'setuju' | 'tolak';
   at: string;
+  /** The XRF 1 kadar the customer saw in the provisional offer when answering (the one CS chose, else the average). */
+  kadar1?: { kadar: number; label: string } | null;
 }
 
 /** Sub item: a named part of an item (e.g. "Pengait cincin") whose weight is part of the item's weight. No own test or price. */
@@ -725,6 +727,21 @@ export const airSetelahBongkar = (p: PhaseData) => (p.airs ?? []).filter((a) => 
 /** XRF 1 is complete: the tablet asks the customer about taking the piece apart. */
 export const siapTanyaBongkar = (p: PhaseData) => p.berat != null && xrfSebelumBongkar(p).length >= XRF_POINTS.awal;
 export const bongkarSetuju = (p: PhaseData) => p.bongkar?.status === 'setuju';
+/**
+ * The XRF 1 result shown to the customer: the kadar they saw when answering the take-apart question; before that the
+ * XRF 1 measurement CS chose (a point, the average or a typed result); otherwise the average of the XRF 1 points.
+ */
+export function kadarXrf1(p: PhaseData): number | null {
+  if (p.bongkar?.kadar1) return p.bongkar.kadar1.kadar;
+  const tahap1 = xrfSebelumBongkar(p);
+  if (!tahap1.length) return null;
+  if (p.acuan && !p.xrf.some((x) => x.setelahBongkar) && !p.airs?.length) {
+    const k = kadarAcuan(p);
+    if (k != null) return k;
+  }
+  const v = avg(tahap1.map((x) => x.au));
+  return v == null ? null : Math.round(v * 100) / 100;
+}
 
 export const perluPilihKadar = (p: PhaseData): boolean => !!p.airs?.length && (!p.acuan || kadarAcuan(p) == null);
 

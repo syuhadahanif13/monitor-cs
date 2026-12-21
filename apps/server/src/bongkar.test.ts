@@ -86,8 +86,18 @@ test('bongkar perhiasan: persetujuan di tablet, XRF 2, timbangan air, tolak = ti
   const tahap = await call(cs, `/api/tx/${a.tx}/step`, { step: 'persetujuan' });
   assert.equal(tahap.status, 400);
   assert.match(tahap.body.error, /persetujuan bongkar/);
+  // CS chooses which XRF 1 result the customer sees in the provisional offer
+  const titik2 = (await call(cs, `/api/tx/${a.tx}`)).body.items[0].awal.xrf[1].id as string;
+  assert.equal((await call(cs, `/api/items/${a.item}/acuan`, { phase: 'awal', sumber: 'xrf', id: titik2 })).status, 200);
   assert.equal((await bongkar(a.item, true)).status, 200);
   assert.equal((await bongkar(a.item, false)).status, 400, 'jawaban tidak bisa diubah');
+  {
+    const { kadarXrf1 } = await import('@rajaemas/shared');
+    const p1 = (await call(cs, `/api/tx/${a.tx}`)).body.items[0].awal;
+    assert.deepEqual(p1.bongkar.kadar1, { kadar: 75, label: 'XRF titik 2' }, 'hasil XRF 1 yang dilihat pelanggan tersimpan');
+    assert.equal(p1.acuan, null, 'kadar untuk harga dipilih lagi setelah XRF 2 dan timbangan air');
+    assert.equal(kadarXrf1(p1), 75);
+  }
   // XRF 2 from a PDF / the device is stamped by the server: here the same SQL as the device attach
   await q(
     `INSERT INTO xrf_measurements (counter_id, item_id, phase, au, elements, measured_at, row_hash, setelah_bongkar)

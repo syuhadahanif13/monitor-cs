@@ -14,6 +14,8 @@ import {
   ALASAN_TOLAK_BONGKAR,
   perluBongkar,
   siapTanyaBongkar,
+  kadarAcuan,
+  labelAcuan,
 } from '@rajaemas/shared';
 import { audit, one, pool, q, urutCounter } from '../db.ts';
 import { randomToken, issueStaffToken, notaSlug, type StaffSession } from '../auth.ts';
@@ -304,9 +306,16 @@ export async function tabletRoutes(app: FastifyInstance) {
     if (!siapTanyaBongkar(it.awal)) throw bad('Uji XRF pertama barang ini belum selesai');
     const at = new Date().toISOString();
     if (b.setuju === true) {
-      const r = await q(`UPDATE items SET awal_bongkar = $1 WHERE id = $2 AND awal_bongkar IS NULL RETURNING id`, [JSON.stringify({ status: 'setuju', at }), it.id]);
+      // The XRF 1 kadar of the provisional offer stays on record for the customer (XRF 1 column). A measurement CS
+      // chose for XRF 1 only served that offer: the kadar for the price is chosen again after XRF 2 and the water scale.
+      const k1 = kadarAcuan(it.awal);
+      const kadar1 = k1 != null ? { kadar: k1, label: labelAcuan(it.awal) } : null;
+      const r = await q(`UPDATE items SET awal_bongkar = $1, awal_acuan = NULL WHERE id = $2 AND awal_bongkar IS NULL RETURNING id`, [
+        JSON.stringify({ status: 'setuju', at, kadar1 }),
+        it.id,
+      ]);
       if (!r.length) throw bad('Persetujuan bongkar barang ini sudah dijawab');
-      await audit(tx.id, 'pelanggan', 'item.bongkar', { itemId: it.id, no: it.no, status: 'setuju' });
+      await audit(tx.id, 'pelanggan', 'item.bongkar', { itemId: it.id, no: it.no, status: 'setuju', kadar1, acuanSebelumnya: it.awal.acuan ?? null });
     } else if (b.setuju === false) {
       await q(`UPDATE items SET awal_bongkar = $1 WHERE id = $2 AND awal_bongkar IS NULL`, [JSON.stringify({ status: 'tolak', at }), it.id]);
       const alasan = { kode: ALASAN_TOLAK_BONGKAR.kode, alasan: ALASAN_TOLAK_BONGKAR.label, catatan: `Barang ${it.no}${it.nama ? ` (${it.nama})` : ''}` };

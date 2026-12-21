@@ -29,6 +29,7 @@ import {
   phaseStarted,
   xrfSebelumBongkar,
   xrfSetelahBongkar,
+  kadarXrf1,
 } from '@rajaemas/shared';
 
 /** Branch as in the CS / tablet header ("Jakarta Pusat – Petojo"): without the "RAJA EMAS - " prefix. */
@@ -312,7 +313,7 @@ export function ItemTable({
                   <td className="num" data-label="Berat bersih">
                     <b>{gram(beratBersih(p))}</b>
                   </td>
-                  <td className="num" data-label="XRF 1">{rataXrf(xrfSebelumBongkar(p))}</td>
+                  <td className="num" data-label="XRF 1">{kadarXrf1(p) != null ? persen(kadarXrf1(p)) : '–'}</td>
                   <td className="num" data-label="XRF 2">{rataXrf(xrfSetelahBongkar(p))}</td>
                   <td className="num" data-label={cek ? 'Kadar' : 'Kadar harga'}>
                     <b title={p.xrf.length || p.airs?.length ? labelAcuan(p) : `XRF 0/${XRF_POINTS.awal} titik`}>{k != null ? persen(k) : '–'}</b>

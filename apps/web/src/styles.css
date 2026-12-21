@@ -3160,7 +3160,8 @@ html body .card.cs-validasi > header { padding: 0 0 8px; font-size: 18px; line-h
 
 .cs-periksa { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; align-items: start; }
 @media (max-width: 960px) { .cs-periksa { grid-template-columns: 1fr; } .cs-tahap { order: -1; } }
-.cs-periksa > .card { margin: 0; overflow: visible; }
+.cs-periksa > .card, .cs-periksa-kiri > .card { margin: 0; overflow: visible; }
+.cs-periksa-kiri { display: grid; gap: 16px; min-width: 0; }
 .card.cs-tahap-isi { padding: 10px; }
 html body .cs-tahap-isi > header { padding: 6px 10px 10px; font-size: 16px; line-height: 24px; font-weight: 700; }
 .cs-tahap-isi > .body { padding: 0 !important; }

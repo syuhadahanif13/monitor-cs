@@ -276,7 +276,7 @@ export function AirScalePanel({
  * CS chooses which single measurement sets the kadar for the price of this item in this phase:
  * one of the XRF points, one of the water-scale readings, or the XRF average (default).
  */
-export function AcuanPicker({ item, phase, run, locked, cek }: { item: Item; phase: Phase; run: Run; locked: boolean; cek?: boolean }) {
+export function AcuanPicker({ item, phase, run, locked, cek, judul }: { item: Item; phase: Phase; run: Run; locked: boolean; cek?: boolean; /** other heading, e.g. the XRF 1 choice for the customer */ judul?: string }) {
   const p = item[phase];
   const a = p.acuan ?? null;
   const pick = (body: object) => run(() => api(`/api/items/${item.id}/acuan`, { body: { phase, ...body } }), `Pengukuran untuk ${cek ? 'hasil' : 'harga'} dipilih`);
@@ -327,7 +327,7 @@ export function AcuanPicker({ item, phase, run, locked, cek }: { item: Item; pha
   return (
     <div className={`card acuan-card ${perlu ? 'perlu' : ''}`}>
       <header>
-        Kadar untuk {cek ? 'hasil cek' : 'harga'} · item {item.no}
+        {judul ?? `Kadar untuk ${cek ? 'hasil cek' : 'harga'}`} · item {item.no}
         <small>
           {perlu ? (
             <b className="acuan-perlu">Pilih kadar yang dipakai{p.berat != null ? ' — setelah itu item ini selesai' : ''}</b>

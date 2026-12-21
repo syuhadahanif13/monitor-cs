@@ -1710,6 +1710,16 @@ function ActiveTx({
       tx={tx}
       item={item}
       phase={phase}
+      pilihXrf1={
+        <AcuanPicker
+          cek={cek}
+          item={item}
+          phase={phase}
+          run={run}
+          judul="Hasil XRF 1 untuk pelanggan"
+          locked={!(phase === 'awal' ? tx.step === 'welcome' || tx.step === 'cek' : tx.step === 'validasi')}
+        />
+      }
       xrfJalan={live.xrfProcessing?.itemId === item.id}
       onItem={setSel}
       foto={<GoldPhoto itemId={item.id} phase={phase} saved={p.foto} live={live} run={run} />}
@@ -2093,12 +2103,15 @@ function TahapPeriksa({
   xrf,
   air,
   kaki,
+  pilihXrf1,
 }: {
   tx: Transaction;
   item: Item;
   phase: Phase;
   /** under the list of stages: what to do once the item is done */
   kaki?: ReactNode;
+  /** jewellery: which XRF 1 measurement the customer sees in the provisional offer, until they answer */
+  pilihXrf1?: ReactNode;
   /** the XRF test of this item is running: its stage is not done yet, however many points are in */
   xrfJalan: boolean;
   onItem: (id: string) => void;
@@ -2158,11 +2171,15 @@ function TahapPeriksa({
   );
   return (
     <div className="cs-periksa">
-      <div className="card cs-tahap-isi">
-        <header>
-          {label[tahap]} <small>{sub[tahap]}</small>
-        </header>
-        <div className="body">{{ foto, berat, xrf, bongkar: panelBongkar, xrf2: xrf, air }[tahap]}</div>
+      <div className="cs-periksa-kiri">
+        <div className="card cs-tahap-isi">
+          <header>
+            {label[tahap]} <small>{sub[tahap]}</small>
+          </header>
+          <div className="body">{{ foto, berat, xrf, bongkar: panelBongkar, xrf2: xrf, air }[tahap]}</div>
+        </div>
+        {/* XRF 1 done, the customer has not answered yet: CS chooses the XRF 1 result shown on the tablet */}
+        {bongkar && done.xrf && !p.bongkar && (tahap === 'xrf' || tahap === 'bongkar') && pilihXrf1}
       </div>
       <div className="card cs-tahap">
         <header>

@@ -23,6 +23,7 @@ import {
   type Item,
   type Phase,
   type Transaction,
+  kadarXrf1,
 } from '@rajaemas/shared';
 import type { useCounterLive } from '../../api';
 import { CamPanel, rataXrf } from '../../components/ui';
@@ -123,7 +124,7 @@ export function RincianTabel({ tx, phase, aktifId }: { tx: Transaction; phase: P
         <td className="num">{p.berat != null ? gram(p.berat) : '–'}</td>
         <td className="num">{p.berat != null ? gram(p.nonEmas ?? 0) : '–'}</td>
         <td className="num"><b>{bersih != null ? gram(bersih) : '–'}</b></td>
-        <td className="num">{rataXrf(xrfSebelumBongkar(p))}</td>
+        <td className="num">{kadarXrf1(p) != null ? persen(kadarXrf1(p)) : '–'}</td>
         <td className="num">{rataXrf(xrfSetelahBongkar(p))}</td>
         <td className="num"><b>{k != null ? persen(k) : '–'}</b></td>
         <td>{h?.kelas ? <span className="karat">{h.kelas}</span> : '–'}</td>
