@@ -35,13 +35,14 @@ const XRF_PATH_GUESSES = [
 const XRF_MOUNT_GLOBS = ['/storage/*', '/mnt/media_rw/*', '/mnt/*'];
 
 async function adb(args, timeout = 30_000) {
-  const { stdout } = await run(process.env.ADB || 'adb', args, { timeout, maxBuffer: 64 * 1024 * 1024 });
+  // execFile wants a whole number of ms (a size-based timeout is fractional: ERR_OUT_OF_RANGE)
+  const { stdout } = await run(process.env.ADB || 'adb', args, { timeout: Math.ceil(timeout), maxBuffer: 64 * 1024 * 1024 });
   return stdout;
 }
 
 /** adb exec-out as raw bytes (no \n → \r\n mangling as with `adb shell` on old Android). */
 async function adbBytes(args, timeout = 60_000) {
-  const { stdout } = await run(process.env.ADB || 'adb', args, { timeout, encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 });
+  const { stdout } = await run(process.env.ADB || 'adb', args, { timeout: Math.ceil(timeout), encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 });
   return stdout;
 }
 
@@ -371,7 +372,7 @@ export class XrfPuller {
     const full = async () => {
       const tmp = local + '.part';
       fs.rmSync(tmp, { force: true });
-      const timeout = Math.max(120_000, Number.isFinite(size) ? size / 1000 + 60_000 : 600_000); // ≥ 1 MB/s
+      const timeout = Math.max(120_000, Number.isFinite(size) ? Math.ceil(size / 1000) + 60_000 : 600_000); // ≥ 1 MB/s
       await adb(['-s', serial, 'pull', dbPath, tmp], timeout);
       fs.renameSync(tmp, local);
       this.lokal = null;
