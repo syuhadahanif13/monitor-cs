@@ -79,6 +79,9 @@ export const env = {
   // Queue machine (another team): service status per counter. Without ANTRIAN_API_KEY nothing is recorded or sent.
   antrianKey: (process.env.ANTRIAN_API_KEY || '').trim(),
   antrianUrl: (process.env.ANTRIAN_WEBHOOK_URL || '').trim(),
+  // Staging: kunci formulir sejak tiket dipanggil (layar "sedang dipanggil" dulu), tanpa menunggu
+  // cabang punya riwayat "Mulai layanan" 30 hari. Mati = perilaku lama (rollout per cabang).
+  antrianTungguMulai: ['1', 'true'].includes((process.env.ANTRIAN_TUNGGU_MULAI || '').trim().toLowerCase()),
   // Rapig staging: worker Rapig-monitor (karyawan/cabang/customer) + intake rapig-system (candidate dari antrian
   // untuk verifikasi CS). Kosong = mati: endpoint /api/rapig/* menjawab 503, perilaku lama utuh.
   rapigWorkerUrl: (process.env.RAPIG_WORKER_URL || '').trim().replace(/\/+$/, ''),
