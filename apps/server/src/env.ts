@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 // caller, so `npm run dev` could not switch integrations off and tests ran against the database in .env.
 // Tests never reach the real CRM from .env either (a test that needs one sets its own stand-in before importing).
 // Outside services a test must never reach with the values in .env (production): a test that needs one sets its own.
-const HANYA_BUKAN_TES = new Set(['S3_BUCKET', 'S3_ENDPOINT', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'CRM_API_URL', 'CRM_API_KEY', 'ANTRIAN_WEBHOOK_URL', 'ANTRIAN_API_KEY', 'WA_DIAL_URL', 'WA_DIAL_PASSWORD', 'WA_WEBHOOK_URL']);
+const HANYA_BUKAN_TES = new Set(['S3_BUCKET', 'S3_ENDPOINT', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'CRM_API_URL', 'CRM_API_KEY', 'ANTRIAN_WEBHOOK_URL', 'ANTRIAN_API_KEY', 'WA_DIAL_URL', 'WA_DIAL_PASSWORD', 'WA_WEBHOOK_URL', 'RAPIG_WORKER_URL', 'RAPIG_WORKER_TOKEN', 'RAPIG_SYSTEM_URL', 'RAPIG_SYSTEM_TOKEN']);
 if (fs.existsSync('.env')) {
   for (const [k, v] of Object.entries(util.parseEnv(fs.readFileSync('.env', 'utf8'))))
     if (process.env[k] === undefined && !(process.env.TEST_DATABASE_URL && HANYA_BUKAN_TES.has(k))) process.env[k] = v;
@@ -79,6 +79,12 @@ export const env = {
   // Queue machine (another team): service status per counter. Without ANTRIAN_API_KEY nothing is recorded or sent.
   antrianKey: (process.env.ANTRIAN_API_KEY || '').trim(),
   antrianUrl: (process.env.ANTRIAN_WEBHOOK_URL || '').trim(),
+  // Rapig staging: worker Rapig-monitor (karyawan/cabang/customer) + intake rapig-system (candidate dari antrian
+  // untuk verifikasi CS). Kosong = mati: endpoint /api/rapig/* menjawab 503, perilaku lama utuh.
+  rapigWorkerUrl: (process.env.RAPIG_WORKER_URL || '').trim().replace(/\/+$/, ''),
+  rapigWorkerToken: (process.env.RAPIG_WORKER_TOKEN || '').trim(),
+  rapigSystemUrl: (process.env.RAPIG_SYSTEM_URL || '').trim().replace(/\/+$/, ''),
+  rapigSystemToken: (process.env.RAPIG_SYSTEM_TOKEN || '').trim(),
   aiModel: process.env.AI_MODEL || 'claude-opus-5-5',
   // Per task model; each falls back to AI_MODEL. Test before choosing a smaller model: on test
   // photos of a 7-segment scale display, Haiku 5.5 read 5/14 and Sonnet 5.5 6/14, Opus 5.5 13/14.
