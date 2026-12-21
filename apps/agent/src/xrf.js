@@ -39,6 +39,16 @@ async function adb(args, timeout = 30_000) {
   return stdout;
 }
 
+/** adb exec-out as raw bytes (no \n → \r\n mangling as with `adb shell` on old Android). */
+async function adbBytes(args, timeout = 60_000) {
+  const { stdout } = await run(process.env.ADB || 'adb', args, { timeout, encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 });
+  return stdout;
+}
+
+/** Chunk size of the incremental DB copy: the analyzer hashes its sample.dat in pieces this big. */
+const CHUNK = 1024 * 1024;
+const md5 = (buf) => crypto.createHash('md5').update(buf).digest('hex');
+
 let lastAdbRestart = 0; // at most one adb server restart per minute
 
 /** Serial of the analyzer: USB = the LANSCIENTIFIC device (or the only device); Wi-Fi = host:port. */
@@ -181,6 +191,9 @@ export class XrfPuller {
     this.lastStat = null;
     this.timer = null;
     this.tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rajaemas-xrf-'));
+    // local copy of the analyzer's results DB, kept across restarts so only changed chunks are fetched again
+    // (next to state.json: /var/lib/rajaemas-edge on the .deb, not /tmp which is often RAM)
+    this.cacheDir = path.join(path.dirname(statePath), 'xrf');
     /** Readings sent without their camera picture (the analyzer was still writing it): readingNo → reading. */
     this.tanpaFoto = new Map();
   }
@@ -266,8 +279,10 @@ export class XrfPuller {
 
   /** Size + time of the results DB on the analyzer, or null when this Android cannot tell (old toolbox). */
   async remoteSig(serial, dbPath) {
-    const out = (await adb(['-s', serial, 'shell', `stat -c '%s %Y' '${dbPath}' 2>/dev/null`]).catch(() => '')).trim();
-    if (/^\d+ \d+$/.test(out)) return out;
+    for (const cmd of ['stat', 'busybox stat']) {
+      const out = (await adb(['-s', serial, 'shell', `${cmd} -c '%s %Y' '${dbPath}' 2>/dev/null`]).catch(() => '')).trim();
+      if (/^\d+ \d+$/.test(out)) return out;
+    }
     const ls = (await adb(['-s', serial, 'shell', `ls -l '${dbPath}' 2>/dev/null`]).catch(() => '')).trim();
     // toolbox/toybox "ls -l": perms owner group size date time name — size + date + time is enough
     const m = /\s(\d+)\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)/.exec(ls);
@@ -284,12 +299,18 @@ export class XrfPuller {
       this.status = { ...this.status, ok: true, state: 'Terhubung' };
       return;
     }
-    const local = path.join(this.tmp, 'sample.dat');
+    fs.mkdirSync(this.cacheDir, { recursive: true });
+    const local = path.join(this.cacheDir, 'sample.dat');
     try {
-      fs.rmSync(local, { force: true });
-      await adb(['-s', serial, 'pull', dbPath, local], 60_000);
+      await this.syncDb(serial, dbPath, local, sig);
     } catch (e) {
       this.base = null; // look again next time (SD card re-mounted, other analyzer)
+      this.lokal = null;
+      if (e.killed) {
+        const mb = sig ? Math.round(Number(sig.split(' ')[0]) / 1e6) : null;
+        throw new Error(`menyalin file hasil ukur dari alat XRF terlalu lama${mb ? ` (${mb} MB)` : ''} — dicoba lagi; pakai kabel USB data langsung (tanpa hub)`);
+      }
+      if (e.berubah) throw e;
       const why = String(e.stderr || e.stdout || e.message || e).split('\n').map((l) => l.trim()).filter(Boolean).pop() ?? '';
       if (/permission denied/i.test(why + (this.lsError ?? '')))
         throw new Error(`alat XRF menolak akses ke file hasil ukur (${dbPath}) — izin baca kartu SD alat`);
@@ -329,6 +350,82 @@ export class XrfPuller {
     }
     this.lastStat = stat;
     this.status = { ...this.status, ok: true, state: 'Terhubung', lastReading: state[key] ?? null, serial: sn };
+  }
+
+  /**
+   * Brings the local copy of sample.dat up to date. The results DB grows with every reading (hundreds of MB), so a
+   * full adb pull takes a minute or more on an Orange Pi. When the analyzer has busybox (dd + md5sum), it hashes its
+   * copy in 1 MB chunks and only the chunks that differ from the local copy are fetched (SQLCipher encrypts page by
+   * page, so a new reading changes a few chunks). Otherwise, the first time, or when most chunks changed: a full
+   * pull with a timeout that grows with the file size. A copy torn by the analyzer writing during the transfer is
+   * caught by comparing the hashes again and fetched again next cycle.
+   */
+  async syncDb(serial, dbPath, local, sig) {
+    const size = sig ? Number(sig.split(' ')[0]) : NaN;
+    if (this.busybox == null) {
+      const out = await adb(['-s', serial, 'shell', 'echo x | busybox md5sum 2>&1; busybox dd if=/dev/null count=0 2>&1 && echo DD_OK'])
+        .catch(() => '');
+      this.busybox = /^[0-9a-f]{32}\b/m.test(out) && /DD_OK/.test(out);
+      if (!this.busybox) this.log.info('[xrf] alat tanpa busybox md5sum/dd — file hasil ukur disalin utuh setiap ada hasil baru');
+    }
+    const full = async () => {
+      const tmp = local + '.part';
+      fs.rmSync(tmp, { force: true });
+      const timeout = Math.max(120_000, Number.isFinite(size) ? size / 1000 + 60_000 : 600_000); // ≥ 1 MB/s
+      await adb(['-s', serial, 'pull', dbPath, tmp], timeout);
+      fs.renameSync(tmp, local);
+      this.lokal = null;
+    };
+    if (!this.busybox || !Number.isFinite(size) || !fs.existsSync(local)) return full();
+
+    const n = Math.ceil(size / CHUNK);
+    const q = `'${dbPath}'`;
+    const remote = (await adb(['-s', serial, 'shell',
+      `i=0; while [ $i -lt ${n} ]; do busybox dd if=${q} bs=${CHUNK} skip=$i count=1 2>/dev/null | busybox md5sum; i=$((i+1)); done`,
+    ], Math.max(60_000, n * 500)))
+      .split('\n').map((l) => l.trim().split(/\s+/)[0]).filter((h) => /^[0-9a-f]{32}$/.test(h));
+    if (remote.length !== n) return full();
+
+    let fd = fs.openSync(local, 'r+');
+    try {
+      // hashes of the local copy, kept between cycles
+      const st = fs.fstatSync(fd).size;
+      if (!this.lokal || this.lokal.size !== st) {
+        const buf = Buffer.alloc(CHUNK);
+        const h = [];
+        for (let off = 0; off < st; off += CHUNK) h.push(md5(buf.subarray(0, fs.readSync(fd, buf, 0, CHUNK, off))));
+        this.lokal = { size: st, hashes: h };
+      }
+      const beda = remote.map((h, i) => (h !== this.lokal.hashes[i] ? i : -1)).filter((i) => i >= 0);
+      if (beda.length > n / 2) {
+        fs.closeSync(fd);
+        fd = null;
+        return full();
+      }
+      // one dd per run of neighbouring chunks
+      const runs = [];
+      for (const i of beda) {
+        const last = runs.at(-1);
+        if (last && last.start + last.count === i) last.count++;
+        else runs.push({ start: i, count: 1 });
+      }
+      for (const r of runs) {
+        const bytes = await adbBytes(['-s', serial, 'exec-out',
+          `busybox dd if=${q} bs=${CHUNK} skip=${r.start} count=${r.count} 2>/dev/null`], Math.max(60_000, r.count * 2000));
+        fs.writeSync(fd, bytes, 0, bytes.length, r.start * CHUNK);
+        for (let k = 0; k < r.count; k++) this.lokal.hashes[r.start + k] = md5(bytes.subarray(k * CHUNK, (k + 1) * CHUNK));
+      }
+      fs.ftruncateSync(fd, size);
+      this.lokal.size = size;
+      this.lokal.hashes.length = n;
+      if (this.lokal.hashes.some((h, i) => h !== remote[i])) {
+        this.lokal = null; // the analyzer wrote while we copied (or a short read): check again next cycle
+        throw Object.assign(new Error('file hasil ukur sedang ditulis alat saat disalin — dicoba lagi'), { berubah: true });
+      }
+      if (beda.length) this.log.info(`[xrf] file hasil ukur diperbarui: ${beda.length} dari ${n} bagian 1 MB disalin`);
+    } finally {
+      if (fd != null) fs.closeSync(fd);
+    }
   }
 
   /**
