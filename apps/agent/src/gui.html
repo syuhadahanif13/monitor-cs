@@ -458,30 +458,36 @@ function formBody() {
 async function submit(path, body, label) {
   $('setErr').hidden = true;
   try {
-    await api(path, body);
     $('overlayText').textContent = label;
     $('overlay').hidden = false;
-    // wait for the service to come back (systemd restarts it), then reload the window
-    await new Promise((r) => setTimeout(r, 2500));
-    for (let i = 0; i < 40; i++) {
+    const j = await api(path, body);
+    // Edge 1.7+: settings are applied in place (no restart) — just reload the window.
+    if (j.applied) {
+      await new Promise((r) => setTimeout(r, 300));
+      return location.reload();
+    }
+    // a restart: wait for the service to come back (systemd restarts it), then reload the window
+    await new Promise((r) => setTimeout(r, 1000));
+    for (let i = 0; i < 60; i++) {
       try {
         const r = await fetch('/api/state', { cache: 'no-store' });
         if (r.ok) return location.reload();
       } catch {}
-      await new Promise((r) => setTimeout(r, 1000));
+      await new Promise((r) => setTimeout(r, 500));
     }
     $('overlayText').textContent = 'Layanan belum kembali. Jalankan: sudo rajaemas-edge restart';
   } catch (e) {
+    $('overlay').hidden = true;
     $('setErr').textContent = e.message;
     $('setErr').hidden = false;
     scrollTo(0, 0);
   }
 }
-$('linkBtn').onclick = () => submit('/api/setup-link', { link: $('link').value.replace(/^.*?(rajaemas-edge:\/\/[^'"\s]+).*$/s, '$1') }, 'Memasang & menjalankan ulang…');
-$('saveBtn').onclick = () => submit('/api/config', formBody(), 'Menyimpan & menjalankan ulang…');
+$('linkBtn').onclick = () => submit('/api/setup-link', { link: $('link').value.replace(/^.*?(rajaemas-edge:\/\/[^'"\s]+).*$/s, '$1') }, 'Memasang…');
+$('saveBtn').onclick = () => submit('/api/config', formBody(), 'Menyimpan…');
 $('restartBtn').onclick = () => submit('/api/restart', {}, 'Menjalankan ulang…');
-$('loginBtn').onclick = () => submit('/api/login-account', { serverUrl: $('lgServer').value, username: $('lgUser').value, pin: $('lgPin').value }, 'Masuk & menjalankan ulang…');
-$('logoutBtn').onclick = () => confirm('Keluar dari akun? Edge berhenti mengirim kamera & data alat sampai masuk lagi.') && submit('/api/logout-account', {}, 'Keluar & menjalankan ulang…');
+$('loginBtn').onclick = () => submit('/api/login-account', { serverUrl: $('lgServer').value, username: $('lgUser').value, pin: $('lgPin').value }, 'Masuk…');
+$('logoutBtn').onclick = () => confirm('Keluar dari akun? Edge berhenti mengirim kamera & data alat sampai masuk lagi.') && submit('/api/logout-account', {}, 'Keluar…');
 $('settingsBtn').onclick = () => show('settings');
 $('backBtn').onclick = () => show('home');
 $('testBtn').onclick = async () => {

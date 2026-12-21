@@ -21,7 +21,7 @@ import { BAUDS, DEFAULT_SCALE, ScaleReader, listSerialPorts } from './scale.js';
 import { AIR_DEVICES, AirScaleReader, DEFAULT_AIR_SCALE } from './airscale.js';
 import { LcdThread } from './lcdthread.js';
 
-const VERSION = '1.6.1';
+const VERSION = '1.7.0';
 // cameras: tray, scale, XRF device, water scale (density meter)
 const ROLES = ['baki', 'timbangan', 'xrf', 'air'];
 const argi = process.argv.indexOf('--config');
@@ -199,10 +199,11 @@ const log = {
   warn: (...a) => console.warn(new Date().toLocaleTimeString('id-ID'), ...a),
 };
 
+// The config in use. Settings saved in the app (or sent from the website panel) are applied in place by
+// applyConfig(): only what changed restarts — no process restart, so saving takes a moment, not seconds.
 // Not paired yet (fresh install): only the app window runs, showing the setup screen.
-const paired = fs.existsSync(configPath) && !!readConfig().agentToken;
-const cfg = paired ? readConfig() : { statusPort: 8090, cameras: {}, xrf: { mode: 'off' } };
-if (!paired) log.warn(`Edge belum masuk / belum dipasangkan (${configPath}). Buka aplikasi Raja Emas Edge → Pengaturan → Masuk dengan akun petugas, atau: sudo rajaemas-edge setup '<link>'`);
+let paired = false;
+let cfg = { cameras: {}, xrf: { mode: 'off' } };
 
 let ws = null;
 let connected = false;
@@ -218,13 +219,14 @@ const latest = {}; // role → { buf, at } — the newest frame, for the app's p
 // Scale camera without RS232: the edge reads the LCD itself (lcdreader.js), so that camera runs at
 // LCD_FPS; the frames still go to the server at the configured rate (bandwidth stays the same).
 const LCD_FPS = 4;
-const readLcdOnEdge = paired && !!cfg.cameras?.timbangan && cfg.scale?.mode !== 'rs232';
+// (Set from the config in applyConfig.)
+let readLcdOnEdge = false;
 // Water scale without RS232: its display is read from the water-scale camera the same way.
-const readAirLcdOnEdge = paired && !!cfg.cameras?.air && cfg.airScale?.mode === 'kamera';
-const FPS = clampFps(cfg.fps);
+let readAirLcdOnEdge = false;
+let FPS = 1;
 // Only a camera that runs faster than FPS for the LCD reading is thinned out here; otherwise ffmpeg
 // already delivers FPS pictures a second and a time check would drop pictures that arrive in bursts.
-const sendEveryMs = FPS >= LCD_FPS ? 0 : 1000 / FPS - 40;
+let sendEveryMs = 0;
 const lcdNext = {};
 /** At most LCD_FPS readings a second, also when the camera runs at 10 or 20 (CPU of the Orange Pi). */
 function lcdDue(role) {
@@ -256,29 +258,7 @@ function onFrame(role, buf) {
   lastSent[role] = Date.now();
 }
 
-if (paired && pinCamerasToPorts(cfg)) {
-  const saved = readConfig();
-  saved.cameras = cfg.cameras;
-  writeConfig(saved);
-  log.info(`Kamera webcam dikunci ke port USB: ${JSON.stringify(cfg.cameras)}`);
-}
-
-const cameras = paired
-  ? Object.entries(cfg.cameras ?? {})
-      .filter(([, url]) => url)
-      .map(
-        ([role, url]) =>
-          new Camera(role, url, {
-            fps:
-              (role === 'timbangan' && cfg.scale?.mode !== 'rs232') || (role === 'air' && readAirLcdOnEdge)
-                ? Math.max(FPS, LCD_FPS)
-                : FPS,
-            width: cfg.width ?? 960,
-            log,
-            onFrame: (b) => onFrame(role, b),
-          }),
-      )
-  : [];
+let cameras = [];
 
 const testing = () => testUntil > Date.now();
 const previewing = () => previewUntil > Date.now();
@@ -313,9 +293,14 @@ setInterval(() => {
   wasOn = on;
 }, 1000);
 
+let reconnectTimer = null;
 function connect() {
-  ws = new WebSocket(cfg.serverUrl.replace(/\/$/, '').replace(/^http/, 'ws') + '/ws/agent', { headers: { 'x-agent-token': cfg.agentToken } });
-  ws.on('open', () => {
+  clearTimeout(reconnectTimer);
+  const sock = new WebSocket(cfg.serverUrl.replace(/\/$/, '').replace(/^http/, 'ws') + '/ws/agent', { headers: { 'x-agent-token': cfg.agentToken } });
+  ws = sock;
+  // A socket replaced by disconnect() (other server / token / account) is ignored from then on.
+  sock.on('open', () => {
+    if (ws !== sock) return;
     connected = true;
     log.info('Terhubung ke server');
     reportStatus();
@@ -323,7 +308,8 @@ function connect() {
     // arrives, and the screens show the scale source (RS232 / kamera) from this status
     setTimeout(reportStatus, 1500);
   });
-  ws.on('message', (raw) => {
+  sock.on('message', (raw) => {
+    if (ws !== sock) return;
     let msg;
     try {
       msg = JSON.parse(raw.toString());
@@ -357,24 +343,33 @@ function connect() {
           ),
         );
         log.info('Pengaturan baru dari panel website');
-        restartSoon();
+        setImmediate(() => reloadConfig());
       } catch (e) {
         log.warn(`Pengaturan dari panel ditolak: ${e.message}`);
       }
     }
   });
-  ws.on('close', (code) => {
+  sock.on('close', (code) => {
+    if (ws !== sock) return;
     connected = false;
     if (code === 4001) authError = cfg.account ? 'Login akun tidak berlaku lagi (akun nonaktif atau keluar dari perangkat lain). Masuk ulang di Pengaturan.' : 'Token counter tidak dikenali server.';
     if (code === 4005) log.info('Tablet akun pindah counter — menyambung ulang ke counter baru');
     else log.warn(`Koneksi server terputus (${code}), sambung ulang 3 detik`);
     setActive(false);
-    setTimeout(connect, 3000);
+    reconnectTimer = setTimeout(connect, 3000);
   });
-  ws.on('error', (e) => log.warn('WS error:', e.message));
+  sock.on('error', (e) => ws === sock && log.warn('WS error:', e.message));
+}
+function disconnect() {
+  clearTimeout(reconnectTimer);
+  const sock = ws;
+  ws = null;
+  connected = false;
+  setActive(false);
+  sock?.terminate();
 }
 
-const xrf = new XrfPuller(cfg, { log, statePath });
+let xrf = new XrfPuller(cfg, { log, statePath });
 
 // Scale weights go to the server, which prefers them over its AI camera reading.
 let lastScaleSent = { key: '', at: 0 };
@@ -388,9 +383,11 @@ function sendScale(r) {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'scale_device', reading: r }));
 }
 // Timbangan RS232 (exact)
-const scale = new ScaleReader(cfg.scale, { log, onReading: (r) => sendScale({ ...r, source: 'rs232' }) });
+const newScale = () => new ScaleReader(cfg.scale, { log, onReading: (r) => sendScale({ ...r, source: 'rs232' }) });
+let scale = newScale();
 // …or the scale LCD read from the camera on this edge
-const lcd = new LcdThread({ decimals: cfg.scaleDecimals != null ? Number(cfg.scaleDecimals) : null, log, onReading: (r) => sendScale(r) });
+const newLcd = () => new LcdThread({ decimals: cfg.scaleDecimals != null ? Number(cfg.scaleDecimals) : null, log, onReading: (r) => sendScale(r) });
+let lcd = newLcd();
 
 // …or the water scale's display read from its camera: every reading goes to the console, where CS
 // takes the number shown as the weight in air, the weight in water, or the device's Au %.
@@ -409,12 +406,140 @@ const airLcd = new LcdThread({
 });
 
 // Timbangan air (Alfa Mirage / Matsuhaku TWS-153): each finished measurement goes to the server.
-const airScale = new AirScaleReader(cfg.airScale, {
-  log,
-  onReading: (r) => {
-    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'air_device', reading: r }));
-  },
-});
+const newAirScale = () =>
+  new AirScaleReader(cfg.airScale, {
+    log,
+    onReading: (r) => {
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'air_device', reading: r }));
+    },
+  });
+let airScale = newAirScale();
+
+// ---------- applying the config ----------
+// Device settings compared with their defaults filled in, so a config written by an older version (fewer
+// fields) does not count as a change.
+const norm = {
+  xrf: (x) => ({ mode: 'off', host: '', path: DEFAULT_XRF_PATH, ...(x ?? {}) }),
+  scale: (x) => ({ ...DEFAULT_SCALE, ...(x ?? {}) }),
+  airScale: (x) => ({ ...DEFAULT_AIR_SCALE, ...(x ?? {}) }),
+};
+const same = (key, a, b) => {
+  const sorted = (o) => JSON.stringify(Object.fromEntries(Object.entries(norm[key](o)).sort(([x], [y]) => x.localeCompare(y))));
+  return sorted(a) === sorted(b);
+};
+
+/**
+ * Reads the config file and applies it in place: the server connection, cameras and devices whose
+ * settings changed are restarted, the rest keeps running. Returns what was restarted (for the log).
+ */
+function applyConfig() {
+  const nowPaired = fs.existsSync(configPath) && !!readConfig().agentToken;
+  const next = nowPaired ? readConfig() : { cameras: {}, xrf: { mode: 'off' } };
+  if (nowPaired && pinCamerasToPorts(next)) {
+    const saved = readConfig();
+    saved.cameras = next.cameras;
+    writeConfig(saved);
+    log.info(`Kamera webcam dikunci ke port USB: ${JSON.stringify(next.cameras)}`);
+  }
+  const old = cfg;
+  const wasPaired = paired;
+  const first = !applied;
+  applied = true;
+  paired = nowPaired;
+  cfg = next;
+  readLcdOnEdge = paired && !!cfg.cameras?.timbangan && cfg.scale?.mode !== 'rs232';
+  readAirLcdOnEdge = paired && !!cfg.cameras?.air && cfg.airScale?.mode === 'kamera';
+  FPS = clampFps(cfg.fps);
+  sendEveryMs = FPS >= LCD_FPS ? 0 : 1000 / FPS - 40;
+  const changed = [];
+  if (!paired && (first || wasPaired))
+    log.warn(`Edge belum masuk / belum dipasangkan (${configPath}). Buka aplikasi Raja Emas Edge → Pengaturan → Masuk dengan akun petugas, atau: sudo rajaemas-edge setup '<link>'`);
+
+  // Server connection: only when the server, token (account) or pairing changed.
+  if (first || paired !== wasPaired || old.serverUrl !== cfg.serverUrl || old.agentToken !== cfg.agentToken) {
+    disconnect();
+    assign = null;
+    authError = null;
+    if (paired) connect();
+    if (!first) changed.push('koneksi server');
+  }
+
+  // Cameras: one with the same source, rate and size keeps running (no ffmpeg restart).
+  const want = paired
+    ? Object.entries(cfg.cameras ?? {})
+        .filter(([, url]) => url)
+        .map(([role, url]) => ({
+          role,
+          url,
+          fps: (role === 'timbangan' && cfg.scale?.mode !== 'rs232') || (role === 'air' && readAirLcdOnEdge) ? Math.max(FPS, LCD_FPS) : FPS,
+          width: cfg.width ?? 960,
+        }))
+    : [];
+  const keep = [];
+  for (const w of want) {
+    const c = cameras.find((x) => x.role === w.role && x.url === w.url && x.fps === w.fps && x.width === w.width);
+    if (c) keep.push(c);
+    else {
+      keep.push(new Camera(w.role, w.url, { fps: w.fps, width: w.width, log, onFrame: (b) => onFrame(w.role, b) }));
+      if (!first) changed.push(`kamera ${w.role}`);
+    }
+  }
+  for (const c of cameras)
+    if (!keep.includes(c)) {
+      c.stop();
+      delete latest[c.role];
+      if (!want.some((w) => w.role === c.role)) changed.push(`kamera ${c.role} dilepas`);
+    }
+  cameras = keep;
+  applyCameras();
+
+  // XRF: a pull already under way finishes first, so a reading is not sent twice.
+  if (first || paired !== wasPaired || !same('xrf', old.xrf, cfg.xrf)) {
+    const prev = xrf;
+    const nx = new XrfPuller(cfg, { log, statePath });
+    xrf = nx;
+    prev.stop().then(() => paired && xrf === nx && nx.start());
+    if (!first) changed.push('alat XRF');
+  } else xrf.cfg = cfg; // same device, maybe a new token
+  if (first || paired !== wasPaired || !same('scale', old.scale, cfg.scale)) {
+    scale.stop();
+    scale = newScale();
+    if (paired) scale.start();
+    if (!first) changed.push('timbangan');
+  }
+  if (first || paired !== wasPaired || !same('airScale', old.airScale, cfg.airScale)) {
+    airScale.stop();
+    airScale = newAirScale();
+    if (paired) airScale.start();
+    if (!first) changed.push('timbangan air');
+  }
+  if (old.scaleDecimals !== cfg.scaleDecimals) {
+    const roi = lcd.manualRoi;
+    lcd.stop();
+    lcd = newLcd();
+    lcd.setRoi(roi);
+  }
+
+  if (paired) {
+    log.info(`Raja Emas Edge ${VERSION} · kamera: ${cameras.map((c) => c.role).join(', ') || '(tidak ada)'} · ffmpeg: ${ffmpegPath}`);
+    log.info(`Alat XRF: ${xrf.xrf.mode} · timbangan: ${scale.cfg.mode === 'rs232' ? `RS232 ${scale.cfg.port} ${scale.cfg.baud} bps` : readLcdOnEdge ? `layar dibaca di edge (${LCD_FPS} fps)` : 'kamera (server)'}`);
+    if (readAirLcdOnEdge) log.info(`Timbangan air: layar dibaca dari kamera di edge (${LCD_FPS} fps)`);
+  }
+  reportStatus();
+  return changed;
+}
+let applied = false;
+
+/** Saved settings take effect at once; if applying them fails, the service restarts as before. */
+function reloadConfig() {
+  try {
+    const changed = applyConfig();
+    log.info(`Pengaturan diterapkan tanpa menjalankan ulang${changed.length ? ` — ${changed.join(', ')}` : ' (tidak ada yang berubah)'}`);
+  } catch (e) {
+    log.warn(`Pengaturan tidak bisa diterapkan langsung (${e.message}) — menjalankan ulang`);
+    restartSoon();
+  }
+}
 
 /** Status + settings (never the token) for the website panel /edge, every 5 s while connected. */
 function reportStatus() {
@@ -435,7 +560,7 @@ function reportStatus() {
     }),
   );
 }
-if (paired) setInterval(reportStatus, 5000);
+setInterval(reportStatus, 5000);
 
 // ---------- USB webcams ----------
 // A webcam is addressed by its USB port (/dev/v4l/by-path/…-video-index0), not by /dev/videoN: the
@@ -582,7 +707,7 @@ function settingsJson() {
 // ---------- the app window + status page ----------
 const GUI = fs.readFileSync(new URL('./gui.html', import.meta.url), 'utf8');
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
-const statusPort = Number(process.env.RAJAEMAS_EDGE_PORT) || (cfg.statusPort ?? 8090);
+const statusPort = Number(process.env.RAJAEMAS_EDGE_PORT) || (readConfig().statusPort ?? 8090);
 
 /** Settings, previews and restarts only from this machine's own app window (not from the LAN or other sites). */
 function localOnly(req) {
@@ -613,8 +738,8 @@ function readBody(req) {
 const json = (res, code, body) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
 
 function restartSoon() {
-  // Under systemd (Restart=always) the service comes back in ~3 s with the new config.
-  log.info('Pengaturan disimpan — menjalankan ulang');
+  // Under systemd (Restart=always, RestartSec=1) the service comes back in a few seconds.
+  log.info('Menjalankan ulang layanan');
   setTimeout(() => {
     cameras.forEach((c) => c.stop());
     xrf.stop();
@@ -659,28 +784,28 @@ if (statusPort) {
           if (url.pathname === '/api/setup-link') {
             const c = configFromLink(body.link, readConfig());
             writeConfig(c);
-            json(res, 200, { ok: true });
-            return restartSoon();
+            json(res, 200, { ok: true, applied: true });
+            return setImmediate(reloadConfig);
           }
           if (url.pathname === '/api/config') {
             const c = configFromForm(body, readConfig());
             writeConfig(c);
-            json(res, 200, { ok: true });
-            return restartSoon();
+            json(res, 200, { ok: true, applied: true });
+            return setImmediate(reloadConfig);
           }
           if (url.pathname === '/api/login-account') {
             const c = await loginAccount(body, readConfig());
             writeConfig(c);
-            json(res, 200, { ok: true, account: c.account });
-            return restartSoon();
+            json(res, 200, { ok: true, applied: true, account: c.account });
+            return setImmediate(reloadConfig);
           }
           if (url.pathname === '/api/logout-account') {
             const old = readConfig();
             if (old.agentToken && old.serverUrl)
               await fetch(old.serverUrl + '/api/edge/logout', { method: 'POST', headers: { 'x-agent-token': old.agentToken }, signal: AbortSignal.timeout(8000) }).catch(() => {});
             writeConfig({ ...old, agentToken: '', account: null });
-            json(res, 200, { ok: true });
-            return restartSoon();
+            json(res, 200, { ok: true, applied: true });
+            return setImmediate(reloadConfig);
           }
           if (url.pathname === '/api/restart') {
             json(res, 200, { ok: true });
@@ -696,19 +821,13 @@ if (statusPort) {
     .listen(statusPort, () => log.info(`Aplikasi: http://localhost:${statusPort} · status di jaringan: http://${os.hostname()}:${statusPort}`));
 }
 
-if (paired) {
-  log.info(`Raja Emas Edge ${VERSION} · kamera: ${cameras.map((c) => c.role).join(', ') || '(tidak ada)'} · ffmpeg: ${ffmpegPath}`);
-  log.info(`Alat XRF: ${xrf.xrf.mode} · timbangan: ${scale.cfg.mode === 'rs232' ? `RS232 ${scale.cfg.port} ${scale.cfg.baud} bps` : readLcdOnEdge ? `layar dibaca di edge (${LCD_FPS} fps)` : 'kamera (server)'}`);
-  if (readAirLcdOnEdge) log.info(`Timbangan air: layar dibaca dari kamera di edge (${LCD_FPS} fps)`);
-  connect();
-  xrf.start();
-  scale.start();
-  airScale.start();
-}
+applyConfig();
 
 for (const sig of ['SIGINT', 'SIGTERM'])
   process.on(sig, () => {
     cameras.forEach((c) => c.stop());
     xrf.stop();
+    scale.stop();
+    airScale.stop();
     process.exit(0);
   });

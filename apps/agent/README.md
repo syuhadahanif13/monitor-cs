@@ -76,7 +76,7 @@ Bila Orange Pi memakai desktop, installer memasang aplikasi **Raja Emas Edge**:
 | Layar | Isi |
 |---|---|
 | **Utama** | Pratinjau langsung tiap kamera (selama jendela terbuka; tidak dikirim ke server), status server, *Standby / Melayani pelanggan / Uji kamera*, alat XRF + pembacaan terakhir, tombol **▶ Uji kamera (5 menit)** |
-| **⚙ Pengaturan** (juga: tahan judul *RAJA EMAS · EDGE* 2 detik) | **Pasang cepat**: tempel link `rajaemas-edge://setup?…`; atau atur manual alamat server, token counter (tersimpan, tidak pernah ditampilkan), sumber tiap kamera (*Mati*, *Kamera Tapo (RTSP)*, *Webcam USB /dev/videoN*), gambar/detik, lebar gambar, alat XRF (*Kabel USB / Wi-Fi ADB / Tidak dipakai*). **Simpan & mulai** menjalankan ulang layanan dengan pengaturan baru. |
+| **⚙ Pengaturan** (juga: tahan judul *RAJA EMAS · EDGE* 2 detik) | **Pasang cepat**: tempel link `rajaemas-edge://setup?…`; atau atur manual alamat server, token counter (tersimpan, tidak pernah ditampilkan), sumber tiap kamera (*Mati*, *Kamera Tapo (RTSP)*, *Webcam USB /dev/videoN*), gambar/detik, lebar gambar, alat XRF (*Kabel USB / Wi-Fi ADB / Tidak dipakai*). **Simpan & mulai** langsung menerapkan pengaturan baru tanpa menjalankan ulang layanan (sejak 1.7): hanya koneksi server, kamera atau alat yang pengaturannya berubah yang dimulai ulang. Masuk/keluar akun juga begitu. |
 
 Edge yang belum dipasangkan langsung membuka layar Pengaturan. Pengaturan, pratinjau, dan
 jalankan-ulang hanya bisa dari jendela aplikasi di Orange Pi itu sendiri; dari komputer lain halaman

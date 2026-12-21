@@ -79,7 +79,7 @@ Environment=NODE_ENV=production
 WorkingDirectory=$APP
 ExecStart=$(command -v node) $APP/src/index.js
 Restart=always
-RestartSec=3
+RestartSec=1
 
 [Install]
 WantedBy=multi-user.target

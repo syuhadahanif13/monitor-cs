@@ -119,6 +119,7 @@ export class ScaleReader {
   stop() {
     this.stopped = true;
     this.printed = null;
+    clearTimeout(this.blockTimer);
     clearTimeout(this.printTimer);
     clearInterval(this.holdTimer);
     clearTimeout(this.timer);
@@ -152,6 +153,7 @@ export class ScaleReader {
       const msg = /denied/i.test(String(e.stderr || e.message)) ? `tidak ada izin membuka ${port} (grup dialout)` : `gagal mengatur ${port}: ${String(e.stderr || e.message).trim().split('\n')[0]}`;
       return this.retry(msg);
     }
+    if (this.stopped) return; // settings changed meanwhile: this reader was replaced
     let buf = '';
     const s = fs.createReadStream(port, { highWaterMark: 256 });
     this.stream = s;

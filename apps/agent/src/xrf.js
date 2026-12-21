@@ -178,23 +178,31 @@ export class XrfPuller {
 
   start() {
     if (this.xrf.mode === 'off') return;
+    this.stopped = false;
     const loop = async () => {
       let wait = 4000;
       try {
-        await this.cycle();
+        this.busy = this.cycle();
+        await this.busy;
       } catch (e) {
         const msg = e.code === 'ENOENT' ? 'program adb belum terpasang (apt install adb)' : String(e.message || e).split('\n')[0];
         if (msg !== this.status.state) this.log.warn(`[xrf] ${msg}`);
         this.status = { ...this.status, ok: false, state: msg };
         wait = 8000;
       }
-      this.timer = setTimeout(loop, wait);
+      if (!this.stopped) this.timer = setTimeout(loop, wait);
     };
     loop();
   }
 
-  stop() {
+  /** Resolves once a pull already under way has finished (so a new puller does not send it twice). */
+  async stop() {
+    this.stopped = true;
     clearTimeout(this.timer);
+    await this.busy?.catch(() => {});
+    try {
+      fs.rmSync(this.tmp, { recursive: true, force: true });
+    } catch {}
   }
 
   loadState() {

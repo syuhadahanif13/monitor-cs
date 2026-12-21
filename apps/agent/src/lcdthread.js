@@ -40,6 +40,14 @@ export class LcdThread {
     if (this.manualRoi) w.postMessage({ roi: this.manualRoi });
   }
 
+  /** Settings changed: the reading thread ends (a new LcdThread takes over). */
+  stop() {
+    const w = this.worker;
+    this.worker = null;
+    this.retryAt = Infinity;
+    w?.terminate();
+  }
+
   setRoi(roi) {
     this.manualRoi = roi ?? null;
     this.worker?.postMessage({ roi: this.manualRoi });

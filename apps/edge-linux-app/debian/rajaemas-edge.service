@@ -14,7 +14,7 @@ Environment=NODE_ENV=production
 WorkingDirectory=/opt/rajaemas-edge
 ExecStart=/opt/rajaemas-edge/bin/node /opt/rajaemas-edge/src/index.js
 Restart=always
-RestartSec=3
+RestartSec=1
 
 [Install]
 WantedBy=multi-user.target
