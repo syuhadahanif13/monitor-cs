@@ -59,21 +59,23 @@ export const isAdmin = (role: string) => role === 'admin' || role === 'superadmi
 //    customer tablet paired to that account, so CS app, tablet and edge of one account work together.
 export const isEdgeLogin = (t: string) => t.startsWith('edl_');
 /** Counter (and account) an edge token currently points to. Null counter = account has no tablet yet. */
-export async function edgeTarget(token: string): Promise<{ counterId: string | null; staff: { id: string; nama: string } | null; headStore?: boolean } | null> {
+export async function edgeTarget(
+  token: string,
+): Promise<{ counterId: string | null; staff: { id: string; nama: string } | null; headStore?: boolean; branchId?: string } | null> {
   if (!token) return null;
   if (!isEdgeLogin(token)) {
     const c = await one('SELECT id FROM counters WHERE agent_token = $1', [token]);
     return c ? { counterId: c.id, staff: null } : null;
   }
   const r = await one(
-    `SELECT s.id, s.nama, s.active, s.role, t.counter_id, e.counter_id AS edge_counter FROM edge_logins e JOIN staff s ON s.id = e.staff_id
+    `SELECT s.id, s.nama, s.active, s.role, s.branch_id, t.counter_id, e.counter_id AS edge_counter FROM edge_logins e JOIN staff s ON s.id = e.staff_id
        LEFT JOIN tablets t ON t.staff_id = s.id WHERE e.token = $1`,
     [token],
   );
   if (!r || !r.active) return null;
-  // Head Store: the edge stays at its own counter and serves every CS there; others follow their tablet.
+  // Head Store: the edge serves every counter of its branch (its chosen counter first, see /ws/agent); others follow their tablet.
   const headStore = r.role === 'headstore';
-  return { counterId: (headStore ? r.edge_counter : r.counter_id) ?? null, staff: { id: r.id, nama: r.nama }, headStore };
+  return { counterId: (headStore ? r.edge_counter : r.counter_id) ?? null, staff: { id: r.id, nama: r.nama }, headStore, branchId: r.branch_id };
 }
 /** Edge sockets signed in per staff account — closed (they reconnect) when the account's tablet moves. */
 export const edgeSockets = new Map<string, Set<any>>();

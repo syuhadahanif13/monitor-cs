@@ -145,6 +145,10 @@ interface Room {
   /** The counter's edge is connected to another process (presence heartbeat, expires by itself). */
   remoteAgentUntil: number;
   remoteAgentConnId: string | null;
+  /** Takes the local agent off this room only (an edge shared by the branch keeps its other counters). */
+  agentDetach: (() => void) | null;
+  /** This counter wants the cameras on (last 'active' sent): a shared edge streams while any of its counters does. */
+  activeOn: boolean;
   /** Browser cameras (laptop/tablet webcam via /admin/kamera); they add frames next to the edge. */
   deviceCams: Set<WebSocket>;
   remoteDeviceCamsUntil: number;
@@ -180,7 +184,7 @@ const rooms = new Map<string, Room>();
 export function room(counterId: string): Room {
   let r = rooms.get(counterId);
   if (!r) {
-    r = { clients: new Set(), agent: null, agentConnId: null, remoteAgentUntil: 0, remoteAgentConnId: null, deviceCams: new Set(), remoteDeviceCamsUntil: 0, frames: new Map(), scale: null, weighing: false, previewUntil: 0, edgeStatus: null, edgeAt: 0, deviceScale: null, deviceAir: null, deviceAirFoto: null, airCam: null, xrfRun: null, xrfRunOrigin: null, airRun: null, airRunOrigin: null };
+    r = { clients: new Set(), agent: null, agentConnId: null, agentDetach: null, activeOn: false, remoteAgentUntil: 0, remoteAgentConnId: null, deviceCams: new Set(), remoteDeviceCamsUntil: 0, frames: new Map(), scale: null, weighing: false, previewUntil: 0, edgeStatus: null, edgeAt: 0, deviceScale: null, deviceAir: null, deviceAirFoto: null, airCam: null, xrfRun: null, xrfRunOrigin: null, airRun: null, airRunOrigin: null };
     rooms.set(counterId, r);
   }
   return r;
@@ -202,10 +206,38 @@ export function broadcast(counterId: string, msg: unknown, only?: Kind) {
   publish({ t: 'bcast', counterId, data, only: only ?? null });
 }
 
+/**
+ * Edge sockets signed in with a Head Store account: one socket serves every counter of the branch (joined into
+ * each room), so CS at any counter use it.
+ */
+const sharedAgents = new WeakSet<WebSocket>();
+export function markSharedAgent(ws: WebSocket) {
+  sharedAgents.add(ws);
+}
+
+/** Deliver a command to the room's local edge. A shared edge keeps its cameras on while any of its counters wants them. */
+function toAgent(r: Room, msg: any) {
+  const ws = r.agent;
+  if (!ws) return;
+  if (msg?.type === 'active' && sharedAgents.has(ws)) {
+    r.activeOn = !!msg.on;
+    return send(ws, { type: 'active', on: sharedActive(ws) });
+  }
+  send(ws, msg);
+}
+const sharedActive = (ws: WebSocket) => [...rooms.values()].some((x) => x.agent === ws && x.activeOn);
+
+/** Retire the room's local edge for a newer one: a shared edge only leaves this counter, any other socket is closed. */
+function retireAgent(r: Room) {
+  if (!r.agent) return;
+  if (sharedAgents.has(r.agent) && r.agentDetach) r.agentDetach();
+  else r.agent.close(4000, 'replaced');
+}
+
 /** A command for the counter's edge / browser cameras, wherever they are connected. */
 function agentCommand(counterId: string, msg: unknown, agentOnly = false) {
   const r = room(counterId);
-  if (r.agent) send(r.agent, msg);
+  toAgent(r, msg);
   if (!agentOnly) for (const d of r.deviceCams) send(d, msg);
   publish({ t: 'agent_cmd', counterId, msg, agentOnly });
 }
@@ -238,16 +270,16 @@ onBackplane((ev) => {
       break;
     }
     case 'agent_cmd':
-      if (r.agent) send(r.agent, ev.msg);
+      toAgent(r, ev.msg);
       if (!ev.agentOnly) for (const d of r.deviceCams) send(d, ev.msg);
       break;
     case 'agent_join':
       // The edge reconnected elsewhere: retire the socket held here, exactly like a local replacement.
-      if (r.agent) r.agent.close(4000, 'replaced');
-      r.agent = null;
-      r.agentConnId = null;
       r.remoteAgentConnId = ev.connId;
       r.remoteAgentUntil = Date.now() + 25_000;
+      retireAgent(r);
+      r.agent = null;
+      r.agentConnId = null;
       break;
     case 'agent_presence':
       r.remoteAgentConnId = ev.connId;
@@ -523,22 +555,32 @@ export async function sendAirRoi(counterId: string) {
   agentCommand(counterId, { type: 'air_roi', roi: c?.air_roi ?? null }, true);
 }
 
-export function joinAgent(counterId: string, ws: WebSocket) {
+/**
+ * The counter's edge connected here. `shared`: a Head Store edge also serving this counter of its branch — it only
+ * takes a counter that has no edge of its own (false = not joined), and leaves the scale/water-scale areas to its
+ * own counter.
+ */
+export function joinAgent(counterId: string, ws: WebSocket, shared = false): boolean {
   const r = room(counterId);
-  r.agent?.close(4000, 'replaced');
+  if (r.agent === ws) return true;
+  if (shared && agentPresent(r)) return false;
+  retireAgent(r);
   r.agent = ws;
+  r.activeOn = false;
   r.agentConnId = randomUUID();
   r.remoteAgentUntil = 0;
   r.remoteAgentConnId = null;
   publish({ t: 'agent_join', counterId, connId: r.agentConnId });
   broadcast(counterId, { type: 'agent', online: true });
   void publishTx(counterId);
-  void sendScaleRoi(counterId).catch(() => {});
-  void sendAirRoi(counterId).catch(() => {});
+  if (!shared) {
+    void sendScaleRoi(counterId).catch(() => {});
+    void sendAirRoi(counterId).catch(() => {});
+  }
 
   r.edgeStatus = null;
   publish({ t: 'state', counterId, key: 'edge', value: { status: null, at: 0 } });
-  ws.on('message', (raw) => {
+  const onMessage = (raw: unknown) => {
     const msg = parse(raw);
     if (msg?.type === 'edge_status' && msg.status && typeof msg.status === 'object' && String(raw).length < 50_000) {
       r.edgeStatus = msg.status;
@@ -599,18 +641,30 @@ export function joinAgent(counterId: string, ws: WebSocket) {
       return;
     }
     onFrameMessage(counterId, raw);
-  });
-  ws.on('close', () => {
+  };
+  const onClose = () => {
     if (r.agent === ws) {
       const connId = r.agentConnId;
       r.agent = null;
       r.agentConnId = null;
+      r.agentDetach = null;
+      r.activeOn = false;
       r.edgeStatus = null;
       publish({ t: 'agent_leave', counterId, connId });
       publishScaleSource(counterId);
       broadcast(counterId, { type: 'agent', online: camsOnline(r) });
     }
-  });
+  };
+  ws.on('message', onMessage);
+  ws.on('close', onClose);
+  r.agentDetach = () => {
+    ws.off('message', onMessage);
+    ws.off('close', onClose);
+    onClose();
+    // the shared edge keeps streaming only for the counters it still serves
+    if (sharedAgents.has(ws)) send(ws, { type: 'active', on: sharedActive(ws) });
+  };
+  return true;
 }
 
 const camsOnline = (r: Room) =>

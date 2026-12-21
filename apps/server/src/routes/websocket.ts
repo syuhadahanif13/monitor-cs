@@ -1,9 +1,9 @@
 // WebSocket: konsol, tablet, layar, dan edge.
 import type { FastifyInstance } from 'fastify';
-import { audit, one, q } from '../db.ts';
+import { audit, one, q, urutCounter } from '../db.ts';
 import { checkPin, loginFailed, loginOk, randomToken, readStaffToken } from '../auth.ts';
 import { checkReading, saveReading, type TruexReading } from '../xrfdevice.ts';
-import { publishUnassigned, joinAgent, joinClient, joinDeviceCam, parseCams, touchXrfRun, xrfReadingCounter } from '../realtime.ts';
+import { publishUnassigned, joinAgent, markSharedAgent, joinClient, joinDeviceCam, parseCams, touchXrfRun, xrfReadingCounter } from '../realtime.ts';
 import { HttpError, bad, counterForDisplay, edgeSockets, edgeTarget, isEdgeLogin, loginCheck } from './bersama.ts';
 
 export async function websocketRoutes(app: FastifyInstance) {
@@ -48,8 +48,8 @@ export async function websocketRoutes(app: FastifyInstance) {
     if (!s.active) throw new HttpError(401, 'Akun nonaktif — hubungi admin');
     const token = 'edl_' + randomToken(24);
     const host = String(b.host ?? '').slice(0, 80) || null;
-    // Head Store: the edge belongs to one counter of the branch, for every CS there. A branch with one counter
-    // gets it at once; otherwise Head Store picks it on the Edge page.
+    // Head Store: the edge serves every counter of the branch, for every CS there (see joinHeadStoreEdge). A branch with
+    // one counter gets it as its main counter at once; otherwise Head Store may pick one on the Edge page.
     const headStore = s.role === 'headstore';
     const t = headStore
       ? await one(
@@ -85,10 +85,17 @@ export async function websocketRoutes(app: FastifyInstance) {
   app.post('/api/agent/xrf-readings', { bodyLimit: 8 * 1024 * 1024 }, async (req) => {
     const tgt = await edgeTarget(String(req.headers['x-agent-token'] ?? ''));
     if (!tgt) throw new HttpError(401, 'Token agent tidak valid');
-    if (!tgt.counterId) throw new HttpError(409, 'Akun edge ini belum memasang tablet pelanggan di counter mana pun');
     // The branch shares the analyzer: a reading belongs to the counter whose XRF test runs now, wherever the edge sits.
-    const cb = await one<{ branch_id: string }>('SELECT branch_id FROM counters WHERE id = $1', [tgt.counterId]);
-    const c = { id: (cb && xrfReadingCounter(cb.branch_id)) || tgt.counterId };
+    // A Head Store edge serves the whole branch, so it needs no counter of its own for that.
+    const branchId = tgt.headStore
+      ? tgt.branchId
+      : tgt.counterId && (await one<{ branch_id: string }>('SELECT branch_id FROM counters WHERE id = $1', [tgt.counterId]))?.branch_id;
+    const id =
+      (branchId && xrfReadingCounter(branchId)) ||
+      tgt.counterId ||
+      (branchId && (await one<{ id: string }>(`SELECT id FROM counters WHERE branch_id = $1 ORDER BY ${urutCounter()} LIMIT 1`, [branchId]))?.id);
+    if (!id) throw new HttpError(409, 'Akun edge ini belum memasang tablet pelanggan di counter mana pun');
+    const c = { id };
     const b = (req.body ?? {}) as { reading?: unknown; photo?: string; photoType?: string };
     const why = checkReading(b.reading);
     if (why) throw bad(`Pembacaan XRF ditolak: ${why}`);
@@ -124,6 +131,7 @@ export async function websocketRoutes(app: FastifyInstance) {
       });
       void q('UPDATE edge_logins SET last_seen_at = now() WHERE token = $1', [token]);
     }
+    if (tgt.headStore && tgt.branchId) return joinHeadStoreEdge(ws, tgt.counterId, tgt.branchId, tgt.staff!.nama);
     const c = tgt.counterId
       ? await one('SELECT c.id, c.nama, b.nama AS branch FROM counters c JOIN branches b ON b.id = c.branch_id WHERE c.id = $1', [tgt.counterId])
       : null;
@@ -132,15 +140,47 @@ export async function websocketRoutes(app: FastifyInstance) {
         type: 'edge_assign',
         account: tgt.staff ? { nama: tgt.staff.nama } : null,
         counter: c ? { id: c.id, nama: c.nama, branch: c.branch } : null,
-        reason: c
-          ? null
-          : tgt.headStore
-            ? 'Edge akun Head Store belum dipilihkan counter. Buka menu Edge di website, lalu pilih counter tempat edge ini berada.'
-            : 'Akun ini belum memasang tablet pelanggan. Pasang tablet (QR atau login) — edge langsung tersambung ke counter yang sama.',
+        reason: c ? null : 'Akun ini belum memasang tablet pelanggan. Pasang tablet (QR atau login) — edge langsung tersambung ke counter yang sama.',
       }),
     );
     if (!c) return; // waits; reconnected as soon as the account pairs a tablet
     app.log.info(`agent online: ${c.nama}${tgt.staff ? ` (akun ${tgt.staff.nama})` : ''}`);
     joinAgent(c.id, ws);
   });
+
+  /**
+   * Edge signed in with a Head Store account: one edge for the whole branch. It joins its chosen counter (taking it
+   * over), and every other counter of the branch that has no edge of its own, so CS at any counter use its scale,
+   * cameras and analyzer. Every 30 s it picks up counters that became free or were added.
+   */
+  async function joinHeadStoreEdge(ws: any, utama: string | null, branchId: string, akun: string) {
+    markSharedAgent(ws);
+    let dikabari = '';
+    // Only the first round takes the chosen counter over from another edge; later rounds just fill free counters.
+    const gabung = async (awal: boolean) => {
+      const list = await q<{ id: string; nama: string; branch: string }>(
+        `SELECT c.id, c.nama, b.nama AS branch FROM counters c JOIN branches b ON b.id = c.branch_id WHERE c.branch_id = $1 ORDER BY ${urutCounter('c.nama')}`,
+        [branchId],
+      );
+      if (ws.readyState !== ws.OPEN) return;
+      const ikut = list.filter((c) => joinAgent(c.id, ws, !(awal && c.id === utama)));
+      const pertama = ikut.find((c) => c.id === utama) ?? ikut[0];
+      const nama = !pertama ? null : ikut.length === 1 ? pertama.nama : `${pertama.nama} + ${ikut.length - 1} counter lain`;
+      const kabar = JSON.stringify({
+        type: 'edge_assign',
+        account: { nama: akun },
+        counter: pertama ? { id: pertama.id, nama, branch: pertama.branch } : null,
+        counters: ikut.map((c) => c.nama),
+        reason: pertama ? null : list.length ? 'Semua counter cabang sudah memakai edge masing-masing.' : 'Cabang ini belum punya counter.',
+      });
+      if (kabar !== dikabari) {
+        dikabari = kabar;
+        ws.send(kabar);
+        if (pertama) app.log.info(`agent online: ${nama} (akun Head Store ${akun})`);
+      }
+    };
+    await gabung(true);
+    const t = setInterval(() => void gabung(false).catch(() => {}), 30_000);
+    ws.on('close', () => clearInterval(t));
+  }
 }

@@ -85,4 +85,56 @@ test('edge akun Head Store: satu counter untuk semua CS cabang', { skip: TEST_DA
   assert.equal((await call(await login(`cs-${sfx}`), 'POST', `/api/edge/headstore/${eb.id}/counter`, { counterId: besar.counters[0] })).status, 403);
   assert.equal((await call(await login(`ad-${sfx}`), 'POST', `/api/edge/headstore/${eb.id}/counter`, { counterId: besar.counters[0] })).status, 200);
   assert.equal((await edgeTarget(b.token))?.counterId, besar.counters[0]);
+
+  // A Head Store edge serves every counter of the branch: one socket in every room, its main counter first.
+  const { joinAgent, markSharedAgent, room, sendTx } = await import('./realtime.ts');
+  const { EventEmitter } = await import('node:events');
+  const sock = () => {
+    const w: any = new EventEmitter();
+    w.OPEN = 1;
+    w.readyState = 1;
+    w.sent = [] as any[];
+    w.closed = null;
+    w.send = (m: string) => w.sent.push(JSON.parse(m));
+    w.close = (code: number) => {
+      w.closed = code;
+      w.readyState = 3;
+      w.emit('close');
+    };
+    return w;
+  };
+  const [k1, k2, k3] = besar.counters;
+  const hsWs = sock();
+  markSharedAgent(hsWs);
+  assert.equal(joinAgent(k2, hsWs), true);
+  assert.equal(joinAgent(k1, hsWs, true), true);
+  assert.equal(joinAgent(k3, hsWs, true), true);
+  for (const k of besar.counters) assert.equal(room(k).agent, hsWs, 'edge Head Store dipakai semua counter');
+  // cameras stay on while any counter serves a customer
+  const aktif = () => hsWs.sent.filter((m: any) => m.type === 'active').at(-1)?.on;
+  sendTx(k1, { id: 'x', status: 'aktif', documents: [], customer: { nik: '' } } as any);
+  sendTx(k3, null);
+  assert.equal(aktif(), true);
+  sendTx(k1, null);
+  assert.equal(aktif(), false);
+  // a counter with an edge of its own takes only that counter back; the shared edge stays everywhere else
+  sendTx(k3, { id: 'y', status: 'aktif', documents: [], customer: { nik: '' } } as any);
+  const own = sock();
+  assert.equal(joinAgent(k3, own), true);
+  assert.equal(hsWs.closed, null);
+  assert.equal(room(k3).agent, own);
+  assert.equal(room(k1).agent, hsWs);
+  assert.equal(aktif(), false, 'counter yang lepas tidak lagi menyalakan kamera edge bersama');
+  // and the shared edge does not take a counter that has its own edge
+  assert.equal(joinAgent(k3, hsWs, true), false);
+  own.close(1000);
+  hsWs.close(1000);
+  for (const k of besar.counters) assert.equal(room(k).agent, null);
+
+  // XRF readings from a Head Store edge without a main counter still land in the branch (not 409)
+  const xr = await app.inject({ method: 'POST', url: '/api/agent/xrf-readings', headers: { 'x-agent-token': a.token }, payload: { reading: {} } });
+  assert.notEqual(xr.statusCode, 409);
+  await call(hs, 'POST', `/api/edge/headstore/${ea.id}/counter`, { counterId: null });
+  const xr2 = await app.inject({ method: 'POST', url: '/api/agent/xrf-readings', headers: { 'x-agent-token': a.token }, payload: { reading: {} } });
+  assert.equal(xr2.statusCode, 400, xr2.body);
 });

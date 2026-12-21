@@ -592,8 +592,9 @@ function EdgeConfig({ c, e, run, done }: { c: EdgeCounter; e: EdgeStatus; run: (
 }
 
 /**
- * Edges signed in with a Head Store account: Head Store (or admin) says which counter each one sits at. Every CS
- * working at that counter then uses it, without signing in on the edge themselves.
+ * Edges signed in with a Head Store account: they serve every counter of the branch, so every CS uses them without
+ * signing in on the edge. Head Store (or admin) may pick the counter each one sits at: that counter is always its own,
+ * the others are shared unless they have an edge of their own.
  */
 function EdgeHeadStore({ data, run }: { data: EdgeList; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
   const list = data.edgeHeadStore ?? [];
@@ -601,8 +602,8 @@ function EdgeHeadStore({ data, run }: { data: EdgeList; run: (fn: () => Promise<
     return data.role === 'headstore' ? (
       <div className="card edge-hs">
         <div className="body muted">
-          Belum ada edge yang login dengan akun Head Store di cabang ini. Login di aplikasi edge dengan akun Head Store Anda, lalu pilih counternya di sini:
-          semua CS yang bertugas di counter itu langsung memakai edge tersebut.
+          Belum ada edge yang login dengan akun Head Store di cabang ini. Login di aplikasi edge dengan akun Head Store Anda: semua CS di
+          cabang ini, di counter mana pun, langsung memakai edge tersebut.
         </div>
       </div>
     ) : null;
@@ -612,7 +613,8 @@ function EdgeHeadStore({ data, run }: { data: EdgeList; run: (fn: () => Promise<
       <header>Edge akun Head Store</header>
       <div className="body">
         <p className="muted" style={{ marginTop: 0 }}>
-          Pilih counter tempat setiap edge berada. Semua CS yang bertugas di counter itu langsung memakai edge tersebut, tanpa login sendiri di edge.
+          Edge akun Head Store dipakai semua CS di cabang ini, di counter mana pun, tanpa login sendiri di edge. Counter utama (boleh
+          dikosongkan) selalu memakai edge ini; counter lain memakainya bila tidak punya edge sendiri.
         </p>
         <table className="edge-hs-tabel">
           <tbody>
@@ -634,7 +636,7 @@ function EdgeHeadStore({ data, run }: { data: EdgeList; run: (fn: () => Promise<
                         run(() => api(`/api/edge/headstore/${e.id}/counter`, { body: { counterId: ev.target.value || null } }), ev.target.value ? 'Counter edge disimpan' : 'Edge dilepas dari counter')
                       }
                     >
-                      <option value="">— Pilih counter —</option>
+                      <option value="">— Tanpa counter utama —</option>
                       {data.counters.map((c) => (
                         <option key={c.id} value={c.id} disabled={dipakai.has(c.id) && dipakai.get(c.id) !== e.id}>
                           {c.nama}
@@ -643,7 +645,7 @@ function EdgeHeadStore({ data, run }: { data: EdgeList; run: (fn: () => Promise<
                       ))}
                     </select>
                   </td>
-                  <td>{e.counterId ? <span className={`pill ${online ? 'ok' : 'bad'}`}>{online ? 'Online' : 'Offline'}</span> : <span className="pill wait">Belum dipilih</span>}</td>
+                  <td>{e.counterId ? <span className={`pill ${online ? 'ok' : 'bad'}`}>{online ? 'Online' : 'Offline'}</span> : <span className="pill ok">Semua counter</span>}</td>
                 </tr>
               );
             })}

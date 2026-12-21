@@ -50,7 +50,7 @@ export async function edgeRoutes(app: FastifyInstance) {
     };
   });
 
-  // Which counter an edge signed in with a Head Store account is at: every CS working there uses it.
+  // Main counter of an edge signed in with a Head Store account: always its own; it serves the branch's other counters too.
   app.post('/api/edge/headstore/:id/counter', async (req) => {
     const s = staffOf(req);
     if (!isAdmin(s.role) && s.role !== 'headstore') throw new HttpError(403, 'Khusus Head Store atau admin');
