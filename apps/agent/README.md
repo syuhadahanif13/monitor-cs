@@ -129,7 +129,7 @@ Update: `git pull && sudo bash apps/agent/linux/install.sh` (config tidak beruba
 | `fps`, `width` | `1`, `960` | Gambar per detik per kamera (0,2 – 20; edge sebelum 1.6: maks. 5), lebar gambar. 10 gambar/detik × 4 kamera butuh upload ±17 Mbps; lihat README utama bagian *Jaringan & bandwidth* |
 | `xrf.mode` | `usb` \| `wifi` \| `off` | Sambungan ke alat XRF TrueX |
 | `xrf.host` | `192.168.1.50:5555` | Untuk `wifi` (alat dalam mode `adb tcpip 5555`) |
-| `xrf.path` | `/mnt/media_rw/extsd/TrueX` | Folder TrueX di kartu SD alat |
+| `xrf.path` | `/mnt/media_rw/extsd/TrueX` | Folder TrueX di kartu SD alat. Dicoba dulu; bila tidak ada, edge mencari sendiri di semua folder `/storage`, `/mnt/media_rw` dan `/mnt` (kartu SD ber-UUID, USB) dan memakai `sample.dat` terbaru (sejak 1.7.1) |
 | `scale.mode` | `rs232` \| `off` | Timbangan lewat kabel data RS232 (USB-serial); `off` = layar dibaca dari kamera timbangan di edge (dibaca 4× per detik di thread terpisah, gambar ke server tetap `fps`) |
 | `scaleDecimals` | kosong (otomatis) | Angka di belakang titik di layar timbangan. Kosong = dipelajari dari titik desimal di layar (FSR-B1200: 2). Isi `2`/`3` bila titik sering tidak terlihat |
 | `scale.port` | `auto`, `/dev/ttyUSB0` | Port serial; `auto` = adaptor USB-serial pertama |

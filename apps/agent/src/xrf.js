@@ -16,6 +16,8 @@ const run = promisify(execFile);
 const KEY = 'lanscientific_info_truex'; // from the TrueX app (libtruex-jni.so)
 export const DEFAULT_XRF_PATH = '/mnt/media_rw/extsd/TrueX';
 // Other places the TrueX folder can be, depending on the analyzer's Android version and SD card mount
+// (checked after the configured path; every folder under /storage, /mnt/media_rw and /mnt is checked too,
+// which covers SD cards mounted under their UUID on Android 6+ and USB sticks).
 const XRF_PATH_GUESSES = [
   '/mnt/media_rw/extsd/TrueX',
   '/storage/extsd/TrueX',
@@ -23,10 +25,14 @@ const XRF_PATH_GUESSES = [
   '/storage/sdcard1/TrueX',
   '/mnt/external_sd/TrueX',
   '/storage/external_sd/TrueX',
+  '/storage/udisk/TrueX',
+  '/mnt/media_rw/udisk/TrueX',
   '/sdcard/TrueX',
+  '/storage/sdcard0/TrueX',
   '/storage/emulated/0/TrueX',
   '/mnt/sdcard/TrueX',
 ];
+const XRF_MOUNT_GLOBS = ['/storage/*', '/mnt/media_rw/*', '/mnt/*'];
 
 async function adb(args, timeout = 30_000) {
   const { stdout } = await run(process.env.ADB || 'adb', args, { timeout, maxBuffer: 64 * 1024 * 1024 });
@@ -135,14 +141,17 @@ function readDb(file, afterNo) {
     const meta = ['readingNo', 'name', 'mode', 'method', 'unit', 'time', 'timestamp', 'serialNumber', 'bestMatch',
       'bestMatchNumber', 'model', 'totalTestTime', 'sample', 'origin', 'type', 'batch'].filter((c) => cols.has(c));
     if (!cols.has('readingNo') || !cols.has('elemContent')) return [];
+    const icon = cols.has('iconPath') ? ', iconPath' : '';
     return db
-      .prepare(`SELECT ${meta.join(',')}, elemContent FROM sample WHERE readingNo > ? ORDER BY readingNo`)
+      .prepare(`SELECT ${meta.join(',')}, elemContent${icon} FROM sample WHERE readingNo > ? ORDER BY readingNo`)
       .all(afterNo)
       .map((row) => {
         const rec = Object.fromEntries(meta.map((c) => [c, row[c] ?? null]));
         rec.readingNo = Number(rec.readingNo);
         rec.timestamp = Number(rec.timestamp);
         if (rec.serialNumber != null) rec.serialNumber = String(rec.serialNumber);
+        // where the analyzer saved this reading's picture, relative to the TrueX folder (not sent to the server)
+        if (row.iconPath) Object.defineProperty(rec, 'iconPath', { value: String(row.iconPath), enumerable: false });
         try {
           rec.elements = JSON.parse(row.elemContent || '[]').map((e) => ({
             element: e.caption,
@@ -217,24 +226,42 @@ export class XrfPuller {
     fs.writeFileSync(this.statePath, JSON.stringify(s, null, 2));
   }
 
-  /** Where the TrueX folder is on this analyzer (configured path first, then the usual SD/storage mounts). */
+  /**
+   * Where the TrueX folder is on this analyzer. One adb shell lists every candidate that holds
+   * basedata/sample.dat: the configured path, the usual SD/storage mounts, and every folder under /storage,
+   * /mnt/media_rw and /mnt (SD cards named by UUID, USB sticks). With several hits (the same card seen through a
+   * symlink, or an old card next to the current one) the newest sample.dat wins; on a tie the earlier candidate.
+   */
   async resolveBase(serial) {
     if (this.base) return this.base;
     const first = this.xrf.path.replace(/\/$/, '');
-    const roots = [first, ...XRF_PATH_GUESSES.filter((p) => p !== first)];
-    const errors = [];
-    for (const base of roots) {
-      const out = await adb(['-s', serial, 'shell', `ls '${base}/basedata/sample.dat' 2>&1`]).catch((e) => String(e.stderr || e.message));
-      const line = out.trim().split('\n')[0] ?? '';
-      if (line && !/no such file|not found|permission denied|cannot|error/i.test(line)) {
-        if (base !== first) this.log.info(`[xrf] folder TrueX ditemukan di ${base}`);
-        return (this.base = base);
-      }
-      if (base === first) errors.push(line);
+    const fixed = [first, ...XRF_PATH_GUESSES.filter((p) => p !== first)];
+    // mksh (Android 5+) has [ and globbing built in; ls -l prints size + date for the newest pick
+    const script =
+      `for b in ${fixed.map((p) => `'${p.replace(/'/g, '')}'`).join(' ')}; do f="$b/basedata/sample.dat"; ` +
+      `[ -f "$f" ] && echo "@@ $b" && ls -l "$f"; done 2>/dev/null; ` +
+      `for d in ${XRF_MOUNT_GLOBS.join(' ')}; do b="$d/TrueX"; f="$b/basedata/sample.dat"; ` +
+      `[ -f "$f" ] && echo "@@ $b" && ls -l "$f"; done 2>/dev/null; echo "@@end"`;
+    const out = await adb(['-s', serial, 'shell', script]).catch((e) => String(e.stdout || ''));
+    const found = [];
+    for (const block of out.split('@@ ').slice(1)) {
+      const [head, ...rest] = block.split('\n');
+      const base = head.trim();
+      if (!base || base === 'end' || found.some((f) => f.base === base)) continue;
+      const m = /\s(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)/.exec(rest.join(' '));
+      found.push({ base, when: m ? `${m[1]} ${m[2]}` : '' });
     }
-    // ls may itself be blocked; the pull below then decides
-    this.lsError = errors[0] || null;
-    return first;
+    if (!found.length) {
+      // listing blocked or nothing found: try the configured path, the pull below then says why
+      const ls = await adb(['-s', serial, 'shell', `ls '${first}/basedata/sample.dat' 2>&1`]).catch((e) => String(e.stderr || e.message));
+      this.lsError = ls.trim().split('\n')[0] || null;
+      return first;
+    }
+    const pick = found.reduce((a, b) => (b.when > a.when ? b : a));
+    if (pick.base !== first || found.length > 1)
+      this.log.info(`[xrf] folder TrueX dipakai: ${pick.base}${found.length > 1 ? ` (juga ada: ${found.filter((f) => f !== pick).map((f) => f.base).join(', ')})` : ''}`);
+    this.status = { ...this.status, path: pick.base };
+    return (this.base = pick.base);
   }
 
   /** Size + time of the results DB on the analyzer, or null when this Android cannot tell (old toolbox). */
@@ -292,7 +319,7 @@ export class XrfPuller {
     } else fresh = all.filter((r) => r.readingNo > last);
 
     for (const r of fresh) {
-      const photo = await this.pullFoto(serial, base, r.readingNo);
+      const photo = await this.pullFoto(serial, base, r);
       await this.upload(r, photo);
       if (!photo) this.tanpaFoto.set(r.readingNo, r);
       state[key] = r.readingNo;
@@ -304,12 +331,17 @@ export class XrfPuller {
     this.status = { ...this.status, ok: true, state: 'Terhubung', lastReading: state[key] ?? null, serial: sn };
   }
 
-  /** The camera picture of one reading (pic/#N.png) as base64, or undefined when the analyzer has none (yet). */
-  async pullFoto(serial, base, no) {
+  /**
+   * The camera picture of one reading as base64, or undefined when the analyzer has none (yet). The path comes
+   * from the reading's iconPath (relative to the TrueX folder), else the usual sample_data/pic/#N.png.
+   */
+  async pullFoto(serial, base, r) {
     const pic = path.join(this.tmp, 'pic.png');
+    const rel = r.iconPath || `sample_data/pic/#${r.readingNo}.png`;
+    const remote = rel.startsWith('/') ? rel : `${base}/${rel.replace(/^\.?\//, '')}`;
     try {
       fs.rmSync(pic, { force: true });
-      await adb(['-s', serial, 'pull', `${base}/sample_data/pic/#${no}.png`, pic]);
+      await adb(['-s', serial, 'pull', remote, pic]);
       const buf = fs.readFileSync(pic);
       return buf.length > 0 ? buf.toString('base64') : undefined;
     } catch {
@@ -327,7 +359,7 @@ export class XrfPuller {
         this.tanpaFoto.delete(no);
         continue;
       }
-      const photo = await this.pullFoto(serial, base, no);
+      const photo = await this.pullFoto(serial, base, r);
       if (!photo) continue;
       await this.upload(r, photo);
       this.tanpaFoto.delete(no);
