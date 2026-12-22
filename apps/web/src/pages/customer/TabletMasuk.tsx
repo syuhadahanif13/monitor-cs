@@ -14,6 +14,8 @@ interface CounterOpt {
   nama: string;
   melayani: boolean;
   tablet: { cs: string; milikSaya: boolean } | null;
+  /** Assigned by the Head Store: only that CS can pair here. */
+  tugas?: { cs: string; untukSaya: boolean } | null;
 }
 
 async function call<T>(path: string, token: string | null, body?: unknown): Promise<T> {
@@ -89,6 +91,7 @@ export default function TabletMasuk() {
     setCounters(r.counters);
     setStep('counter');
     if (!r.counters.length) setErr('Cabang ini belum punya counter. Minta admin cabang menambahkannya di Pengaturan.');
+    return r.counters;
   }
 
   async function login(e: React.FormEvent) {
@@ -103,7 +106,13 @@ export default function TabletMasuk() {
       setStaffNama(b.staff.nama);
       setBranches(b.branches);
       setHome(b.home);
-      await bukaCabang(r.token, b.home);
+      const cs = await bukaCabang(r.token, b.home);
+      // Assigned to a counter by the Head Store: straight to it, no choosing.
+      const tugas = cs.find((c) => c.tugas?.untukSaya);
+      if (tugas) {
+        await pasang(r.token, tugas.id);
+        return;
+      }
     } catch (e: any) {
       setErr(e.message);
     } finally {
@@ -129,14 +138,18 @@ export default function TabletMasuk() {
     setBusy(true);
     setErr('');
     try {
-      const r = await call<{ displayToken: string }>('/api/tablet/pair', staffToken, { counterId: c.id });
-      localStorage.setItem(TABLET_KEY, r.displayToken);
-      setStaffToken(null);
-      nav(`/tablet/${r.displayToken}`, { replace: true });
+      await pasang(staffToken!, c.id);
     } catch (e: any) {
       setErr(e.message);
       setBusy(false);
     }
+  }
+
+  async function pasang(token: string, counterId: string) {
+    const r = await call<{ displayToken: string }>('/api/tablet/pair', token, { counterId });
+    localStorage.setItem(TABLET_KEY, r.displayToken);
+    setStaffToken(null);
+    nav(`/tablet/${r.displayToken}`, { replace: true });
   }
 
   function keluar() {
@@ -306,12 +319,13 @@ export default function TabletMasuk() {
               )}
               <div className="tm-list">
                 {counters.map((c) => (
-                  <button key={c.id} className="tm-counter" disabled={busy} onClick={() => pilihCounter(c)}>
+                  <button key={c.id} className="tm-counter" disabled={busy || (!!c.tugas && !c.tugas.untukSaya)} onClick={() => pilihCounter(c)}>
                     <span className="material-symbols-rounded" aria-hidden>
                       point_of_sale
                     </span>
                     <b>{c.nama}</b>
                     {c.tablet && <span className={`pill ${c.tablet.milikSaya ? 'ok' : ''}`}>{c.tablet.milikSaya ? 'Tablet Anda' : `Tablet ${c.tablet.cs}`}</span>}
+                    {c.tugas && <span className={`pill ${c.tugas.untukSaya ? 'ok' : ''}`}>{c.tugas.untukSaya ? 'Tugas Anda' : `Tugas ${c.tugas.cs}`}</span>}
                     {c.melayani && <span className="pill live">Melayani</span>}
                   </button>
                 ))}

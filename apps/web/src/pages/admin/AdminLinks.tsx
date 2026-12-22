@@ -10,7 +10,8 @@ const ITEMS = [
   { to: '/admin', label: 'Konsol', icon: 'point_of_sale', end: true, roles: COUNTER },
   { to: '/admin/riwayat', label: 'Riwayat', icon: 'history', roles: [...COUNTER, 'headstore', 'checker', 'finance'] },
   { to: '/admin/kamera', label: 'Kamera', icon: 'videocam', roles: COUNTER },
-  { to: '/headstore', label: 'Head Store', icon: 'verified_user', roles: ['headstore', ...ADMIN] },
+  { to: '/headstore', label: 'Head Store', icon: 'verified_user', roles: ['headstore', ...ADMIN], end: true },
+  { to: '/headstore/counter', label: 'Penugasan', icon: 'assignment_ind', roles: ['headstore', ...ADMIN] },
   { to: '/finance', label: 'Finance', icon: 'payments', roles: ['finance', 'superadmin'], end: true },
   { to: '/finance/masuk', label: 'Uang masuk', icon: 'price_check', roles: ['superadmin'] },
   { to: '/finance/rekonsiliasi', label: 'Rekonsiliasi', icon: 'account_balance', roles: ['superadmin'] },
@@ -36,7 +37,8 @@ const CS_NAV: NavBawah[] = [
 const NAV_BAWAH: Record<string, NavBawah[]> = {
   cs: CS_NAV,
   headstore: [
-    { to: '/headstore', label: 'Validasi', ms: 'verified_user' },
+    { to: '/headstore', label: 'Validasi', ms: 'verified_user', end: true },
+    { to: '/headstore/counter', label: 'Counter', ms: 'assignment_ind' },
     { to: '/admin/riwayat', label: 'Riwayat', icon: 'nav-riwayat' },
     { to: '/checker', label: 'Checker', ms: 'fact_check' },
     { to: '/edge', label: 'Edge', ms: 'router' },

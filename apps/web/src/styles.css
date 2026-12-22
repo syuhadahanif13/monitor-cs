@@ -3787,6 +3787,18 @@ html body .hsv-judul h1 { margin: 0; font-size: 24px; line-height: 32px; font-we
 .hsv-tag.wait { background: #FFFBEB; border-color: #FDE68A; color: #92400E; }
 .hsv-tag.ok { background: #F0FDF4; border-color: #BBF7D0; color: #166534; }
 .hsv-kosong { margin: 16px; color: var(--neutral-600); font-size: 14px; }
+/* Head Store: penugasan counter */
+.pgc-kartu { margin-bottom: 16px; overflow-x: auto; }
+.pgc-tabel { width: 100%; border-collapse: collapse; font-size: 14px; }
+.pgc-tabel th { text-align: left; padding: 12px 16px; font-weight: 600; color: var(--neutral-600); border-bottom: 1px solid var(--primary-100); }
+.pgc-tabel td { padding: 10px 16px; border-bottom: 1px solid #EEE; vertical-align: middle; }
+.pgc-tabel tr:last-child td { border-bottom: 0; }
+.pgc-pilih { min-width: 220px; max-width: 100%; margin: 0; }
+.pgc-oleh { font-size: 12px; margin-top: 4px; }
+.pgc-sub { margin: 16px 16px 4px; font-size: 16px; color: var(--primary-700); }
+.pgc-daftar { list-style: none; margin: 0; padding: 0 16px 12px; display: flex; flex-direction: column; gap: 6px; }
+.pgc-daftar li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+
 .hsv-kosong.tengah { margin: auto; text-align: center; }
 /* detail */
 .hsv-isi { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px; }

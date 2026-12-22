@@ -84,6 +84,8 @@ interface Me {
 /** Tablet pelanggan milik akun ini (dipasang lewat login CS di tablet). */
 interface MyTablet {
   tablet: { counterId: string; counter: string; branchId: string; branch: string } | null;
+  /** Counter the Head Store assigned this CS to (used while there is no tablet yet). */
+  tugas?: { counterId: string; counter: string; branchId: string } | null;
   diLuarCabang: boolean;
   token?: string;
 }
@@ -132,6 +134,7 @@ export default function Console() {
     setMe(m);
     setCounterId((cur) => {
       if (t.tablet && m.counters.some((c) => c.id === t.tablet!.counterId)) return t.tablet.counterId;
+      if (t.tugas && m.counters.some((c) => c.id === t.tugas!.counterId)) return t.tugas.counterId;
       return cur && m.counters.some((c) => c.id === cur) ? cur : (m.counters[0]?.id ?? null);
     });
   }
@@ -184,8 +187,14 @@ export default function Console() {
               className="where-counter"
               value={counterId ?? ''}
               onChange={(e) => setCounterId(e.target.value)}
-              disabled={!!myTablet?.tablet}
-              title={myTablet?.tablet ? 'Mengikuti tablet pelanggan Anda. Pindahkan tablet untuk ganti counter.' : undefined}
+              disabled={!!myTablet?.tablet || !!myTablet?.tugas}
+              title={
+                myTablet?.tablet
+                  ? 'Mengikuti tablet pelanggan Anda. Pindahkan tablet untuk ganti counter.'
+                  : myTablet?.tugas
+                    ? `Head Store menugaskan Anda di ${myTablet.tugas.counter}.`
+                    : undefined
+              }
             >
               {me.counters.map((c) => (
                 <option key={c.id} value={c.id} style={{ color: '#000' }}>
@@ -254,6 +263,8 @@ export default function Console() {
                   Terpasang: {myTablet.tablet.counter}
                   {myTablet.diLuarCabang ? ` · ${myTablet.tablet.branch}` : ''}
                 </small>
+              ) : myTablet?.tugas ? (
+                <small className="bad">Belum ada tablet · ditugaskan di {myTablet.tugas.counter}</small>
               ) : (
                 <small className="bad">Belum ada tablet untuk akun Anda</small>
               )}

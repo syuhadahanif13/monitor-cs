@@ -65,6 +65,20 @@ export async function tabletRoutes(app: FastifyInstance) {
     return { staff: { nama: me.nama }, home: me.branch_id, branches };
   });
 
+  /** Head Store's counter assignment (counter_tugas): an assigned CS pairs only at its counter, and only it pairs there. */
+  async function cekTugas(staffId: string, counterId: string) {
+    const r = await q(
+      `SELECT tg.staff_id, tg.counter_id, c.nama AS counter, st.nama AS cs FROM counter_tugas tg
+         JOIN counters c ON c.id = tg.counter_id JOIN staff st ON st.id = tg.staff_id
+        WHERE st.active AND (tg.staff_id = $1 OR tg.counter_id = $2)`,
+      [staffId, counterId],
+    );
+    const saya = r.find((x) => x.staff_id === staffId);
+    if (saya && saya.counter_id !== counterId) throw bad(`Anda ditugaskan Head Store di ${saya.counter} — pilih counter itu`);
+    const lain = r.find((x) => x.staff_id !== staffId);
+    if (lain) throw bad(`${lain.counter} ditugaskan Head Store untuk ${lain.cs} — minta Head Store mengubah penugasan`);
+  }
+
   app.get('/api/tablet/counters', async (req) => {
     const s = staffOf(req);
     const me = await staffRow(s);
@@ -72,8 +86,9 @@ export async function tabletRoutes(app: FastifyInstance) {
     const branch = await one('SELECT id, nama FROM branches WHERE id = $1', [branchId]);
     if (!branch) throw new HttpError(404, 'Cabang tidak ditemukan');
     const counters = await q(
-      `SELECT c.id, c.nama, c.active_tx_id, st.nama AS tablet_cs, st.id AS tablet_staff
+      `SELECT c.id, c.nama, c.active_tx_id, st.nama AS tablet_cs, st.id AS tablet_staff, ts.nama AS tugas_cs, ts.id AS tugas_staff
          FROM counters c LEFT JOIN tablets t ON t.counter_id = c.id LEFT JOIN staff st ON st.id = t.staff_id
+         LEFT JOIN counter_tugas tg ON tg.counter_id = c.id LEFT JOIN staff ts ON ts.id = tg.staff_id AND ts.active
         WHERE c.branch_id = $1 ORDER BY ${urutCounter('c.nama')}`,
       [branchId],
     );
@@ -85,6 +100,8 @@ export async function tabletRoutes(app: FastifyInstance) {
         nama: c.nama,
         melayani: !!c.active_tx_id,
         tablet: c.tablet_staff ? { cs: c.tablet_cs, milikSaya: c.tablet_staff === me.id } : null,
+        // assigned by the Head Store: only this CS can pair here (untukSaya: the tablet sign-in goes straight to it)
+        tugas: c.tugas_staff ? { cs: c.tugas_cs, untukSaya: c.tugas_staff === me.id } : null,
       })),
     };
   });
@@ -95,6 +112,7 @@ export async function tabletRoutes(app: FastifyInstance) {
       String(counterId ?? ''),
     ]);
     if (!c) throw new HttpError(404, 'Counter tidak ditemukan');
+    await cekTugas(me.id, c.id);
     const token = randomToken();
     const client = await pool.connect();
     let replaced: string | null = null;
@@ -134,6 +152,7 @@ export async function tabletRoutes(app: FastifyInstance) {
     const me = await staffRow(s);
     const { counterId } = (req.body ?? {}) as { counterId?: string };
     const c = await counterForStaff(s, String(counterId ?? ''));
+    await cekTugas(me.id, c.id);
     await q('DELETE FROM tablet_pair_codes WHERE staff_id = $1 OR expires_at < now() - interval \'1 day\'', [me.id]);
     const code = Array.from(crypto.randomBytes(10), (b) => PAIR_ALPHABET[b % PAIR_ALPHABET.length]).join('');
     const expires = new Date(Date.now() + PAIR_TTL_MS);
@@ -180,8 +199,14 @@ export async function tabletRoutes(app: FastifyInstance) {
     const branchId = t?.branch_id ?? (me.role === 'superadmin' ? s.branchId : me.branch_id);
     const role = me.role === 'superadmin' ? 'superadmin' : branchId === me.branch_id ? me.role : 'cs';
     const token = branchId !== s.branchId || role !== s.role ? issueStaffToken({ sid: me.id, branchId, nama: me.nama, role }) : undefined;
+    // Counter the Head Store assigned this CS to: the console uses it while the account has no tablet yet.
+    const tugas = await one(
+      'SELECT c.id, c.nama, c.branch_id FROM counter_tugas tg JOIN counters c ON c.id = tg.counter_id WHERE tg.staff_id = $1',
+      [me.id],
+    );
     return {
       tablet: t ? { counterId: t.counter_id, counter: t.counter, branchId: t.branch_id, branch: t.branch } : null,
+      tugas: tugas ? { counterId: tugas.id as string, counter: tugas.nama as string, branchId: tugas.branch_id as string } : null,
       diLuarCabang: me.role !== 'superadmin' && branchId !== me.branch_id,
       token,
     };

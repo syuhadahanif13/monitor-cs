@@ -2,12 +2,12 @@
 // sebelum Finance memverifikasi uang masuk.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { ALASAN_HEAD_STORE } from '@rajaemas/shared';
-import { audit, one, q } from '../db.ts';
+import { audit, one, pool, q, urutCounter } from '../db.ts';
 import { type StaffSession } from '../auth.ts';
 import { loadTx } from '../txview.ts';
 import { saveFile } from '../storage.ts';
 import { publishTx } from '../realtime.ts';
-import { HttpError, autoWhatsApp, bad, batalkan, decodeUpload, isAdmin, staffOf } from './bersama.ts';
+import { HttpError, autoWhatsApp, bad, batalkan, decodeUpload, isAdmin, reconnectEdges, staffOf } from './bersama.ts';
 
 export async function headStoreRoutes(app: FastifyInstance) {
   // ---------- Head Store: validates each sell transaction of its branch before Finance pays ----------
@@ -178,5 +178,132 @@ export async function headStoreRoutes(app: FastifyInstance) {
     }
     await publishTx(t.counter_id);
     return { ok: true };
+  });
+
+  // ---------- Penugasan counter: the Head Store puts an active CS of its branch at one counter of that branch ----------
+  // One CS per counter and one counter per CS, like the tablets. While assigned, that CS can pair a tablet only at
+  // its counter (and logging in on the tablet goes straight there), and nobody else can pair a tablet at it.
+  app.get('/api/headstore/penugasan', async (req) => {
+    const s = headStoreOf(req);
+    const counters = await q(
+      `SELECT c.id, c.nama, c.active_tx_id, tg.staff_id AS tugas_id, ts.nama AS tugas_nama, tg.oleh AS tugas_oleh, tg.at AS tugas_at,
+              tb.staff_id AS tablet_id, tbs.nama AS tablet_nama
+         FROM counters c
+         LEFT JOIN counter_tugas tg ON tg.counter_id = c.id
+         LEFT JOIN staff ts ON ts.id = tg.staff_id AND ts.active
+         LEFT JOIN tablets tb ON tb.counter_id = c.id
+         LEFT JOIN staff tbs ON tbs.id = tb.staff_id
+        WHERE c.branch_id = $1 ORDER BY ${urutCounter('c.nama')}`,
+      [s.branchId],
+    );
+    const cs = await q(
+      `SELECT st.id, st.nama, st.username, st.demo, tg.counter_id AS tugas_counter, tb.counter_id AS tablet_counter, tc.nama AS tablet_counter_nama
+         FROM staff st
+         LEFT JOIN counter_tugas tg ON tg.staff_id = st.id
+         LEFT JOIN tablets tb ON tb.staff_id = st.id
+         LEFT JOIN counters tc ON tc.id = tb.counter_id
+        WHERE st.branch_id = $1 AND st.role = 'cs' AND st.active ORDER BY st.demo, st.nama`,
+      [s.branchId],
+    );
+    return {
+      counters: counters.map((c) => ({
+        id: c.id as string,
+        nama: c.nama as string,
+        melayani: !!c.active_tx_id,
+        tugas: c.tugas_id && c.tugas_nama ? { staffId: c.tugas_id as string, nama: c.tugas_nama as string, oleh: c.tugas_oleh as string, at: (c.tugas_at as Date).toISOString() } : null,
+        tablet: c.tablet_id ? { staffId: c.tablet_id as string, nama: c.tablet_nama as string } : null,
+      })),
+      cs: cs.map((x) => ({
+        id: x.id as string,
+        nama: x.nama as string,
+        username: x.username as string,
+        demo: !!x.demo,
+        counterId: (x.tugas_counter as string | null) ?? null,
+        tablet: x.tablet_counter ? { counterId: x.tablet_counter as string, counter: x.tablet_counter_nama as string } : null,
+      })),
+    };
+  });
+
+  // Assign (counterId) or release (counterId null) a CS. Moving the CS releases its tablet at another counter, and the
+  // counter's tablet of another CS is released too (both back to the sign-in screen); refused while either counter
+  // is serving a transaction, so no customer is left mid-way.
+  app.put('/api/headstore/penugasan', async (req) => {
+    const s = headStoreOf(req);
+    const b = (req.body ?? {}) as { staffId?: string; counterId?: string | null };
+    const uuid = (v: unknown) => typeof v === 'string' && /^[0-9a-f-]{36}$/i.test(v);
+    if (!uuid(b.staffId)) throw bad('Pilih CS');
+    const cs = await one("SELECT id, nama FROM staff WHERE id = $1 AND branch_id = $2 AND role = 'cs' AND active", [b.staffId, s.branchId]);
+    if (!cs) throw new HttpError(404, 'CS aktif cabang ini tidak ditemukan');
+    const oleh = `${s.nama} (Head Store)`;
+
+    if (b.counterId == null || b.counterId === '') {
+      const r = await one(
+        'DELETE FROM counter_tugas tg USING counters c WHERE tg.staff_id = $1 AND c.id = tg.counter_id RETURNING c.id, c.nama',
+        [cs.id],
+      );
+      if (r) await audit(null, oleh, 'hs.tugas_lepas', { staffId: cs.id, cs: cs.nama, counterId: r.id, counter: r.nama });
+      return { ok: true };
+    }
+    if (!uuid(b.counterId)) throw bad('Pilih counter');
+
+    const client = await pool.connect();
+    const lepasTablet: string[] = [];
+    let c: any;
+    let sebelumnya: { counterId: string; counter: string } | null = null;
+    let menggantikan: { staffId: string; nama: string } | null = null;
+    try {
+      await client.query('BEGIN');
+      c = (await client.query('SELECT id, nama, active_tx_id FROM counters WHERE id = $1 AND branch_id = $2 FOR UPDATE', [b.counterId, s.branchId])).rows[0];
+      if (!c) throw new HttpError(404, 'Counter tidak ditemukan di cabang ini');
+      const lama = (await client.query('SELECT tg.counter_id, c.nama FROM counter_tugas tg JOIN counters c ON c.id = tg.counter_id WHERE tg.staff_id = $1', [cs.id])).rows[0];
+      if (lama?.counter_id === c.id) {
+        await client.query('ROLLBACK');
+        return { ok: true };
+      }
+      sebelumnya = lama ? { counterId: lama.counter_id, counter: lama.nama } : null;
+      const lain = (await client.query('SELECT tg.staff_id, st.nama FROM counter_tugas tg JOIN staff st ON st.id = tg.staff_id WHERE tg.counter_id = $1', [c.id])).rows[0];
+      menggantikan = lain ? { staffId: lain.staff_id, nama: lain.nama } : null;
+
+      // Tablets in the way: this CS's tablet at another counter, another CS's tablet at this counter.
+      const tabs = (
+        await client.query(
+          `SELECT t.staff_id, t.counter_id, c.nama AS counter, c.active_tx_id, st.nama AS cs
+             FROM tablets t JOIN counters c ON c.id = t.counter_id JOIN staff st ON st.id = t.staff_id
+            WHERE (t.staff_id = $1 AND t.counter_id <> $2) OR (t.counter_id = $2 AND t.staff_id <> $1)`,
+          [cs.id, c.id],
+        )
+      ).rows;
+      for (const t of tabs) {
+        if (t.active_tx_id)
+          throw new HttpError(
+            409,
+            t.staff_id === cs.id
+              ? `${t.counter} (tablet ${t.cs}) masih melayani transaksi — selesaikan dulu sebelum memindahkan ${cs.nama}`
+              : `${t.counter} masih melayani transaksi ${t.cs} — selesaikan dulu sebelum menugaskan ${cs.nama}`,
+          );
+        lepasTablet.push(t.staff_id);
+      }
+      if (lepasTablet.length) await client.query('DELETE FROM tablets WHERE staff_id = ANY($1::uuid[])', [lepasTablet]);
+      await client.query('DELETE FROM counter_tugas WHERE staff_id = $1 OR counter_id = $2', [cs.id, c.id]);
+      await client.query('INSERT INTO counter_tugas (staff_id, counter_id, oleh) VALUES ($1,$2,$3)', [cs.id, c.id, oleh]);
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+    await audit(null, oleh, 'hs.tugas_counter', {
+      staffId: cs.id,
+      cs: cs.nama,
+      counterId: c.id,
+      counter: c.nama,
+      dariCounter: sebelumnya?.counter ?? null,
+      menggantikan: menggantikan?.nama ?? null,
+      tabletDilepas: lepasTablet,
+    });
+    // Edges signed in with these accounts follow their (now released) tablet.
+    for (const id of lepasTablet) reconnectEdges(id, 'penugasan counter diubah');
+    return { ok: true, tabletDilepas: lepasTablet.length };
   });
 }
