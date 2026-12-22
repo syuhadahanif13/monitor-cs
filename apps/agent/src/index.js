@@ -16,12 +16,12 @@ import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { Camera, ffmpegPath } from './camera.js';
-import { XrfPuller, DEFAULT_XRF_PATH } from './xrf.js';
+import { XrfPuller, DEFAULT_XRF_PATH, alasanFetch } from './xrf.js';
 import { BAUDS, DEFAULT_SCALE, ScaleReader, listSerialPorts } from './scale.js';
 import { AIR_DEVICES, AirScaleReader, DEFAULT_AIR_SCALE } from './airscale.js';
 import { LcdThread } from './lcdthread.js';
 
-const VERSION = '1.7.3';
+const VERSION = '1.7.4';
 // cameras: tray, scale, XRF device, water scale (density meter)
 const ROLES = ['baki', 'timbangan', 'xrf', 'air'];
 const argi = process.argv.indexOf('--config');
@@ -162,7 +162,7 @@ async function loginAccount(b, old) {
       signal: AbortSignal.timeout(15000),
     });
   } catch (e) {
-    throw new Error(`Server tidak terjangkau (${serverUrl}): ${e.message}`);
+    throw new Error(`Server tidak terjangkau (${serverUrl}): ${alasanFetch(e)}`);
   }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || `Login gagal (HTTP ${r.status})`);

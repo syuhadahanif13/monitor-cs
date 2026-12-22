@@ -1,6 +1,6 @@
 {
   "name": "@rajaemas/agent",
-  "version": "1.7.3",
+  "version": "1.7.4",
   "private": true,
   "type": "module",
   "description": "Raja Emas edge for Linux (Orange Pi / mini PC / laptop): counter cameras + TrueX XRF analyzer to the server",

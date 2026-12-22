@@ -15,6 +15,29 @@ import Database from 'better-sqlite3-multiple-ciphers';
 const run = promisify(execFile);
 const KEY = 'lanscientific_info_truex'; // from the TrueX app (libtruex-jni.so)
 export const DEFAULT_XRF_PATH = '/mnt/media_rw/extsd/TrueX';
+
+/**
+ * Why a request to the server failed, in plain words: Node's fetch only says "fetch failed" and keeps the real
+ * reason (DNS, refused, reset, TLS, timeout) in error.cause.
+ */
+export function alasanFetch(e) {
+  if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return 'server tidak menjawab dalam batas waktu';
+  const c = e?.cause;
+  const code = c?.code || c?.errno || '';
+  const arti = {
+    ENOTFOUND: 'nama server tidak ditemukan (DNS / internet mati)',
+    EAI_AGAIN: 'DNS tidak menjawab (internet tidak stabil)',
+    ECONNREFUSED: 'server menolak sambungan',
+    ECONNRESET: 'sambungan terputus di tengah jalan',
+    ETIMEDOUT: 'sambungan ke server habis waktu',
+    ENETUNREACH: 'jaringan tidak terjangkau (internet mati)',
+    EHOSTUNREACH: 'server tidak terjangkau dari jaringan ini',
+    UND_ERR_SOCKET: 'sambungan ditutup sebelum selesai',
+    UND_ERR_CONNECT_TIMEOUT: 'membuka sambungan ke server habis waktu',
+  }[code];
+  const detail = [code, c?.message && c.message !== code ? c.message : ''].filter(Boolean).join(': ');
+  return arti ? `${arti} (${detail})` : detail || String(e?.message || e);
+}
 // Other places the TrueX folder can be, depending on the analyzer's Android version and SD card mount
 // (checked after the configured path; every folder under /storage, /mnt/media_rw and /mnt is checked too,
 // which covers SD cards mounted under their UUID on Android 6+ and USB sticks).
@@ -466,12 +489,24 @@ export class XrfPuller {
   }
 
   async upload(reading, photo) {
-    const res = await fetch(this.cfg.serverUrl.replace(/\/$/, '') + '/api/agent/xrf-readings', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-agent-token': this.cfg.agentToken },
-      body: JSON.stringify({ reading, ...(photo ? { photo } : {}) }),
-      signal: AbortSignal.timeout(60_000),
-    });
+    // A network blip is tried again twice (the server keeps one copy of a reading); then the real reason is shown.
+    let res;
+    for (let i = 0; ; i++) {
+      try {
+        res = await fetch(this.cfg.serverUrl.replace(/\/$/, '') + '/api/agent/xrf-readings', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-agent-token': this.cfg.agentToken },
+          body: JSON.stringify({ reading, ...(photo ? { photo } : {}) }),
+          signal: AbortSignal.timeout(60_000),
+        });
+        break;
+      } catch (e) {
+        const why = alasanFetch(e);
+        if (i >= 2) throw new Error(`hasil XRF #${reading.readingNo} belum terkirim ke server: ${why} — dicoba lagi`);
+        this.log.warn(`[xrf] kirim hasil #${reading.readingNo} gagal (${why}), coba lagi`);
+        await new Promise((r) => setTimeout(r, i ? 5000 : 2000));
+      }
+    }
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       throw new Error(`server menolak hasil XRF: ${body.error ?? `HTTP ${res.status}`}`);
