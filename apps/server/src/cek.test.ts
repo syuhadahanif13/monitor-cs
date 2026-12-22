@@ -107,6 +107,40 @@ test('Cek Emas: hasil tanpa harga, tidak masuk Finance/Head Store, tercatat "che
   assert.equal(lain.statusCode, 400, 'pelanggan lain selama transaksi aktif');
   assert.match(lain.json().error, /transaksi aktif/);
 
+  // Another CS of the branch does not see this running transaction (CS serve side by side, only devices are shared);
+  // Head Store still does.
+  const csLainId = (await makeStaff(`cs2-${suffix}`, 'cs'))!.id;
+  const csLain = await login(`cs2-${suffix}`);
+  assert.equal((await call(csLain, 'GET', `/api/tx/${txId}`)).statusCode, 403, 'CS lain tidak bisa membuka');
+  assert.equal((await call(csLain, 'POST', `/api/tx/${txId}/items`, { jenis: 'Perhiasan', nama: 'x' })).statusCode, 403, 'CS lain tidak bisa mengubah');
+  assert.equal((await call(headstore, 'GET', `/api/tx/${txId}`)).statusCode, 200, 'Head Store tetap bisa');
+  const riwayatLain = (await call(csLain, 'GET', '/api/transactions')).json();
+  assert.equal(JSON.stringify(riwayatLain).includes(txId), false, 'riwayat CS lain tanpa transaksi yang berjalan');
+  assert.equal(JSON.stringify((await call(cs, 'GET', '/api/transactions')).json()).includes(txId), true, 'riwayat CS sendiri memuatnya');
+  {
+    const { room, publishTx } = await import('./realtime.ts');
+    const { EventEmitter } = await import('node:events');
+    const layar = (csId: string | null) => {
+      const ws: any = new EventEmitter();
+      ws.OPEN = 1;
+      ws.readyState = 1;
+      ws.sent = [] as any[];
+      ws.send = (m: string) => ws.sent.push(JSON.parse(m));
+      const k = { ws, kind: 'staff', sending: new Map(), cams: null, biner: false, csId } as any;
+      room(counter!.id).clients.add(k);
+      return k;
+    };
+    const lainL = layar(csLainId);
+    const hsL = layar(null);
+    await publishTx(counter!.id);
+    const akhir = (k: any) => k.ws.sent.filter((m: any) => m.type === 'tx').at(-1);
+    assert.equal(akhir(lainL).tx, null, 'konsol CS lain: transaksi tidak dikirim');
+    assert.equal(akhir(lainL).dipakai?.nama, `CS-${suffix}`.toUpperCase(), 'konsol CS lain: tahu counter dipakai siapa');
+    assert.equal(akhir(hsL).tx?.id, txId, 'Head Store melihat transaksinya');
+    room(counter!.id).clients.delete(lainL);
+    room(counter!.id).clients.delete(hsL);
+  }
+
   const item = await call(cs, 'POST', `/api/tx/${txId}/items`, { jenis: 'Perhiasan', nama: 'Cincin uji' });
   assert.equal(item.statusCode, 200, item.body);
   const itemId = item.json().id as string;

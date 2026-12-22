@@ -116,6 +116,8 @@ export interface CounterLive {
   connected: boolean;
   ready: boolean; // first transaction state received
   tx: Transaction | null;
+  /** Another CS is serving a customer at this counter (its transaction is not shown to this CS); null = no. */
+  dipakai: { nama: string } | null;
   /** cam -> data URL, refreshed about once a second; every picture goes through `feed` (see LiveImg) */
   frames: Record<string, string>;
   feed: FrameFeed;
@@ -163,6 +165,7 @@ export function useCounterLive(path: string | null, opts: { kamera?: boolean } =
     feed,
     connected: false,
     ready: false,
+    dipakai: null,
     tx: null,
     frames: {},
     scale: null,
@@ -244,7 +247,7 @@ export function useCounterLive(path: string | null, opts: { kamera?: boolean } =
         setS((p) => {
           switch (m.type) {
             case 'tx':
-              return { ...p, tx: m.tx, ready: true };
+              return { ...p, tx: m.tx, dipakai: m.dipakai ?? null, ready: true };
             case 'scale':
               return { ...p, scale: m.reading, weighing: m.weighing };
             case 'scale_live':

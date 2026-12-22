@@ -276,6 +276,11 @@ export default function Console() {
         </nav>}
         {!live.ready ? (
           <div className="muted">Memuat status counter…</div>
+        ) : !tx && live.dipakai ? (
+          <div className="card">
+            <b>Counter ini sedang dipakai {live.dipakai.nama}</b>
+            <p className="muted">Transaksi CS lain yang masih berjalan tidak ditampilkan. Pilih counter Anda sendiri.</p>
+          </div>
         ) : !tx && belumDimulai(live.antrianCall) ? (
           <TungguMulai call={live.antrianCall!} />
         ) : !tx ? (

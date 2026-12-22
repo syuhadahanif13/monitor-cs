@@ -640,8 +640,10 @@ export async function transaksiRoutes(app: FastifyInstance) {
           AND ($7::text IS NULL OR t.jenis = $7)
           AND ($8::date IS NULL OR t.created_at >= ($8::date)::timestamp AT TIME ZONE 'Asia/Jakarta')
           AND ($9::date IS NULL OR t.created_at < ($9::date + 1)::timestamp AT TIME ZONE 'Asia/Jakarta')
+          -- a CS does not see another CS's transaction while it is still running (see bukanMilikCs)
+          AND ($11::uuid IS NULL OR t.status <> 'aktif' OR t.staff_id = $11)
         ORDER BY t.created_at DESC LIMIT 100`,
-      [cabang, cari, sebelum, status, f.status === 'tidak_berlaku', petugas, jenis, tgl(f.dari), tgl(f.sampai), cariHp],
+      [cabang, cari, sebelum, status, f.status === 'tidak_berlaku', petugas, jenis, tgl(f.dari), tgl(f.sampai), cariHp, s.role === 'cs' ? s.sid : null],
     );
     // Ringkasan: per item its name, fineness, price (as on the nota) and tray photo; LM bars for beli emas.
     const ringkasan = new Map(

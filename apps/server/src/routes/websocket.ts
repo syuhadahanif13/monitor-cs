@@ -13,7 +13,7 @@ export async function websocketRoutes(app: FastifyInstance) {
     const s = readStaffToken(token);
     const c = s && (await one('SELECT id FROM counters WHERE id = $1 AND branch_id = $2', [counter, s.branchId]));
     if (!c) return ws.close(4001, 'unauthorized');
-    await joinClient(c.id, ws, 'staff');
+    await joinClient(c.id, ws, 'staff', { staff: { sid: s.sid, role: s.role } });
   });
 
   app.get('/ws/display', { websocket: true }, async (ws, req) => {

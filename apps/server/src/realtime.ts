@@ -84,12 +84,29 @@ interface Client {
   cams: Set<CamRole> | null;
   /** Pictures as binary messages instead of base64 inside JSON (see frameBin). */
   biner: boolean;
+  /** Staff screen of a CS account: that CS sees only its own active transaction (see untukPenonton). */
+  csId: string | null;
 }
 
 /** What a screen asks for when it connects (query of /ws/display) and later in a {type: "lihat"} message. */
 export interface ClientOpts {
   cams?: CamRole[] | null;
   biner?: boolean;
+  /** Who opened this staff screen: a CS account sees only its own active transaction. */
+  staff?: { sid: string; role: string };
+}
+
+/**
+ * CS serve their own customers side by side; only the measuring devices are shared. So a CS screen never shows
+ * another CS's transaction that is still running: it gets tx null plus who is serving (dipakai) instead.
+ * Supervisors (Head Store, admin, checker) still see everything.
+ */
+function untukPenonton(c: Client, data: string, parsed: { v?: any }): string {
+  if (!c.csId || !data.startsWith('{"type":"tx"')) return data;
+  if (parsed.v === undefined) parsed.v = JSON.parse(data);
+  const tx = parsed.v.tx as Transaction | null;
+  if (!tx || tx.status !== 'aktif' || !tx.staff?.id || tx.staff.id === c.csId) return data;
+  return JSON.stringify({ type: 'tx', tx: null, dipakai: { nama: tx.staff.nama } });
 }
 
 const CAMS: CamRole[] = ['baki', 'timbangan', 'xrf', 'air'];
@@ -196,7 +213,8 @@ function send(ws: WebSocket, msg: unknown) {
 
 /** Deliver to the screens this process holds. */
 function localBroadcast(counterId: string, data: string, only?: Kind) {
-  for (const c of room(counterId).clients) if (!only || c.kind === only) send(c.ws, data);
+  const parsed: { v?: any } = {};
+  for (const c of room(counterId).clients) if (!only || c.kind === only) send(c.ws, untukPenonton(c, data, parsed));
 }
 
 /** Deliver to every screen of the counter, whichever process holds it (Redis backplane). */
@@ -410,7 +428,14 @@ export function setPreview(counterId: string, seconds: number) {
 
 export async function joinClient(counterId: string, ws: WebSocket, kind: Kind, opts: ClientOpts = {}) {
   const r = room(counterId);
-  const entry: Client = { ws, kind, sending: new Map(), cams: opts.cams ? new Set(opts.cams) : null, biner: !!opts.biner };
+  const entry: Client = {
+    ws,
+    kind,
+    sending: new Map(),
+    cams: opts.cams ? new Set(opts.cams) : null,
+    biner: !!opts.biner,
+    csId: kind === 'staff' && opts.staff?.role === 'cs' ? opts.staff.sid : null,
+  };
   r.clients.add(entry);
   ws.on('close', () => r.clients.delete(entry));
   // The customer tablet says which cameras it shows now: only those pictures are sent (a camera just added gets

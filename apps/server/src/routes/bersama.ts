@@ -108,9 +108,18 @@ export async function counterForStaff(s: StaffSession, counterId: string) {
   return c;
 }
 
+/**
+ * CS serve their own customers side by side (only the measuring devices are shared): a CS account cannot open or
+ * change another CS's transaction while it is still running. Supervisors (Head Store, admin, checker) can.
+ */
+export function bukanMilikCs(s: StaffSession, t: { status: string; staff_id: string }) {
+  return s.role === 'cs' && t.status === 'aktif' && t.staff_id !== s.sid;
+}
+
 export async function txForStaff(s: StaffSession, txId: string) {
   const t = await one('SELECT * FROM transactions WHERE id = $1 AND branch_id = $2', [txId, s.branchId]);
   if (!t) throw new HttpError(404, 'Transaksi tidak ditemukan');
+  if (bukanMilikCs(s, t)) throw new HttpError(403, 'Transaksi ini sedang dilayani CS lain');
   return t;
 }
 
@@ -124,11 +133,12 @@ export async function txForStaffLintas(s: StaffSession, txId: string) {
 
 export async function itemForStaff(s: StaffSession, itemId: string) {
   const it = await one(
-    `SELECT i.*, t.counter_id, t.status, t.step FROM items i JOIN transactions t ON t.id = i.tx_id
+    `SELECT i.*, t.counter_id, t.status, t.step, t.staff_id FROM items i JOIN transactions t ON t.id = i.tx_id
       WHERE i.id = $1 AND t.branch_id = $2`,
     [itemId, s.branchId],
   );
   if (!it) throw new HttpError(404, 'Item tidak ditemukan');
+  if (bukanMilikCs(s, it)) throw new HttpError(403, 'Transaksi ini sedang dilayani CS lain');
   if (it.status !== 'aktif') throw bad('Transaksi sudah tidak aktif');
   return it;
 }
