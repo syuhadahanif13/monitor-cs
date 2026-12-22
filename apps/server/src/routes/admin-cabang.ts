@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import crypto from 'node:crypto';
 import { audit, one, pool, q, urutCounter } from '../db.ts';
 import { hashPin, randomToken } from '../auth.ts';
-import { room } from '../realtime.ts';
+import { edgeOnline, room } from '../realtime.ts';
 import { crmSourceEnabled, crmStaffStatus, syncCrmStaff } from '../crmsource.ts';
 import { csDariKaryawan } from '../karyawancs.ts';
 import { HttpError, adminOf, bad, simpanGrup } from './bersama.ts';
@@ -39,7 +39,7 @@ export async function adminCabangRoutes(app: FastifyInstance) {
         displayToken: c.display_token,
         agentToken: c.agent_token,
         busy: !!c.active_tx_id,
-        agentOnline: !!room(c.id).agent || room(c.id).deviceCams.size > 0,
+        agentOnline: edgeOnline(c.id) || room(c.id).deviceCams.size > 0,
       })),
       staff,
     };

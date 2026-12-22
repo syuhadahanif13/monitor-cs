@@ -1,7 +1,7 @@
 // Panel edge (/edge): status dan pengaturan edge Orange Pi.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { audit, one, q, urutCounter } from '../db.ts';
-import { room, sendToAgent, setPreview } from '../realtime.ts';
+import { edgeOnline, room, sendToAgent, setPreview } from '../realtime.ts';
 import { HttpError, adminOf, bad, isAdmin, reconnectEdges, staffOf } from './bersama.ts';
 
 export async function edgeRoutes(app: FastifyInstance) {
@@ -40,7 +40,7 @@ export async function edgeRoutes(app: FastifyInstance) {
           nama: c.nama,
           agentToken: admin ? c.agent_token : null,
           melayani: !!c.active_tx_id,
-          online: !!r.agent,
+          online: edgeOnline(c.id),
           browserCams: r.deviceCams.size,
           // Linux edge ≥ 1.1 reports its status; the Android edge and older versions only show online/offline.
           edge: r.edgeStatus && Date.now() - r.edgeAt < 30_000 ? r.edgeStatus : null,

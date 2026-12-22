@@ -5,7 +5,7 @@ import { waEnabled } from '../wa.ts';
 import { audit, one, q, urutCounter } from '../db.ts';
 import { checkPin, loginFailed, loginOk, hashPin, issueStaffToken } from '../auth.ts';
 import { saveFile, fileUrl } from '../storage.ts';
-import { publishTx, room } from '../realtime.ts';
+import { edgeOnline, publishTx, room } from '../realtime.ts';
 import { notaDitandatangani } from '../meterai.ts';
 import { env } from '../env.ts';
 import { branchTable, hargaApiEnabled, hargaStatus } from '../harga.ts';
@@ -182,7 +182,7 @@ export async function authRoutes(app: FastifyInstance) {
         activeTxId: c.active_tx_id,
         scaleRoi: c.scale_roi,
         airRoi: c.air_roi,
-        agentOnline: !!room(c.id).agent || room(c.id).deviceCams.size > 0,
+        agentOnline: edgeOnline(c.id) || room(c.id).deviceCams.size > 0,
       })),
       scaleOcr: env.aiEnabled,
       waGateway: waEnabled(),

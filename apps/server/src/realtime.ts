@@ -226,6 +226,8 @@ function toAgent(r: Room, msg: any) {
   send(ws, msg);
 }
 const sharedActive = (ws: WebSocket) => [...rooms.values()].some((x) => x.agent === ws && x.activeOn);
+/** Counters a shared edge serves on this process. */
+const sharedRooms = (ws: WebSocket) => [...rooms].filter(([, x]) => x.agent === ws).map(([id]) => id);
 
 /** Retire the room's local edge for a newer one: a shared edge only leaves this counter, any other socket is closed. */
 function retireAgent(r: Room) {
@@ -243,6 +245,8 @@ function agentCommand(counterId: string, msg: unknown, agentOnly = false) {
 }
 
 const agentPresent = (r: Room) => !!r.agent || r.remoteAgentUntil > Date.now();
+/** The counter's edge is connected, on this process or another one (for status pages). */
+export const edgeOnline = (counterId: string) => agentPresent(room(counterId));
 
 // Presence heartbeat: the process holding an edge or browser camera says so every 10 s;
 // the others treat it as present for 25 s, so a dead process stops claiming it by itself.
@@ -263,10 +267,14 @@ onBackplane((ev) => {
       localBroadcast(counterId, String(ev.data), ev.only ?? undefined);
       break;
     case 'frame': {
+      // A shared Head Store edge sends one picture for all the counters it serves.
       const f = new Frame(String(ev.data), Number(ev.at) || Date.now());
-      r.frames.set(ev.cam, f);
       const text = frameText(ev.cam, f);
-      for (const c of r.clients) sendFrame(r, c, ev.cam, text);
+      for (const id of Array.isArray(ev.counterIds) ? ev.counterIds.map(String) : [counterId]) {
+        const x = room(id);
+        x.frames.set(ev.cam, f);
+        for (const c of x.clients) sendFrame(x, c, ev.cam, text);
+      }
       break;
     }
     case 'agent_cmd':
@@ -640,7 +648,13 @@ export function joinAgent(counterId: string, ws: WebSocket, shared = false): boo
       broadcast(counterId, { type: 'scale_live', reading: deviceScaleReading(r) });
       return;
     }
-    onFrameMessage(counterId, raw);
+    // A shared edge's picture is handled once (by its first counter) for all its counters: one copy over Redis, not one per counter.
+    if (sharedAgents.has(ws)) {
+      const ids = sharedRooms(ws);
+      if (ids[0] === counterId) onFrameMessage(ids, raw);
+      return;
+    }
+    onFrameMessage([counterId], raw);
   };
   const onClose = () => {
     if (r.agent === ws) {
@@ -677,7 +691,7 @@ export function joinDeviceCam(counterId: string, ws: WebSocket) {
   publish({ t: 'devicecam_presence', counterId });
   broadcast(counterId, { type: 'agent', online: true });
   void publishTx(counterId);
-  ws.on('message', (raw) => onFrameMessage(counterId, raw));
+  ws.on('message', (raw) => onFrameMessage([counterId], raw));
   ws.on('close', () => {
     r.deviceCams.delete(ws);
     broadcast(counterId, { type: 'agent', online: camsOnline(r) });
@@ -734,18 +748,23 @@ export function sendToAgent(counterId: string, msg: unknown): boolean {
   return true;
 }
 
-function onFrameMessage(counterId: string, raw: unknown) {
+/** A camera picture from an edge or browser camera, for every counter it serves (a Head Store edge serves several). */
+function onFrameMessage(counterIds: string[], raw: unknown) {
+  if (!counterIds.length) return;
   const msg = parse(raw);
   if (!msg) return;
   if (msg.type === 'frame' && ['baki', 'timbangan', 'xrf', 'air'].includes(msg.cam) && typeof msg.data === 'string') {
-    const r = room(counterId);
     const f = new Frame(msg.data);
-    r.frames.set(msg.cam, f);
-    // Other processes need the picture too: their screens, and latestFrame() for AI/photo proof.
-    publishFrame({ t: 'frame', counterId, cam: msg.cam, data: msg.data, at: f.at });
-    if (!r.clients.size) return;
-    const text = frameText(msg.cam, f);
-    for (const c of r.clients) sendFrame(r, c, msg.cam, text);
+    // Other processes need the picture too: their screens, and latestFrame() for AI/photo proof. One message for all counters.
+    publishFrame({ t: 'frame', counterId: counterIds[0], counterIds: counterIds.length > 1 ? counterIds : undefined, cam: msg.cam, data: msg.data, at: f.at });
+    let text: string | undefined;
+    for (const id of counterIds) {
+      const r = room(id);
+      r.frames.set(msg.cam, f);
+      if (!r.clients.size) continue;
+      text ??= frameText(msg.cam, f);
+      for (const c of r.clients) sendFrame(r, c, msg.cam, text);
+    }
   }
 }
 

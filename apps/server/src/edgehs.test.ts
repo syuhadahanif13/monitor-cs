@@ -117,6 +117,11 @@ test('edge akun Head Store: satu counter untuk semua CS cabang', { skip: TEST_DA
   assert.equal(aktif(), true);
   sendTx(k1, null);
   assert.equal(aktif(), false);
+  // one camera picture reaches every counter the shared edge serves
+  hsWs.emit('message', Buffer.from(JSON.stringify({ type: 'frame', cam: 'baki', data: 'QUJD' })));
+  const f1 = room(k1).frames.get('baki');
+  assert.ok(f1);
+  for (const k of besar.counters) assert.equal(room(k).frames.get('baki'), f1, 'gambar yang sama di semua counter');
   // a counter with an edge of its own takes only that counter back; the shared edge stays everywhere else
   sendTx(k3, { id: 'y', status: 'aktif', documents: [], customer: { nik: '' } } as any);
   const own = sock();
