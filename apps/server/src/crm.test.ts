@@ -65,7 +65,7 @@ test('API CRM: ID CRM, nilai jual/beli terpisah, tanpa demo', { skip: TEST_DATAB
   assert.deepEqual([satu.crm_outlet_id, satu.city, satu.phone], [outlet, 'BANDUNG', '022123']);
   assert.equal(daftar.find((r: any) => r.id === lain.id).crm_outlet_id, null);
   assert.deepEqual((await get('/me', kunciCabang)).body.scope.branch, cabang);
-  assert.equal((await get('/me')).body.api_version, '1.11.0');
+  assert.equal((await get('/me')).body.api_version, '1.12.0');
 
   const p = (await get(`/customers/${nyata}?include=visits`)).body.data;
   assert.deepEqual(p.last_branch, cabang);

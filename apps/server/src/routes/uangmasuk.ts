@@ -25,7 +25,7 @@ export async function uangMasukRoutes(app: FastifyInstance) {
     const demo = f.demo === '1';
     const cari = f.q?.trim() || null;
     const rows = await q(
-      `SELECT t.id, t.no, t.total, t.pembayaran, t.demo, t.status, t.paid_proof_path, t.masuk_diajukan_at, t.masuk_diajukan_nama,
+      `SELECT t.id, t.no, t.total, t.pembayaran, t.demo, t.status, t.paid_proof_path, t.paid_proof2_path, t.masuk_diajukan_at, t.masuk_diajukan_nama,
               t.masuk_verif_at, t.masuk_verif_nama, t.hs_validated_nama, t.hs_validated_at, t.masuk_ditolak_at, t.masuk_ditolak_nama, t.masuk_ditolak_alasan,
               t.customer->>'nama' AS nama, t.customer->>'hp' AS hp, b.nama AS branch, c.nama AS counter,
               (SELECT count(*)::int FROM beli_items x WHERE x.tx_id = t.id) AS n_keping
@@ -46,7 +46,14 @@ export async function uangMasukRoutes(app: FastifyInstance) {
     return {
       menunggu: n.menunggu,
       demoMenunggu: n.demo,
-      rows: rows.map(({ paid_proof_path, ...r }) => ({ ...r, total: Number(r.total), buktiUrl: fileUrl(paid_proof_path), notaUrl: notaUrlOf(r.id, r.status) })),
+      rows: rows.map(({ paid_proof_path, paid_proof2_path, ...r }) => ({
+        ...r,
+        total: Number(r.total),
+        buktiUrl: fileUrl(paid_proof_path),
+        // split payment: photo of the cash part (buktiUrl is then the transfer proof)
+        bukti2Url: fileUrl(paid_proof2_path),
+        notaUrl: notaUrlOf(r.id, r.status),
+      })),
     };
   });
 
@@ -82,7 +89,7 @@ export async function uangMasukRoutes(app: FastifyInstance) {
     const alasan = String((req.body as { alasan?: string })?.alasan ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
     if (alasan.length < 3) throw bad('Tulis alasannya, mis. "transfer belum ada di mutasi rekening"');
     const r = await q(
-      `UPDATE transactions SET masuk_diajukan_at = NULL, masuk_diajukan_by = NULL, masuk_diajukan_nama = NULL, paid_proof_path = NULL,
+      `UPDATE transactions SET masuk_diajukan_at = NULL, masuk_diajukan_by = NULL, masuk_diajukan_nama = NULL, paid_proof_path = NULL, paid_proof2_path = NULL,
               pembayaran = CASE WHEN pembayaran ? 'metode' THEN jsonb_build_object('metode', pembayaran->'metode') ELSE pembayaran END,
               hs_validated_at = NULL, hs_validated_by = NULL, hs_validated_nama = NULL, hs_catatan = NULL,
               masuk_ditolak_at = now(), masuk_ditolak_nama = $2, masuk_ditolak_alasan = $3

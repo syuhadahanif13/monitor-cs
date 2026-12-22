@@ -124,8 +124,26 @@ export interface Pembatalan {
 export const teksPembatalan = (b: Pick<Pembatalan, 'kode' | 'alasan' | 'catatan'> | null | undefined) =>
   !b ? null : [b.kode === ALASAN_LAINNYA && b.catatan ? null : b.alasan, b.catatan].filter(Boolean).join(' — ') || null;
 
-export type MetodeBayar = 'tunai' | 'transfer';
-export const METODE_BAYAR_LABEL: Record<MetodeBayar, string> = { tunai: 'Tunai', transfer: 'Transfer bank' };
+/** Beli: how the buyer pays. campuran = split: part cash at the counter, the rest by transfer. */
+export type MetodeBayar = 'tunai' | 'transfer' | 'campuran';
+export const METODE_BAYAR_LABEL: Record<MetodeBayar, string> = { tunai: 'Tunai', transfer: 'Transfer bank', campuran: 'Transfer + tunai' };
+export const isMetodeBayar = (m: unknown): m is MetodeBayar => m === 'tunai' || m === 'transfer' || m === 'campuran';
+/** Pembayaran beli: cash at the counter and/or transfer. campuran stores the cash part; the transfer is the rest. */
+export interface PembayaranBeli {
+  metode: MetodeBayar;
+  /** Cash physically handed over (for the change), at least the cash part. */
+  diterima?: number | null;
+  /** campuran: cash part of the total. */
+  tunai?: number | null;
+  /** campuran: transfer part of the total (total − tunai). */
+  transfer?: number | null;
+}
+/** How much of `total` is cash and how much transfer (split payment, or all of it one way). */
+export function rincianBayar(p: PembayaranBeli | null | undefined, total: number): { tunai: number; transfer: number } {
+  if (p?.metode === 'tunai') return { tunai: total, transfer: 0 };
+  if (p?.metode === 'campuran' && p.tunai != null) return { tunai: p.tunai, transfer: p.transfer ?? total - p.tunai };
+  return { tunai: 0, transfer: total };
+}
 /** Ulasan Google Maps: belum diminta → link diminta/dikirim → sudah mengulas (dikonfirmasi petugas). */
 export type GoogleReview = 'belum' | 'diminta' | 'sudah';
 export const GOOGLE_REVIEW_LABEL: Record<GoogleReview, string> = { belum: 'Belum diminta', diminta: 'Sudah diminta', sudah: 'Sudah mengulas' };
@@ -481,7 +499,7 @@ export interface Transaction {
   /** Beli: sell-price list frozen when the transaction started. */
   hargaJual: HargaJual | null;
   /** Beli: how the customer pays (chosen when signing; CS records the actual payment). */
-  pembayaran: { metode: MetodeBayar; diterima?: number | null } | null;
+  pembayaran: PembayaranBeli | null;
   /**
    * Beli: Finance verifies that the buyer's money came in before the bars are handed over. diajukan = CS recorded the
    * payment (waiting for Finance while status is still menunggu_pembayaran); verif = Finance confirmed (status dibayar);
@@ -909,7 +927,9 @@ export function pernyataanPersetujuan(kepemilikanNo: string | null, metode: Meto
 export function pernyataanPembelian(metode: MetodeBayar): string[] {
   return [
     'Saya membeli logam mulia dari Raja Emas sebagaimana tercantum dalam surat ini, dengan nomor seri dan harga yang telah saya periksa dan setujui.',
-    `Saya akan membayar harga total di atas secara ${metode === 'tunai' ? 'tunai di gerai' : 'transfer ke rekening resmi Raja Emas'}; logam mulia diserahkan setelah pembayaran diterima.`,
+    `Saya akan membayar harga total di atas secara ${
+      metode === 'tunai' ? 'tunai di gerai' : metode === 'campuran' ? 'sebagian tunai di gerai dan sisanya transfer ke rekening resmi Raja Emas' : 'transfer ke rekening resmi Raja Emas'
+    }; logam mulia diserahkan setelah pembayaran diterima.`,
     'Dana yang saya gunakan berasal dari sumber yang sah dan bukan hasil tindak pidana.',
     'Saya menyetujui data identitas, foto, dan rekaman transaksi disimpan Raja Emas untuk keperluan administrasi dan hukum.',
     'Surat ini saya tandatangani secara elektronik atas kehendak sendiri, dalam keadaan sadar dan tanpa paksaan.',

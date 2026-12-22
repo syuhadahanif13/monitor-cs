@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { DOC_SHORT, laporanPdfUrl, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rupiah, teksSni, terbilang, titikTampil, totalTx, jumlahSplit, type Ownership, type Transaction, identitas } from '@rajaemas/shared';
+import { DOC_SHORT, laporanPdfUrl, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rincianBayar, rupiah, teksSni, terbilang, titikTampil, totalTx, jumlahSplit, type Ownership, type Transaction, identitas } from '@rajaemas/shared';
 import { api, fmtDate } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
 import { COMPANY } from '../../config';
@@ -297,6 +297,8 @@ function NotaJual({ tx }: { tx: NotaTx }) {
 function NotaBeli({ tx }: { tx: Transaction }) {
   const total = totalTx(tx, 'final');
   const m = tx.pembayaran?.metode;
+  const rinci = rincianBayar(tx.pembayaran, total);
+  const kembalian = tx.pembayaran?.diterima && rinci.tunai > 0 && tx.pembayaran.diterima > rinci.tunai ? tx.pembayaran.diterima - rinci.tunai : 0;
   return (
     <>
       <PrintBar />
@@ -378,7 +380,9 @@ function NotaBeli({ tx }: { tx: Transaction }) {
         <RekeningBeli rekening={tx.rekeningBeli} judul="Rekening perusahaan untuk pembayaran transfer" />
         <p style={{ fontSize: 14 }}>
           {tx.paidAt
-            ? `Pembayaran ${m ? METODE_BAYAR_LABEL[m].toLowerCase() : ''} diterima ${new Date(tx.paidAt).toLocaleString('id-ID')}${tx.pembayaran?.diterima && tx.pembayaran.diterima > total ? ` (uang diterima ${rupiah(tx.pembayaran.diterima)}, kembalian ${rupiah(tx.pembayaran.diterima - total)})` : ''}.`
+            ? `Pembayaran ${m ? METODE_BAYAR_LABEL[m].toLowerCase() : ''} diterima ${new Date(tx.paidAt).toLocaleString('id-ID')}${
+                m === 'campuran' && tx.pembayaran?.tunai != null ? ` (tunai ${rupiah(rinci.tunai)}, transfer ${rupiah(rinci.transfer)})` : ''
+              }${kembalian ? ` (uang tunai diterima ${rupiah(tx.pembayaran!.diterima!)}, kembalian ${rupiah(kembalian)})` : ''}.`
             : 'Pembayaran belum diterima — dokumen ini bukan bukti pembayaran.'}
           {tx.status === 'lunas' && tx.receivedAt
             ? ` Pembeli telah menerima logam mulia dengan nomor seri di atas dan menandatangani serah terima pada ${new Date(tx.receivedAt).toLocaleString('id-ID')}.`

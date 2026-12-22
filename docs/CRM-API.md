@@ -72,7 +72,7 @@ curl -s https://monitor-cs.rajaemas.cloud/api/crm/v1/me \
 {
   "key": { "id": "2f89efd3-…", "name": "CRM — Tim Marketing" },
   "scope": { "branch": null, "all_branches": true },
-  "api_version": "1.11.0",
+  "api_version": "1.12.0",
   "server_time": "2026-11-27T16:58:08.154Z",
   "rate_limit_per_minute": 300
 }
@@ -628,7 +628,7 @@ Contoh satu kunjungan (dipotong pada item kedua):
     "nota_total": 27461020
   },
   "payout": { "bank": "BCA", "account_last4": "7890", "account_holder": "SITI RAHAYU" },
-  "payment": { "method": "transfer", "cash_received": null, "paid_by": "FINANCE 1" },
+  "payment": { "method": "transfer", "cash_received": null, "cash_amount": null, "transfer_amount": null, "paid_by": "FINANCE 1" },
   "purchased_bars": [],
   "rating": 5,
   "rating_comment": "Pelayanan cepat",
@@ -992,8 +992,10 @@ Setiap transaksi jual menghasilkan dua dokumen yang ditandatangani pelanggan di 
 | `identity_check.result` | `verified` = cocok dengan data kependudukan. `override` = tidak dicocokkan, alasannya di `override_reason`: pelanggan memakai SIM atau paspor, layanan verifikasi sedang tidak tersedia, atau akun demo. |
 | `identity_check.reused_from_previous_visit` | `true` = pelanggan sudah terverifikasi di kunjungan sebelumnya, sehingga tidak diverifikasi ulang |
 | `payout` | Bank tujuan transfer. Nomor rekening **hanya 4 digit terakhir** (`account_last4`), untuk keamanan. `null` bila penjual dibayar tunai. |
-| `payment.method` | `transfer` atau `tunai` (jual: cara penjual menerima uang; beli: cara pelanggan membayar) |
-| `payment.cash_received` | Beli tunai: uang yang diterima (untuk kembalian), bila dicatat |
+| `payment.method` | `transfer` atau `tunai` (jual: cara penjual menerima uang; beli: cara pelanggan membayar); beli juga `campuran` = sebagian tunai, sisanya transfer |
+| `payment.cash_received` | Beli tunai / campuran: uang tunai yang diterima (untuk kembalian), bila dicatat |
+| `payment.cash_amount` | Beli `campuran`: bagian total yang dibayar tunai. `null` untuk metode lain |
+| `payment.transfer_amount` | Beli `campuran`: bagian total yang dibayar transfer (`cash_amount + transfer_amount` = total). `null` untuk metode lain |
 | `payment.paid_by` | Petugas yang mencatat pembayaran: akun finance pusat yang mentransfer, atau CS untuk tunai / pembelian. `null` sebelum dibayar |
 
 ### 7.7 Tautan
@@ -1169,6 +1171,7 @@ Belum ada. Tarik berkala dengan `updated_since`. Bila dibutuhkan, hubungi tim Ra
 
 | Versi | Tanggal | Perubahan |
 |---|---|---|
+| 1.12.0 | 2026-12-22 | Beli dengan pembayaran terpisah: `payment.method` bisa `campuran` (sebagian tunai, sisanya transfer), dengan `payment.cash_amount` dan `payment.transfer_amount` |
 | 1.11.0 | 2026-12-15 | `GET /ionbit-visits`: kunjungan nasabah tercatat di CRM IONBIT (per nasabah, outlet, tanggal, beserta transaksi IONBIT-nya), ditarik Monitoring CS dari IONBIT, sinkron bertahap |
 | 1.10.0 | 2026-12-13 | `GET /queue-calls`: data antrian per panggilan tiket (cabang, counter, waktu panggil/mulai/dilayani, status, petugas, kunjungan yang melayani, pelanggan) |
 | 1.9.0 | 2026-12-13 | `GET /google-reviews`: status ulasan Google Maps per pelanggan (cabang, waktu, foto bukti, filter `reviewed`). `google_review.proof_url` di `/visits`. `review.google_reviewed` di `/customers` ikut menghitung pengulas yang dikenal dari CRM IONBIT |

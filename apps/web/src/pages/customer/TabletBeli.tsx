@@ -2,7 +2,7 @@
 // live while CS records the bars, the customer picks how to pay and signs the purchase agreement, waits for
 // CS to confirm the payment, then ticks every bar received and signs the handover.
 import { useState, type ReactNode } from 'react';
-import { gramasi, pernyataanPembelian, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type Transaction } from '@rajaemas/shared';
+import { METODE_BAYAR_LABEL, gramasi, pernyataanPembelian, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type Transaction } from '@rajaemas/shared';
 import { BatasTunai, Timeline } from '../../components/customer';
 import TidakJadi from '../../components/TidakJadi';
 import { Baris, Centang } from './TabletKit';
@@ -113,6 +113,9 @@ export function BeliApproval({ tx, post, SignaturePad }: { tx: Transaction; post
             <button type="button" className={metode === 'tunai' ? 'on' : ''} onClick={() => setMetode('tunai')}>
               <span className="ms" aria-hidden>payments</span> Tunai
             </button>
+            <button type="button" className={metode === 'campuran' ? 'on' : ''} onClick={() => setMetode('campuran')}>
+              <span className="ms" aria-hidden>call_split</span> Transfer + tunai
+            </button>
           </div>
           {metode && (
             <p className="tb-info">
@@ -120,11 +123,13 @@ export function BeliApproval({ tx, post, SignaturePad }: { tx: Transaction; post
               <span>
                 {metode === 'transfer'
                   ? 'Transfer ke rekening resmi Raja Emas yang ditunjukkan petugas. Logam mulia diserahkan setelah dana diterima.'
-                  : 'Bayar tunai kepada petugas di counter ini.'}
+                  : metode === 'campuran'
+                    ? 'Bayar sebagian tunai kepada petugas, sisanya transfer ke rekening resmi Raja Emas. Petugas mencatat jumlah masing-masing.'
+                    : 'Bayar tunai kepada petugas di counter ini.'}
               </span>
             </p>
           )}
-          <BatasTunai total={total} tunai={metode === 'tunai'} />
+          <BatasTunai total={total} tunai={metode === 'tunai'} beli />
           <hr />
           <div className="sapa-isian">
             <label>Tanda tangan Anda</label>
@@ -154,6 +159,8 @@ export function BeliApproval({ tx, post, SignaturePad }: { tx: Transaction; post
 /** Step "pembayaran": waiting for CS to record the payment, then for Finance to confirm the money came in. */
 export function BeliPayment({ tx, rating }: { tx: Transaction; rating: ReactNode }) {
   const m = tx.pembayaran?.metode ?? 'tunai';
+  const total = totalTx(tx, 'final');
+  const rinci = rincianBayar(tx.pembayaran, total);
   return (
     <>
       <h1 className="tb-judul">Konfirmasi pembayaran</h1>
@@ -166,11 +173,17 @@ export function BeliPayment({ tx, rating }: { tx: Transaction; rating: ReactNode
           </div>
           <Baris
             rows={[
-              ['Metode pembayaran', m === 'tunai' ? 'Tunai' : 'Transfer bank'],
+              ['Metode pembayaran', METODE_BAYAR_LABEL[m]],
+              ...(m === 'campuran' && tx.pembayaran?.tunai != null
+                ? ([
+                    ['Tunai', rupiah(rinci.tunai)],
+                    ['Transfer', rupiah(rinci.transfer)],
+                  ] as [string, string][])
+                : []),
               ['Penerima', `${tx.staff.nama}, ${tx.counter.nama}`],
             ]}
           />
-          {m === 'transfer' && <RekeningBeli rekening={tx.rekeningBeli} judul="Transfer ke rekening" />}
+          {m !== 'tunai' && <RekeningBeli rekening={tx.rekeningBeli} judul="Transfer ke rekening" />}
           <div className="tb-menunggu">
             <span className="tb-putar kecil" aria-hidden />
             {tx.masuk?.diajukanAt ? (
@@ -181,7 +194,13 @@ export function BeliPayment({ tx, rating }: { tx: Transaction; rating: ReactNode
             ) : (
               <div>
                 <b>Menunggu konfirmasi petugas</b>
-                <span>{m === 'tunai' ? 'Petugas menghitung uang dan mencatat pembayaran Anda.' : 'Tunjukkan bukti transfer kepada petugas. Petugas sedang mengecek pembayaran Anda.'}</span>
+                <span>
+                  {m === 'tunai'
+                    ? 'Petugas menghitung uang dan mencatat pembayaran Anda.'
+                    : m === 'campuran'
+                      ? 'Serahkan bagian tunai kepada petugas dan tunjukkan bukti transfer sisanya. Petugas sedang mencatat pembayaran Anda.'
+                      : 'Tunjukkan bukti transfer kepada petugas. Petugas sedang mengecek pembayaran Anda.'}
+                </span>
               </div>
             )}
           </div>
@@ -200,7 +219,8 @@ export function BeliReceipt({ tx, post, SignaturePad, rating }: { tx: Transactio
   const [busy, setBusy] = useState(false);
   const semua = tx.beli.length > 0 && tx.beli.every((b) => diterima.has(b.id));
   const total = totalTx(tx, 'final');
-  const kembali = tx.pembayaran?.diterima && tx.pembayaran.diterima > total ? tx.pembayaran.diterima - total : 0;
+  const rinci = rincianBayar(tx.pembayaran, total);
+  const kembali = tx.pembayaran?.diterima && tx.pembayaran.diterima > rinci.tunai && rinci.tunai > 0 ? tx.pembayaran.diterima - rinci.tunai : 0;
   return (
     <>
       <h1 className="tb-judul">Tanda terima emas</h1>
@@ -232,7 +252,10 @@ export function BeliReceipt({ tx, post, SignaturePad, rating }: { tx: Transactio
               ))}
             </ul>
             <p className="tb-catatan">
-              Pembayaran {tx.pembayaran?.metode === 'transfer' ? 'transfer' : 'tunai'} {rupiah(total)} sudah diterima{kembali ? ` · kembalian ${rupiah(kembali)}` : ''}.
+              {tx.pembayaran?.metode === 'campuran'
+                ? `Pembayaran ${rupiah(total)} sudah diterima: tunai ${rupiah(rinci.tunai)} dan transfer ${rupiah(rinci.transfer)}`
+                : `Pembayaran ${tx.pembayaran?.metode === 'transfer' ? 'transfer' : 'tunai'} ${rupiah(total)} sudah diterima`}
+              {kembali ? ` · kembalian ${rupiah(kembali)}` : ''}.
             </p>
           </section>
           {rating}

@@ -166,7 +166,7 @@ export async function headStoreRoutes(app: FastifyInstance) {
       await audit(t.id, `${s.nama} (Head Store)`, 'hs.tarik', { alasan, beli: true });
     } else {
       const r = await q(
-        `UPDATE transactions SET masuk_diajukan_at = NULL, masuk_diajukan_by = NULL, masuk_diajukan_nama = NULL, paid_proof_path = NULL,
+        `UPDATE transactions SET masuk_diajukan_at = NULL, masuk_diajukan_by = NULL, masuk_diajukan_nama = NULL, paid_proof_path = NULL, paid_proof2_path = NULL,
                 pembayaran = CASE WHEN pembayaran ? 'metode' THEN jsonb_build_object('metode', pembayaran->'metode') ELSE pembayaran END,
                 hs_validated_at = NULL, hs_validated_by = NULL, hs_validated_nama = NULL, hs_catatan = NULL,
                 masuk_ditolak_at = now(), masuk_ditolak_nama = $2, masuk_ditolak_alasan = $3

@@ -5,6 +5,8 @@ import {
   kadarAcuan,
   labelAcuan,
   type MetodeBayar,
+  type PembayaranBeli,
+  isMetodeBayar,
   GOOGLE_REVIEW_LABEL,
   JENIS_TX_PILIHAN,
   type GoogleReview,
@@ -867,30 +869,47 @@ export async function transaksiRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const t = await txForStaff(s, id);
     if (t.status !== 'menunggu_pembayaran') throw bad('Transaksi belum siap dibayar');
-    const { bukti, metode, diterima } = (req.body ?? {}) as { bukti?: string; metode?: MetodeBayar; diterima?: number };
+    const { bukti, bukti2, metode, diterima, tunai } = (req.body ?? {}) as { bukti?: string; bukti2?: string; metode?: MetodeBayar; diterima?: number; tunai?: number };
     if (t.jenis === 'beli') {
-      // The customer pays Raja Emas: cash at the counter (photo of the cash received) or a transfer (proof); both
-      // required, so the Head Store and Finance see what came in.
-      if (metode !== 'tunai' && metode !== 'transfer') throw bad('Pilih metode pembayaran');
-      if (metode === 'transfer' && !bukti) throw bad('Unggah bukti transfer dari pembeli');
-      if (metode === 'tunai' && !bukti && !t.demo) throw bad('Foto uang tunai yang diterima dari pembeli');
+      // The customer pays Raja Emas: cash at the counter (photo of the cash received), a transfer (proof), or split:
+      // part cash, the rest by transfer (both). Required, so the Head Store and Finance see what came in.
+      if (!isMetodeBayar(metode)) throw bad('Pilih metode pembayaran');
       const total = Number(t.total);
-      let uang: number | null = null;
-      if (metode === 'tunai' && diterima != null && diterima !== ('' as any)) {
-        uang = Math.round(Number(diterima));
-        if (!Number.isFinite(uang) || uang < total) throw bad('Uang tunai yang diterima kurang dari total');
+      const campuran = metode === 'campuran';
+      // split: the cash part, the transfer is the rest (both more than zero)
+      let bagianTunai: number | null = null;
+      if (campuran) {
+        bagianTunai = Math.round(Number(tunai));
+        if (!Number.isFinite(bagianTunai) || bagianTunai <= 0) throw bad('Isi jumlah yang dibayar tunai');
+        if (bagianTunai >= total) throw bad('Jumlah tunai harus kurang dari total — sisanya dibayar transfer');
       }
-      const f = bukti ? decodeUpload(bukti, true) : null;
-      const p = f ? await saveFile('bukti', f.buf, f.ext) : null;
+      const harusTunai = metode === 'tunai' ? total : (bagianTunai ?? 0);
+      // the cash photo: bukti for tunai, bukti2 for split (bukti = the transfer proof)
+      const fotoTunai = metode === 'tunai' ? bukti : campuran ? bukti2 : undefined;
+      const buktiTransfer = metode === 'tunai' ? undefined : bukti;
+      if (metode !== 'tunai' && !buktiTransfer) throw bad('Unggah bukti transfer dari pembeli');
+      if (metode !== 'transfer' && !fotoTunai && !t.demo) throw bad('Foto uang tunai yang diterima dari pembeli');
+      let uang: number | null = null;
+      if (metode !== 'transfer' && diterima != null && diterima !== ('' as any)) {
+        uang = Math.round(Number(diterima));
+        if (!Number.isFinite(uang) || uang < harusTunai) throw bad(`Uang tunai yang diterima kurang dari ${campuran ? 'bagian tunai' : 'total'}`);
+      }
+      const simpan = async (d?: string) => {
+        const f = d ? decodeUpload(d, true) : null;
+        return f ? await saveFile('bukti', f.buf, f.ext) : null;
+      };
+      const p = await simpan(metode === 'tunai' ? fotoTunai : buktiTransfer);
+      const p2 = campuran ? await simpan(fotoTunai) : null;
+      const pembayaran: PembayaranBeli = campuran ? { metode, tunai: bagianTunai, transfer: total - bagianTunai!, diterima: uang } : { metode, diterima: uang };
       // Recorded, not yet paid: Finance verifies the money came in (transfer on the account, cash handed in) before the
       // bars are handed over. Recording again while Finance has not decided replaces the earlier record.
       const r = await q(
-        `UPDATE transactions SET paid_proof_path = $1, pembayaran = $2, masuk_diajukan_at = now(), masuk_diajukan_by = $4, masuk_diajukan_nama = $5
+        `UPDATE transactions SET paid_proof_path = $1, paid_proof2_path = $6, pembayaran = $2, masuk_diajukan_at = now(), masuk_diajukan_by = $4, masuk_diajukan_nama = $5
           WHERE id = $3 AND status = 'menunggu_pembayaran' RETURNING id`,
-        [p, JSON.stringify({ metode, diterima: uang }), id, s.sid, s.nama],
+        [p, JSON.stringify(pembayaran), id, s.sid, s.nama, p2],
       );
       if (!r.length) throw bad('Status transaksi sudah berubah — muat ulang halaman');
-      await audit(id, s.nama, 'tx.paid', { bukti: p, metode, total, diterima: uang, menungguFinance: true });
+      await audit(id, s.nama, 'tx.paid', { bukti: p, ...(p2 ? { bukti2: p2 } : {}), metode, total, ...(campuran ? { tunai: bagianTunai, transfer: total - bagianTunai! } : {}), diterima: uang, menungguFinance: true });
       await publishTx(t.counter_id);
       return { ok: true, menungguFinance: true };
     }

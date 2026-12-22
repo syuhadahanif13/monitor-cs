@@ -203,6 +203,43 @@ test('Beli brand lain + alasan tidak jadi sampai ke API CRM', { skip: TEST_DATAB
   assert.equal((await call(cs, 'POST', `/api/tx/${b}/cancel`, { alasanKode: 'dana_belum_cukup', catatan: 'kurang 2 juta' })).status, 200);
   assert.equal((await one('SELECT aktif FROM beli_items WHERE tx_id = $1', [b])).aktif, false);
 
+  // ---- beli: split payment — part cash at the counter, the rest by transfer ----
+  const sp = await mulai('beli', 'produk');
+  await add(sp, { jenis: 'LM ANTAM', berat: 10, harga: 25_000_000 });
+  tx = (await call(cs, 'GET', `/api/tx/${sp}`)).body;
+  assert.equal((await seri(0, `${SN}-3`)).status, 200);
+  await call(cs, 'POST', `/api/tx/${sp}/step`, { step: 'persetujuan' });
+  assert.equal((await display('approve', { setuju: true, metode: 'cicil', pernyataan: true, signature: ttd })).status, 400, 'metode tidak dikenal');
+  assert.equal((await display('approve', { setuju: true, metode: 'campuran', pernyataan: true, signature: ttd })).status, 200);
+  assert.deepEqual((await call(cs, 'GET', `/api/tx/${sp}`)).body.pembayaran, { metode: 'campuran' });
+  const bayar = (b: Record<string, unknown>) => call(cs, 'POST', `/api/tx/${sp}/paid`, { metode: 'campuran', ...b });
+  assert.match((await bayar({ bukti: ttd, bukti2: ttd })).body.error, /jumlah yang dibayar tunai/, 'bagian tunai wajib');
+  assert.match((await bayar({ tunai: 25_000_000, bukti: ttd, bukti2: ttd })).body.error, /kurang dari total/, 'tunai < total');
+  assert.match((await bayar({ tunai: 10_000_000, bukti2: ttd })).body.error, /bukti transfer/, 'bukti transfer wajib');
+  assert.match((await bayar({ tunai: 10_000_000, bukti: ttd })).body.error, /Foto uang tunai/, 'foto uang tunai wajib');
+  assert.match((await bayar({ tunai: 10_000_000, diterima: 9_000_000, bukti: ttd, bukti2: ttd })).body.error, /kurang dari bagian tunai/);
+  assert.equal((await bayar({ tunai: 10_000_000, diterima: 10_050_000, bukti: ttd, bukti2: ttd })).status, 200);
+  tx = (await call(cs, 'GET', `/api/tx/${sp}`)).body;
+  assert.deepEqual(tx.pembayaran, { metode: 'campuran', tunai: 10_000_000, transfer: 15_000_000, diterima: 10_050_000 });
+  assert.ok(tx.paidProofUrl && tx.paidProof2Url, 'bukti transfer dan foto uang tunai');
+  assert.equal((await call(hs, 'POST', `/api/headstore/tx/${sp}/validasi`, {})).status, 200);
+  const masukE = (await call(admin, 'GET', `/api/finance/masuk?q=UJI/${suffix}/`)).body.rows.find((r: any) => r.id === sp);
+  assert.ok(masukE?.buktiUrl && masukE.bukti2Url, 'Finance melihat kedua bukti');
+  // Finance: transfer not on the statement yet → back to the CS, both proofs and amounts dropped
+  assert.equal((await call(admin, 'POST', `/api/finance/masuk/${sp}/tolak`, { alasan: 'Transfer sisanya belum masuk' })).status, 200);
+  tx = (await call(cs, 'GET', `/api/tx/${sp}`)).body;
+  assert.deepEqual(tx.pembayaran, { metode: 'campuran' });
+  assert.equal(tx.paidProof2Url, null);
+  assert.equal((await bayar({ tunai: 10_000_000, bukti: ttd, bukti2: ttd })).status, 200, 'dicatat ulang');
+  assert.equal((await call(hs, 'POST', `/api/headstore/tx/${sp}/validasi`, {})).status, 200);
+  assert.equal((await call(admin, 'POST', `/api/finance/masuk/${sp}/verifikasi`)).status, 200);
+  assert.equal((await call(cs, 'GET', `/api/tx/${sp}`)).body.status, 'dibayar');
+  // bank reconciliation matches the transfer part only
+  const { JUMLAH_TRANSFER } = await import('./rekonsiliasi.ts');
+  assert.equal(Number((await one(`SELECT ${JUMLAH_TRANSFER} AS j FROM transactions t WHERE t.id = $1`, [sp])).j), 15_000_000);
+  assert.equal(Number((await one(`SELECT ${JUMLAH_TRANSFER} AS j FROM transactions t WHERE t.id = $1`, [a])).j), total, 'selain campuran: total');
+  assert.equal((await display('receipt', { konfirmasi: true, signature: ttd })).status, 200, 'serah terima campuran');
+
   // ---- jual: pelanggan menolak di tablet ----
   const c = await mulai('jual', 'persetujuan');
   assert.equal((await display('approve', { setuju: false })).status, 400, 'alasan wajib di tablet');
@@ -248,7 +285,13 @@ test('Beli brand lain + alasan tidak jadi sampai ke API CRM', { skip: TEST_DATAB
   const ids = (v: any[]) => v.map((x) => x.id).sort();
   const semua = await visits('');
   const v = (id: string) => semua.find((x) => x.id === id);
-  assert.equal(semua.length, 7);
+  assert.equal(semua.length, 8);
+  assert.deepEqual(
+    [v(sp).outcome, v(sp).payment.method, v(sp).payment.cash_amount, v(sp).payment.transfer_amount],
+    ['sold', 'campuran', 10_000_000, 15_000_000],
+    'CRM: pembayaran terpisah',
+  );
+  assert.deepEqual([v(a).payment.cash_amount, v(a).payment.transfer_amount], [null, null]);
   assert.deepEqual([v(a).deal, v(a).outcome, v(a).cancellation, v(a).totals.nota_total], [true, 'sold', null, total]);
   assert.deepEqual(v(a).purchased_bars[1], {
     no: 2, gold_type: 'LM Antam', sku: null, name: 'LM Antam 5 g', weight_g: 5, serial_number: SN, price: 12_500_000, price_per_gram: 2_500_000, price_source: 'manual',
@@ -263,11 +306,11 @@ test('Beli brand lain + alasan tidak jadi sampai ke API CRM', { skip: TEST_DATAB
   assert.deepEqual([v(e).cancellation.reason_code, v(e).cancel_reason, v(e).cancellation.by_name], ['lainnya', 'pelanggan pergi', 'CS LAMA']);
   assert.deepEqual([v(f).outcome, v(f).cancellation.reason_code], ['cancelled_by_customer', null]);
   assert.deepEqual([v(g).deal, v(g).is_demo], [null, true]);
-  assert.deepEqual(ids(await visits('&outcome=sold')), [a]);
+  assert.deepEqual(ids(await visits('&outcome=sold')), [a, sp].sort());
   assert.deepEqual(ids(await visits('&outcome=cancelled_by_customer,cancelled')), [b, c, d, e, f].sort());
   assert.deepEqual(ids(await visits('&type=beli&outcome=cancelled')), [b]);
   assert.deepEqual(ids(await visits('&reason_code=harga_tidak_cocok')), [c]);
-  assert.equal((await visits('&exclude_demo=true')).length, 6);
+  assert.equal((await visits('&exclude_demo=true')).length, 7);
   assert.equal((await call(key, 'GET', '/api/crm/v1/visits?outcome=toString')).status, 400);
 
   // ---- CRM: alasan terakhir per pelanggan ----

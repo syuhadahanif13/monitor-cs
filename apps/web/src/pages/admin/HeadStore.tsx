@@ -6,7 +6,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { finalPhase, identitas, jumlahSplit, rupiah, totalTx, type Transaction, type TxStatus } from '@rajaemas/shared';
+import { finalPhase, identitas, jumlahSplit, rincianBayar, rupiah, totalTx, type MetodeBayar, type Transaction, type TxStatus } from '@rajaemas/shared';
 import { api, getToken } from '../../api';
 import { ItemTable, RekeningBadge, TopBar, namaCabang, useJudul, useToast } from '../../components/ui';
 import BranchSwitch from '../../components/BranchSwitch';
@@ -33,7 +33,7 @@ interface Row {
   status: TxStatus;
   total: number;
   bank: Transaction['bank'];
-  pembayaran: { metode: 'tunai' | 'transfer' } | null;
+  pembayaran: { metode: MetodeBayar } | null;
   demo: boolean;
   created_at: string;
   signed_at: string | null;
@@ -147,7 +147,7 @@ export default function HeadStore() {
                     <span className="hsv-baris-bawah">
                       <Jenis beli={r.jenis === 'beli'} />
                       <span className="grow">
-                        {r.pembayaran?.metode === 'tunai' ? 'Tunai' : 'Transfer'} · {tgl(r.masuk_diajukan_at ?? r.signed_at ?? r.created_at)}
+                        {r.pembayaran?.metode === 'tunai' ? 'Tunai' : r.pembayaran?.metode === 'campuran' ? 'Transfer + tunai' : 'Transfer'} · {tgl(r.masuk_diajukan_at ?? r.signed_at ?? r.created_at)}
                       </span>
                       {r.revisi_ke && <span className="hsv-tag info">{r.revisi_ke === 'cs' ? 'Revisi di CS' : 'Perlu revisi'}</span>}
                       {r.demo && <span className="hsv-tag">Demo</span>}
@@ -189,6 +189,9 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
   const beli = tx.jenis === 'beli';
   const total = beli ? tx.beli.reduce((s, b) => s + b.harga, 0) : totalTx(tx, 'final');
   const tunai = tx.pembayaran?.metode === 'tunai';
+  // split payment (beli): part cash (photo = paidProof2Url), the rest by transfer (proof = paidProofUrl)
+  const campuran = beli && tx.pembayaran?.metode === 'campuran';
+  const rinci = rincianBayar(tx.pembayaran, total);
   const idn = identitas(tx.customer);
   const perlu = beli ? tx.status === 'menunggu_pembayaran' && !!tx.masuk?.diajukanAt && !tx.headStore : tx.status === 'menunggu_validasi';
   const revisiCs = !beli && perlu && tx.revisi?.ke === 'cs';
@@ -241,7 +244,8 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
   const docs: { label: string; url: string }[] = [
     ...tx.documents.map((d) => ({ label: d.kind === 'kepemilikan' ? 'Surat kepemilikan' : d.kind === 'persetujuan' ? 'Surat persetujuan (BAST)' : d.no, url: d.url })),
     ...(tx.notaUrl ? [{ label: 'Nota', url: tx.notaUrl }] : []),
-    ...(beli && tx.paidProofUrl ? [{ label: 'Bukti transfer', url: tx.paidProofUrl }] : []),
+    ...(beli && tx.paidProofUrl && !tunai ? [{ label: 'Bukti transfer', url: tx.paidProofUrl }] : []),
+    ...(campuran && tx.paidProof2Url ? [{ label: 'Foto uang tunai', url: tx.paidProof2Url }] : []),
     ...(beli
       ? []
       : tx.items.flatMap((it) => {
@@ -282,7 +286,19 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
                   )}
                 </>
               ) : (
-                (tx.rekeningBeli ?? []).map((r) => (
+                <>
+                {campuran && (
+                  <div>
+                    <div className="hsv-label">Tunai {rupiah(rinci.tunai)} + transfer {rupiah(rinci.transfer)}</div>
+                    <b>Tunai diterima CS</b>
+                    {tx.paidProof2Url && (
+                      <a className="hsv-foto-tunai" href={tx.paidProof2Url} target="_blank" rel="noreferrer" title="Buka foto uang tunai">
+                        <img src={tx.paidProof2Url} alt="Foto uang tunai dari CS" />
+                      </a>
+                    )}
+                  </div>
+                )}
+                {(tx.rekeningBeli ?? []).map((r) => (
                   <div key={r.norek}>
                     <div className="hsv-label">Transfer ke rekening {r.untuk === 'lm_rei' ? 'LM Raja Emas' : 'perusahaan'}</div>
                     <b>
@@ -293,7 +309,8 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
                       {(tx.rekeningBeli?.length ?? 0) > 1 ? ` · ${rupiah(r.jumlah)}` : ''}
                     </div>
                   </div>
-                ))
+                ))}
+                </>
               )
             ) : tx.bank && tx.bank2 && jumlahSplit(totalTx(tx, 'final'), tx.split) ? (
               ([tx.bank, tx.bank2] as const).map((b, i) => (
@@ -333,6 +350,7 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
           {!beli && tx.bank2?.validasi && (tx.bank2.validasi.status === 'cocok' ? <Cek ok>Rekening 2 cocok dengan KTP{tx.bank2.hubungan ? ' kedua' : ''}</Cek> : <Cek title={tx.bank2.validasi.alasan ?? ''}>Rekening 2 belum dicek</Cek>)}
           {tx.documents.some((d) => d.meterai?.status === 'selesai') && <Cek ok>Surat bermeterai</Cek>}
           {beli && (tx.paidProofUrl ? <Cek ok>{tunai ? 'Foto uang tunai diunggah CS' : 'Bukti transfer diunggah CS'}</Cek> : <Cek>{tunai ? 'Tanpa foto uang tunai' : 'Tanpa bukti transfer'}</Cek>)}
+          {campuran && (tx.paidProof2Url ? <Cek ok>Foto uang tunai diunggah CS</Cek> : <Cek>Tanpa foto uang tunai</Cek>)}
           {!beli && (tx.ttdCs ? <Cek ok>Nota ditandatangani CS</Cek> : !tx.demo && perlu && <Cek>CS belum tanda tangan</Cek>)}
         </div>
 

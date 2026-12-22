@@ -3,7 +3,7 @@
 // opens the handover on the customer tablet; "Belum masuk" sends the record back to the CS with a reason.
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { rupiah, METODE_BAYAR_LABEL, type MetodeBayar } from '@rajaemas/shared';
+import { rupiah, rincianBayar, METODE_BAYAR_LABEL, type PembayaranBeli } from '@rajaemas/shared';
 import { api, getToken } from '../../api';
 import { TopBar, useJudul, useToast } from '../../components/ui';
 import AdminLinks from './AdminLinks';
@@ -12,7 +12,7 @@ interface Baris {
   id: string;
   no: string;
   total: number;
-  pembayaran: { metode: MetodeBayar; diterima?: number | null } | null;
+  pembayaran: PembayaranBeli | null;
   demo: boolean;
   nama: string | null;
   hp: string | null;
@@ -24,6 +24,8 @@ interface Baris {
   masuk_verif_at: string | null;
   masuk_verif_nama: string | null;
   buktiUrl: string | null;
+  /** split payment: photo of the cash part */
+  bukti2Url?: string | null;
   notaUrl: string | null;
 }
 interface Data {
@@ -132,6 +134,8 @@ export default function UangMasuk() {
             {data.rows.map((r) => {
               const metode = r.pembayaran?.metode ?? 'tunai';
               const pdf = r.buktiUrl && /\.pdf(\?|$)/i.test(r.buktiUrl);
+              const rinci = rincianBayar(r.pembayaran, r.total);
+              const kembalian = r.pembayaran?.diterima && rinci.tunai > 0 && r.pembayaran.diterima > rinci.tunai ? r.pembayaran.diterima - rinci.tunai : 0;
               return (
                 <article key={r.id} className="card um-card">
                   <div className="um-bukti">
@@ -155,6 +159,11 @@ export default function UangMasuk() {
                         </span>
                         {metode === 'tunai' ? 'Tunai di counter' : 'Tanpa bukti transfer'}
                       </span>
+                    )}
+                    {metode === 'campuran' && r.bukti2Url && (
+                      <a href={r.bukti2Url} target="_blank" rel="noreferrer" title="Buka foto uang tunai">
+                        <img src={r.bukti2Url} alt={`Foto uang tunai ${r.no}`} />
+                      </a>
                     )}
                   </div>
                   <div className="um-isi">
@@ -186,11 +195,19 @@ export default function UangMasuk() {
                       <dd>
                         {r.masuk_diajukan_nama ?? '–'} · {jam(r.masuk_diajukan_at)}
                       </dd>
-                      {metode === 'tunai' && r.pembayaran?.diterima && r.pembayaran.diterima > r.total ? (
+                      {metode === 'campuran' && (
+                        <>
+                          <dt>Tunai</dt>
+                          <dd>{rupiah(rinci.tunai)}</dd>
+                          <dt>Transfer</dt>
+                          <dd>{rupiah(rinci.transfer)}</dd>
+                        </>
+                      )}
+                      {kembalian ? (
                         <>
                           <dt>Uang diterima</dt>
                           <dd>
-                            {rupiah(r.pembayaran.diterima)} · kembalian {rupiah(r.pembayaran.diterima - r.total)}
+                            {rupiah(r.pembayaran!.diterima!)} · kembalian {rupiah(kembalian)}
                           </dd>
                         </>
                       ) : null}
@@ -209,7 +226,7 @@ export default function UangMasuk() {
                             className="in"
                             rows={2}
                             autoFocus
-                            placeholder={metode === 'tunai' ? 'mis. uang tunai belum disetor ke kasir' : 'mis. transfer belum ada di mutasi rekening'}
+                            placeholder={metode === 'tunai' ? 'mis. uang tunai belum disetor ke kasir' : metode === 'campuran' ? 'mis. transfer sisanya belum ada di mutasi rekening' : 'mis. transfer belum ada di mutasi rekening'}
                             value={alasan}
                             onChange={(e) => setAlasan(e.target.value)}
                           />
@@ -232,7 +249,12 @@ export default function UangMasuk() {
                             className="btn"
                             disabled={busy === r.id}
                             onClick={() => {
-                              if (!confirm(`${r.no}: ${rupiah(r.total)} ${metode === 'tunai' ? 'tunai' : 'transfer'} sudah masuk? Logam mulia akan diserahkan ke pembeli.`)) return;
+                              if (
+                                !confirm(
+                                  `${r.no}: ${metode === 'campuran' ? `tunai ${rupiah(rinci.tunai)} dan transfer ${rupiah(rinci.transfer)}` : `${rupiah(r.total)} ${metode === 'tunai' ? 'tunai' : 'transfer'}`} sudah masuk? Logam mulia akan diserahkan ke pembeli.`,
+                                )
+                              )
+                                return;
                               void act(r.id, () => api(`/api/finance/masuk/${r.id}/verifikasi`, { body: {} }), `${r.no}: uang masuk — logam mulia siap diserahkan`);
                             }}
                           >

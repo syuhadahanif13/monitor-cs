@@ -3711,6 +3711,9 @@ button.chat-kartu { cursor: pointer; }
 .um-card { display: grid; grid-template-columns: 220px 1fr; gap: 20px; padding: 18px; }
 .um-bukti a, .um-bukti > .um-pdf { display: block; height: 100%; min-height: 160px; max-height: 260px; border-radius: var(--r-md); overflow: hidden; background: var(--c-surface-low); border: 1px solid var(--c-border); }
 .um-bukti img { width: 100%; height: 100%; max-height: 260px; object-fit: contain; display: block; }
+/* split payment: transfer proof and cash photo, one above the other */
+.um-bukti { display: flex; flex-direction: column; gap: 8px; }
+.um-bukti a + a { min-height: 120px; }
 .um-pdf { display: flex !important; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 100%; min-height: 160px; font-size: 13px; color: var(--c-text-2); text-decoration: none; }
 .um-pdf .ms { font-size: 34px; color: var(--c-primary); }
 .um-isi { display: flex; flex-direction: column; min-width: 0; }

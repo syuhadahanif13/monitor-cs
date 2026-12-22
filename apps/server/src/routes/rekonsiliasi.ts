@@ -4,7 +4,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { audit, one, q } from '../db.ts';
 import { HttpError, bad, staffOf } from './bersama.ts';
-import { FileMutasiError, bacaMutasi, cocokkanOtomatis, kunciMutasi, skor } from '../rekonsiliasi.ts';
+import { FileMutasiError, JUMLAH_TRANSFER, bacaMutasi, cocokkanOtomatis, kunciMutasi, skor } from '../rekonsiliasi.ts';
 
 const UUID = /^[0-9a-f-]{36}$/;
 const tglOk = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
@@ -21,7 +21,8 @@ export async function rekonsiliasiRoutes(app: FastifyInstance) {
     if (!m) throw new HttpError(404, 'Mutasi tidak ditemukan');
     return m;
   };
-  const TX = `t.id, t.no, t.jenis, t.total, t.paid_at, t.paid_by_nama, t.customer->>'nama' AS nama, t.bank, b.nama AS cabang`;
+  // A split payment (part cash) is on the bank statement with its transfer part only: that is the amount matched here.
+  const TX = `t.id, t.no, t.jenis, ${JUMLAH_TRANSFER} AS total, t.paid_at, t.paid_by_nama, t.customer->>'nama' AS nama, t.bank, b.nama AS cabang`;
 
   app.get('/api/finance/rekonsiliasi', async (req) => {
     await pusatOf(req);
@@ -34,7 +35,7 @@ export async function rekonsiliasiRoutes(app: FastifyInstance) {
     const where = `($1::text IS NULL OR m.rekening = $1) AND ($2::date IS NULL OR m.tanggal >= $2) AND ($3::date IS NULL OR m.tanggal <= $3)`;
     const rows = await q(
       `SELECT m.id, m.rekening, m.tanggal::text AS tanggal, m.keterangan, m.arah, m.jumlah, m.saldo, m.cocok_oleh, m.cocok_at, m.abaikan_alasan, m.abaikan_nama,
-              CASE WHEN t.id IS NULL THEN NULL ELSE json_build_object('id', t.id, 'no', t.no, 'jenis', t.jenis, 'total', t.total, 'paid_at', t.paid_at,
+              CASE WHEN t.id IS NULL THEN NULL ELSE json_build_object('id', t.id, 'no', t.no, 'jenis', t.jenis, 'total', ${JUMLAH_TRANSFER}, 'paid_at', t.paid_at,
                      'paid_by_nama', t.paid_by_nama, 'nama', t.customer->>'nama', 'bank', t.bank, 'cabang', b.nama) END AS tx
          FROM bank_mutasi m LEFT JOIN transactions t ON t.id = m.tx_id LEFT JOIN branches b ON b.id = t.branch_id
         WHERE ${where}
@@ -144,7 +145,7 @@ export async function rekonsiliasiRoutes(app: FastifyInstance) {
           AND t.jenis = $3 AND NOT EXISTS (SELECT 1 FROM bank_mutasi x WHERE x.tx_id = t.id)
           AND ($4::text IS NOT NULL OR (t.paid_at AT TIME ZONE 'Asia/Jakarta')::date BETWEEN $2::date - 14 AND $2::date + 14)
           AND ($4::text IS NULL OR t.no ILIKE '%' || $4 || '%' OR t.customer->>'nama' ILIKE '%' || $4 || '%')
-        ORDER BY (t.total = $1) DESC, abs(t.total - $1), t.paid_at DESC LIMIT 30`,
+        ORDER BY (${JUMLAH_TRANSFER} = $1) DESC, abs(${JUMLAH_TRANSFER} - $1), t.paid_at DESC LIMIT 30`,
       [m.jumlah, m.tanggal, m.arah === 'keluar' ? 'jual' : 'beli', cari],
     );
     return rows.map((r) => ({
@@ -159,7 +160,7 @@ export async function rekonsiliasiRoutes(app: FastifyInstance) {
     const s = await pusatOf(req);
     const m = await mutasiOf((req.params as { id: string }).id);
     const txId = String((req.body as { txId?: string })?.txId ?? '');
-    const t = UUID.test(txId) ? await one('SELECT id, no, jenis, total, paid_at, status, pembayaran FROM transactions WHERE id = $1', [txId]) : null;
+    const t = UUID.test(txId) ? await one(`SELECT t.id, t.no, t.jenis, ${JUMLAH_TRANSFER} AS total, t.paid_at, t.status, t.pembayaran FROM transactions t WHERE t.id = $1`, [txId]) : null;
     if (!t) throw bad('Transaksi tidak ditemukan');
     if (t.jenis !== (m.arah === 'keluar' ? 'jual' : 'beli')) throw bad(m.arah === 'keluar' ? 'Dana keluar hanya untuk pembayaran ke penjual' : 'Dana masuk hanya untuk pembayaran pembeli logam mulia');
     if (!t.paid_at || !['dibayar', 'lunas'].includes(t.status)) throw bad('Transaksi ini belum dicatat dibayar');

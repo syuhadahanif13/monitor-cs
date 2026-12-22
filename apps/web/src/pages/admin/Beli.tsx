@@ -2,11 +2,12 @@
 // Prices come from the list frozen in the transaction, or are typed for a brand that is not on it; one row
 // per bar, each with its serial number (unique per brand across all sales). Payment: cash or bank transfer.
 import { useEffect, useRef, useState } from 'react';
-import { BRAND_LAIN, LM_RAJA_EMAS, METODE_BAYAR_LABEL, STATUS_LABEL, gramasi, kurangSerial, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type ProdukLm, type Transaction } from '@rajaemas/shared';
+import { BRAND_LAIN, LM_RAJA_EMAS, METODE_BAYAR_LABEL, STATUS_LABEL, gramasi, kurangSerial, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type ProdukLm, type Transaction } from '@rajaemas/shared';
 import { api } from '../../api';
 import TidakJadi from '../../components/TidakJadi';
 import { TtdCs } from '../../components/TtdCs';
 import RekeningBeli from '../../components/RekeningBeli';
+import { BATAS_TUNAI } from '../../components/customer';
 
 type Run = (fn: () => Promise<unknown>, ok?: string) => void;
 
@@ -256,6 +257,14 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
   const [foto, setFoto] = useState<string | null>(null);
   const fotoRef = useRef<HTMLInputElement>(null);
   const uang = Number(diterima.replace(/\D/g, '')) || 0;
+  // split payment: the cash part typed by the CS; the transfer is the rest
+  const [tunaiBagian, setTunaiBagian] = useState('');
+  const bagianTunai = Number(tunaiBagian) || 0;
+  const transferBagian = bagianTunai > 0 && bagianTunai < total ? total - bagianTunai : 0;
+  const harusTunai = metode === 'tunai' ? total : metode === 'campuran' ? bagianTunai : 0;
+  const rinci = rincianBayar(tx.pembayaran, total);
+  const kembalian = tx.pembayaran?.diterima && rinci.tunai > 0 && tx.pembayaran.diterima > rinci.tunai ? tx.pembayaran.diterima - rinci.tunai : 0;
+  const rincianTeks = tx.pembayaran?.metode === 'campuran' && tx.pembayaran.tunai != null ? ` (tunai ${rupiah(rinci.tunai)} + transfer ${rupiah(rinci.transfer)})` : '';
 
   return (
     <div className="row" style={{ flexWrap: 'wrap' }}>
@@ -294,16 +303,25 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
               <div>
                 <b>{tx.headStore ? 'Menunggu Finance memastikan uang sudah masuk' : 'Menunggu Head Store memvalidasi, lalu Finance memastikan uang masuk'}</b>
                 <p>
-                  Pembayaran {tx.pembayaran ? METODE_BAYAR_LABEL[tx.pembayaran.metode].toLowerCase() : ''} {rupiah(total)} dicatat
+                  Pembayaran {tx.pembayaran ? METODE_BAYAR_LABEL[tx.pembayaran.metode].toLowerCase() : ''} {rupiah(total)}
+                  {rincianTeks} dicatat
                   {tx.masuk?.diajukanOleh ? ` oleh ${tx.masuk.diajukanOleh}` : ''} pukul{' '}
                   {new Date(tx.masuk!.diajukanAt!).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
-                  {tx.pembayaran?.diterima && tx.pembayaran.diterima > total ? ` · kembalian ${rupiah(tx.pembayaran.diterima - total)}` : ''}.{' '}
+                  {kembalian ? ` · kembalian ${rupiah(kembalian)}` : ''}.{' '}
                   <b>Jangan serahkan logam mulia dulu</b> — halaman ini dan tablet pembeli berlanjut ke serah terima begitu Head Store dan Finance memverifikasinya.
                 </p>
                 {tx.paidProofUrl && (
                   <a href={tx.paidProofUrl} target="_blank" rel="noreferrer">
                     {tx.pembayaran?.metode === 'tunai' ? 'Lihat foto uang tunai' : 'Lihat bukti transfer'}
                   </a>
+                )}
+                {tx.pembayaran?.metode === 'campuran' && tx.paidProof2Url && (
+                  <>
+                    {' · '}
+                    <a href={tx.paidProof2Url} target="_blank" rel="noreferrer">
+                      Lihat foto uang tunai
+                    </a>
+                  </>
                 )}
               </div>
             </div>
@@ -335,19 +353,71 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                   </button>
                 ))}
               </div>
-              {metode === 'tunai' ? (
+              {metode === 'campuran' && (
                 <>
-                  <label className="f">Uang diterima (opsional, untuk kembalian)</label>
+                  <label className="f">Dibayar tunai</label>
                   <input
                     className="in"
                     inputMode="numeric"
-                    placeholder={String(total)}
+                    placeholder="mis. 10.000.000"
+                    value={bagianTunai ? bagianTunai.toLocaleString('id-ID') : ''}
+                    onChange={(e) => setTunaiBagian(e.target.value.replace(/\D/g, ''))}
+                  />
+                  {bagianTunai > 0 && (
+                    <div style={{ marginTop: 6 }} className={bagianTunai >= total ? 'pill bad' : 'pill ok'}>
+                      {bagianTunai >= total ? 'Tunai harus kurang dari total — sisanya transfer' : `Transfer ${rupiah(total - bagianTunai)}`}
+                    </div>
+                  )}
+                  {bagianTunai > BATAS_TUNAI && (
+                    <div style={{ marginTop: 6 }} className="pill bad">
+                      Tunai melebihi batas {rupiah(BATAS_TUNAI)} per transaksi
+                    </div>
+                  )}
+                </>
+              )}
+              {metode !== 'tunai' && (
+                <>
+                  <RekeningBeli rekening={tx.rekeningBeli} judul={metode === 'campuran' && transferBagian > 0 ? `Pembeli transfer ${rupiah(transferBagian)} ke` : 'Pembeli transfer ke'} />
+                  <div
+                    className="panel"
+                    style={{ minHeight: 110, marginTop: 10, cursor: 'pointer', background: '#fffaf0', color: 'var(--ink)', border: '2px dashed var(--gold)' }}
+                    onClick={() => fileRef.current?.click()}
+                  >
+                    {bukti && bukti.startsWith('data:image') ? (
+                      <img src={bukti} alt="Bukti transfer" style={{ objectFit: 'contain' }} />
+                    ) : (
+                      <div style={{ textAlign: 'center' }}>
+                        <div style={{ fontSize: 26 }}>🧾</div>
+                        <b>{bukti ? 'PDF bukti transfer dipilih' : 'Pilih bukti transfer dari pembeli (JPG, PNG, PDF)'}</b>
+                      </div>
+                    )}
+                  </div>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/jpeg,image/png,application/pdf"
+                    hidden
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (f) setBukti(await fileToDataUrl(f));
+                      e.target.value = '';
+                    }}
+                  />
+                </>
+              )}
+              {metode !== 'transfer' && (
+                <>
+                  <label className="f">Uang tunai diterima (opsional, untuk kembalian)</label>
+                  <input
+                    className="in"
+                    inputMode="numeric"
+                    placeholder={String(harusTunai || '')}
                     value={diterima ? Number(diterima.replace(/\D/g, '')).toLocaleString('id-ID') : ''}
                     onChange={(e) => setDiterima(e.target.value.replace(/\D/g, ''))}
                   />
-                  {uang > 0 && (
-                    <div style={{ marginTop: 6 }} className={uang < total ? 'pill bad' : 'pill ok'}>
-                      {uang < total ? `Kurang ${rupiah(total - uang)}` : `Kembalian ${rupiah(uang - total)}`}
+                  {uang > 0 && harusTunai > 0 && (
+                    <div style={{ marginTop: 6 }} className={uang < harusTunai ? 'pill bad' : 'pill ok'}>
+                      {uang < harusTunai ? `Kurang ${rupiah(harusTunai - uang)}` : `Kembalian ${rupiah(uang - harusTunai)}`}
                     </div>
                   )}
                   <label className="f">Foto uang tunai yang diterima{tx.demo ? ' (opsional di demo)' : ' (wajib)'}</label>
@@ -385,48 +455,33 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                     }}
                   />
                 </>
-              ) : (
-                <>
-                  <RekeningBeli rekening={tx.rekeningBeli} judul="Pembeli transfer ke" />
-                  <div
-                    className="panel"
-                    style={{ minHeight: 110, marginTop: 10, cursor: 'pointer', background: '#fffaf0', color: 'var(--ink)', border: '2px dashed var(--gold)' }}
-                    onClick={() => fileRef.current?.click()}
-                  >
-                    {bukti && bukti.startsWith('data:image') ? (
-                      <img src={bukti} alt="Bukti transfer" style={{ objectFit: 'contain' }} />
-                    ) : (
-                      <div style={{ textAlign: 'center' }}>
-                        <div style={{ fontSize: 26 }}>🧾</div>
-                        <b>{bukti ? 'PDF bukti transfer dipilih' : 'Pilih bukti transfer dari pembeli (JPG, PNG, PDF)'}</b>
-                      </div>
-                    )}
-                  </div>
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    accept="image/jpeg,image/png,application/pdf"
-                    hidden
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (f) setBukti(await fileToDataUrl(f));
-                      e.target.value = '';
-                    }}
-                  />
-                </>
               )}
               <button
                 className="btn gold"
                 style={{ marginTop: 12 }}
-                disabled={(metode === 'transfer' && !bukti) || (metode === 'tunai' && ((uang > 0 && uang < total) || (!foto && !tx.demo)))}
+                disabled={
+                  (metode !== 'tunai' && !bukti) ||
+                  (metode !== 'transfer' && ((uang > 0 && uang < harusTunai) || (!foto && !tx.demo))) ||
+                  (metode === 'campuran' && (bagianTunai <= 0 || bagianTunai >= total))
+                }
                 onClick={() =>
                   run(
-                    () => api(`/api/tx/${tx.id}/paid`, { body: { metode, bukti: (metode === 'transfer' ? bukti : foto) ?? undefined, diterima: metode === 'tunai' && uang ? uang : undefined } }),
+                    () =>
+                      api(`/api/tx/${tx.id}/paid`, {
+                        body: {
+                          metode,
+                          // tunai: the cash photo; transfer and split: the transfer proof (split sends the cash photo as bukti2)
+                          bukti: (metode === 'tunai' ? foto : bukti) ?? undefined,
+                          bukti2: metode === 'campuran' ? (foto ?? undefined) : undefined,
+                          tunai: metode === 'campuran' ? bagianTunai : undefined,
+                          diterima: metode !== 'transfer' && uang ? uang : undefined,
+                        },
+                      }),
                     'Pembayaran dicatat — menunggu validasi Head Store dan Finance',
                   )
                 }
               >
-                {metode === 'tunai' ? 'Uang tunai sudah diterima' : 'Simpan bukti transfer'}
+                {metode === 'tunai' ? 'Uang tunai sudah diterima' : metode === 'campuran' ? 'Simpan tunai + bukti transfer' : 'Simpan bukti transfer'}
               </button>
               <button className="btn ghost" style={{ marginTop: 12, marginLeft: 8 }} onClick={() => setBatal(true)}>
                 Pembeli tidak jadi
@@ -448,8 +503,8 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
           {(tx.status === 'dibayar' || tx.status === 'lunas') && <TtdCs tx={tx} run={run} />}
           {tx.status === 'dibayar' && (
             <p style={{ marginTop: 0 }}>
-              ✓ Pembayaran {tx.pembayaran ? METODE_BAYAR_LABEL[tx.pembayaran.metode].toLowerCase() : ''} tercatat
-              {tx.pembayaran?.diterima && tx.pembayaran.diterima > total ? ` · kembalian ${rupiah(tx.pembayaran.diterima - total)}` : ''}. Serahkan{' '}
+              ✓ Pembayaran {tx.pembayaran ? METODE_BAYAR_LABEL[tx.pembayaran.metode].toLowerCase() : ''} tercatat{rincianTeks}
+              {kembalian ? ` · kembalian ${rupiah(kembalian)}` : ''}. Serahkan{' '}
               {tx.beli.length} keping logam mulia; pembeli mencocokkan nomor seri lalu menandatangani <b>serah terima</b> di tablet.
             </p>
           )}

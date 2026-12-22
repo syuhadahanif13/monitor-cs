@@ -42,7 +42,7 @@ import { AWAL_IONBIT, statusTarikIonbit } from './ionbitkunjungan.ts';
 
 const besokWib = () => new Date(Date.now() + 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
 
-export const API_VERSION = '1.11.0';
+export const API_VERSION = '1.12.0';
 
 class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -368,6 +368,9 @@ function visitOut(tx: Transaction, row: VisitRow, meta: Meta) {
     payment: {
       method: tx.pembayaran?.metode ?? (tx.bank ? 'transfer' : null),
       cash_received: tx.pembayaran?.diterima ?? null,
+      // split payment (beli, method campuran): cash part and transfer part of the total; null otherwise
+      cash_amount: tx.pembayaran?.metode === 'campuran' ? (tx.pembayaran.tunai ?? null) : null,
+      transfer_amount: tx.pembayaran?.metode === 'campuran' ? (tx.pembayaran.transfer ?? null) : null,
       // staff who recorded the payment: the finance account that transferred, or the CS for cash
       paid_by: tx.paidBy ?? null,
     },

@@ -198,6 +198,8 @@ export function skor(ket: string, k: { nama: string | null; atasNama: string | n
 }
 
 const HARI = 3;
+/** The part of a payment that goes through the bank: the transfer part of a split payment (part cash), else the total. */
+export const JUMLAH_TRANSFER = `COALESCE((t.pembayaran->>'transfer')::numeric, t.total)`;
 /**
  * Match every open movement (not matched, not ignored) to a payment with the same amount, the right kind, recorded
  * within 3 days, not matched yet. A movement is matched only when one payment clearly fits best; a tie is left
@@ -208,7 +210,7 @@ export async function cocokkanOtomatis(): Promise<number> {
     `SELECT m.id AS mid, m.keterangan, t.id AS tid, t.customer->>'nama' AS nama, t.bank->>'atasNama' AS atas_nama, t.bank->>'norek' AS norek,
             ((t.paid_at AT TIME ZONE 'Asia/Jakarta')::date - m.tanggal) AS selisih, m.tanggal
        FROM bank_mutasi m
-       JOIN transactions t ON t.total = m.jumlah AND NOT t.demo AND t.paid_at IS NOT NULL AND t.status IN ('dibayar','lunas')
+       JOIN transactions t ON ${JUMLAH_TRANSFER} = m.jumlah AND NOT t.demo AND t.paid_at IS NOT NULL AND t.status IN ('dibayar','lunas')
             AND t.pembayaran->>'metode' IS DISTINCT FROM 'tunai'
             AND ((m.arah = 'keluar' AND t.jenis = 'jual') OR (m.arah = 'masuk' AND t.jenis = 'beli'))
             AND (t.paid_at AT TIME ZONE 'Asia/Jakarta')::date BETWEEN m.tanggal - ${HARI} AND m.tanggal + ${HARI}

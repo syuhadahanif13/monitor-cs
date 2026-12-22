@@ -6,6 +6,7 @@ import {
   type RekeningBayar,
   jumlahSplit,
   type MetodeBayar,
+  isMetodeBayar,
   finalPhase,
   totalTx,
   type Transaction,
@@ -355,7 +356,7 @@ export async function tabletRoutes(app: FastifyInstance) {
     if (tx.jenis === 'beli') {
       const total = totalTx(tx, 'final');
       if (setuju) {
-        if (metode !== 'tunai' && metode !== 'transfer') throw bad('Pilih cara pembayaran');
+        if (!isMetodeBayar(metode)) throw bad('Pilih cara pembayaran');
         if (!pernyataan) throw bad('Centang pernyataan pembelian');
         if (!tx.beli.length || tx.beli.some(kurangSerial)) throw bad('Daftar logam mulia belum lengkap');
         const m = /^data:image\/png;base64,(.+)$/.exec(signature ?? '');
