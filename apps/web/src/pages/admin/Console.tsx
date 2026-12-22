@@ -938,7 +938,7 @@ function NewTx({
   demo,
 }: {
   counterId: string;
-  run: (fn: () => Promise<unknown>, ok?: string) => void;
+  run: (fn: () => Promise<unknown>, ok?: string) => void | Promise<void>;
   live: ReturnType<typeof useCounterLive>;
   idvEnabled: boolean;
   demo: boolean;
@@ -958,6 +958,9 @@ function NewTx({
   }, [tiket?.id, tiket?.jenis]);
   const [ktp, setKtp] = useState<{ ref: string; preview: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  // "Mulai transaksi" is being sent: a second click (or Enter) must not start a second transaction for the same ticket
+  const [mulai, setMulai] = useState(false);
+  const mulaiRef = useRef(false);
   const [note, setNote] = useState('');
   // ID photo: device camera or file only (the tray camera is for the gold, not the card)
   const [source, setSource] = useState<'device' | 'file'>('device');
@@ -1305,7 +1308,11 @@ function NewTx({
           className="body"
           onSubmit={(e) => {
             e.preventDefault();
-            run(
+            if (mulaiRef.current) return;
+            mulaiRef.current = true;
+            setMulai(true);
+            void Promise.resolve(
+              run(
               () =>
                 api(`/api/counters/${counterId}/transactions`, {
                   body: {
@@ -1319,7 +1326,11 @@ function NewTx({
                   },
                 }),
               'Transaksi dibuat — tablet pelanggan menampilkan sapaan',
-            );
+              ),
+            ).finally(() => {
+              mulaiRef.current = false;
+              setMulai(false);
+            });
           }}
         >
           <label className="f">
@@ -1478,8 +1489,8 @@ function NewTx({
             </div>
           )}
 
-          <button className="btn block cs-mulai" disabled={!canStart}>
-            Mulai transaksi
+          <button className="btn block cs-mulai" disabled={!canStart || mulai}>
+            {mulai ? 'Membuat transaksi…' : 'Mulai transaksi'}
           </button>
         </form>
       </div>

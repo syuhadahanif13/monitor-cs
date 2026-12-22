@@ -90,13 +90,22 @@ test('Cek Emas: hasil tanpa harga, tidak masuk Finance/Head Store, tercatat "che
   const headstore = await login(`headstore-${suffix}`);
 
   // Demo account: no KTP photo / Dukcapil / address needed, weight and XRF are filled by the server.
-  const created = await call(cs, 'POST', `/api/counters/${counter!.id}/transactions`, {
-    customer: { nama: 'Pelanggan Uji Cek', nik: '3201010101010001', hp: '081234567890' },
-    ktpRef: '',
-    jenis: 'cek',
-  });
+  // "Mulai transaksi" clicked twice at once: one transaction, both requests get it (MOM: one queue ticket, two transactions).
+  const buat = (nik = '3201010101010001') =>
+    call(cs, 'POST', `/api/counters/${counter!.id}/transactions`, {
+      customer: { nama: 'Pelanggan Uji Cek', nik, hp: '081234567890' },
+      ktpRef: '',
+      jenis: 'cek',
+    });
+  const [created, kedua] = await Promise.all([buat(), buat()]);
   assert.equal(created.statusCode, 200, created.body);
+  assert.equal(kedua.statusCode, 200, kedua.body);
   const txId = created.json().id as string;
+  assert.equal(kedua.json().id, txId, 'klik ganda: transaksi yang sama');
+  assert.equal((await one('SELECT count(*)::int AS n FROM transactions WHERE counter_id = $1', [counter!.id])).n, 1, 'hanya satu transaksi');
+  const lain = await buat('3201010101010002');
+  assert.equal(lain.statusCode, 400, 'pelanggan lain selama transaksi aktif');
+  assert.match(lain.json().error, /transaksi aktif/);
 
   const item = await call(cs, 'POST', `/api/tx/${txId}/items`, { jenis: 'Perhiasan', nama: 'Cincin uji' });
   assert.equal(item.statusCode, 200, item.body);

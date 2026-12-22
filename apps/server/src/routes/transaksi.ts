@@ -29,7 +29,7 @@ import {
 } from '@rajaemas/shared';
 import { cleanAgama, cleanDob, readIdDoc, readKtp } from '../ktp.ts';
 import { IdvError, idvEnabled, verifyIdentity } from '../idv.ts';
-import { audit, one, q } from '../db.ts';
+import { audit, one, pool, q } from '../db.ts';
 import { reportSlug, type StaffSession } from '../auth.ts';
 import { loadTx, loadTxMany, notaUrlOf, hasilUrlOf } from '../txview.ts';
 import { fileUrl, saveFile, readStored, kompres } from '../storage.ts';
@@ -437,8 +437,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
     if (jenis === 'beli' && !hj) throw bad('Daftar harga jual belum tersedia — cek koneksi server ke Google Sheet harga');
     // Already reviewed the shop on Google Maps: in an earlier transaction here, or in the old CRM (IONBIT, asked again
     // here so the browser cannot claim it; usually still in memory from the form's lookup, and never waited on long).
-    const [no, lokal, ionbit] = await Promise.all([
-      nextTxNo(),
+    const [lokal, ionbit] = await Promise.all([
       one('SELECT google_review_sudah FROM customers WHERE nik = $1', [cust.nik]),
       demo
         ? null
@@ -448,18 +447,55 @@ export async function transaksiRoutes(app: FastifyInstance) {
           ]),
     ]);
     const sudahUlasan = !!lokal?.google_review_sudah || !!ionbit?.sudahUlasan;
-    const t = await one(
-      `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, ktp_path, idv, jenis, harga_tabel, harga_jual, demo,
-                                 google_review, google_reviewed_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, CASE WHEN $13 THEN 'sudah' ELSE 'belum' END, CASE WHEN $13 THEN now() END) RETURNING id`,
-      [no, s.branchId, cid, s.sid, JSON.stringify({ ...cust, tglLahir: tglLahir ?? undefined }), harga.hargaMurni, ktpPath, idv && JSON.stringify(idv), jenis, hargaTabel && JSON.stringify(hargaTabel), hj && JSON.stringify(hj), demo, sudahUlasan],
-    );
-    if (ktpPath) await q('UPDATE foto_mentah SET tx_id = $1 WHERE ktp_path = $2 AND tx_id IS NULL', [t.id, ktpPath]);
-    const lama = await one(
-      `WITH lama AS (SELECT active_tx_id FROM counters WHERE id = $2 FOR UPDATE)
-       UPDATE counters SET active_tx_id = $1 FROM lama WHERE id = $2 RETURNING lama.active_tx_id AS id`,
-      [t.id, cid],
-    );
+    // The check at the top ran before the identity checks above (seconds, IONBIT up to 3 s): a second click on
+    // "Mulai transaksi" in that time passed it too and made a second transaction for the same queue ticket. The counter
+    // row is locked now and checked again, so only one request creates the transaction; the same customer's repeat
+    // within 2 minutes gets that transaction back instead of an error.
+    const client = await pool.connect();
+    let t: { id: string; no: string };
+    let lama: { id: string | null } = { id: null };
+    let sudahAda: string | null = null;
+    try {
+      await client.query('BEGIN');
+      const kunci = (await client.query('SELECT active_tx_id FROM counters WHERE id = $1 FOR UPDATE', [cid])).rows[0];
+      const cur = kunci?.active_tx_id
+        ? (
+            await client.query(
+              `SELECT id, staff_id, customer->>'nik' AS nik, created_at > now() - interval '2 minutes' AS baru FROM transactions WHERE id = $1 AND status = 'aktif'`,
+              [kunci.active_tx_id],
+            )
+          ).rows[0]
+        : null;
+      if (cur) {
+        if (cur.baru && cur.staff_id === s.sid && cur.nik === cust.nik) sudahAda = cur.id;
+        else throw bad('Masih ada transaksi aktif di counter ini');
+        await client.query('ROLLBACK');
+      } else {
+        const no = await nextTxNo(client);
+        t = (
+          await client.query(
+            `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, ktp_path, idv, jenis, harga_tabel, harga_jual, demo,
+                                       google_review, google_reviewed_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, CASE WHEN $13 THEN 'sudah' ELSE 'belum' END, CASE WHEN $13 THEN now() END) RETURNING id, no`,
+            [no, s.branchId, cid, s.sid, JSON.stringify({ ...cust, tglLahir: tglLahir ?? undefined }), harga.hargaMurni, ktpPath, idv && JSON.stringify(idv), jenis, hargaTabel && JSON.stringify(hargaTabel), hj && JSON.stringify(hj), demo, sudahUlasan],
+          )
+        ).rows[0];
+        await client.query('UPDATE counters SET active_tx_id = $1 WHERE id = $2', [t.id, cid]);
+        await client.query('COMMIT');
+        lama = { id: kunci?.active_tx_id ?? null };
+      }
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+    if (sudahAda) {
+      await audit(sudahAda, s.nama, 'tx.create.ganda', { jenis });
+      return { id: sudahAda };
+    }
+    const no = t!.no;
+    if (ktpPath) await q('UPDATE foto_mentah SET tx_id = $1 WHERE ktp_path = $2 AND tx_id IS NULL', [t!.id, ktpPath]);
     await q(
       `INSERT INTO customers (nik, nama, tgl_lahir, hp, tx_count, last_tx_at, id_jenis, kewarganegaraan, alamat, agama, kota, ionbit_id, google_review_sudah)
        VALUES ($1,$2,$3,$4,1,now(),$5,$6,$7,$8,$9,$10,$11)
@@ -473,16 +509,16 @@ export async function transaksiRoutes(app: FastifyInstance) {
          tgl_lahir = CASE WHEN customers.verified_at IS NULL THEN COALESCE(EXCLUDED.tgl_lahir, customers.tgl_lahir) ELSE customers.tgl_lahir END`,
       [cust.nik, cust.nama, tglLahir, cust.hp, idJenis, idJenis === 'ktp' ? null : kewarganegaraan || null, alamat || null, agama, kota || null, ionbit?.id ?? null, sudahUlasan],
     );
-    if (ionbit) await audit(t.id, s.nama, 'pelanggan.ionbit', { id: ionbit.id, cocok: ionbit.cocok, sudahUlasan: ionbit.sudahUlasan, transaksi: ionbit.transaksi });
-    await audit(t.id, s.nama, 'tx.create', { no, hargaMurni: harga.hargaMurni, jenis, hargaJual: hj && { produk: hj.produk.length, diambil: hj.diambil }, hargaTabel: hargaTabel && { wilayah: hargaTabel.wilayahKarat.nama, diperbarui: hargaTabel.diperbarui } });
-    if (idv) await audit(t.id, s.nama, idv.result === 'verified' ? 'idv.verified' : 'idv.override', idv);
+    if (ionbit) await audit(t!.id, s.nama, 'pelanggan.ionbit', { id: ionbit!.id, cocok: ionbit.cocok, sudahUlasan: ionbit.sudahUlasan, transaksi: ionbit.transaksi });
+    await audit(t!.id, s.nama, 'tx.create', { no, hargaMurni: harga.hargaMurni, jenis, hargaJual: hj && { produk: hj.produk.length, diambil: hj.diambil }, hargaTabel: hargaTabel && { wilayah: hargaTabel.wilayahKarat.nama, diperbarui: hargaTabel.diperbarui } });
+    if (idv) await audit(t!.id, s.nama, idv.result === 'verified' ? 'idv.verified' : 'idv.override', idv);
     await publishTx(cid);
     await publishUnassigned(cid); // a new customer: the previous one's XRF readings leave the list
     // The previous customer's transaction was done but never closed: the queue machine still has that ticket open.
     if (lama?.id) await catatLayanan('service.finished', lama.id, { diganti: true });
-    if (!demo) await layaniPanggilan(cid, t.id);
-    await catatLayanan('service.started', t.id);
-    return { id: t.id };
+    if (!demo) await layaniPanggilan(cid, t!.id);
+    await catatLayanan('service.started', t!.id);
+    return { id: t!.id };
   });
 
   app.post('/api/counters/:cid/close', async (req) => {

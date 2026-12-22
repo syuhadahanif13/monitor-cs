@@ -237,13 +237,12 @@ export const parsePhase = (v: unknown): Phase => {
   return v;
 };
 
-export async function nextTxNo(): Promise<string> {
+/** Next transaction number; pass the client of an open database transaction to take it inside that transaction. */
+export async function nextTxNo(client?: { query: (sql: string, params: unknown[]) => Promise<{ rows: any[] }> }): Promise<string> {
   const year = new Date().getFullYear();
-  const r = await one<{ last: number }>(
-    `INSERT INTO doc_sequences (year, last) VALUES ($1, 1)
-     ON CONFLICT (year) DO UPDATE SET last = doc_sequences.last + 1 RETURNING last`,
-    [year],
-  );
+  const sql = `INSERT INTO doc_sequences (year, last) VALUES ($1, 1)
+     ON CONFLICT (year) DO UPDATE SET last = doc_sequences.last + 1 RETURNING last`;
+  const r = client ? (await client.query(sql, [year])).rows[0] : await one<{ last: number }>(sql, [year]);
   return `RE/${year}/${String(r!.last).padStart(5, '0')}`;
 }
 
