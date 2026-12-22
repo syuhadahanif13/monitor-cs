@@ -36,6 +36,8 @@ import {
   type Ownership,
   type Transaction,
   identitas,
+  nilaiEmasTx,
+  potonganMeterai,
 } from '@rajaemas/shared';
 import { one } from './db.ts';
 import { env } from './env.ts';
@@ -180,6 +182,8 @@ export function persetujuanContent(
         nilai: nilaiPhase(tx, it, p),
       };
     }),
+    // jual: e-meterai fee taken off the gold value (absent on older transactions)
+    ...(potonganMeterai(tx) ? { nilai_emas: nilaiEmasTx(tx, 'final'), biaya_meterai: potonganMeterai(tx) } : {}),
     total,
     terbilang: terbilang(total) + ' rupiah',
     rekening: bank ? { bank: bank.bank, norek: bank.norek, atas_nama: bank.atasNama, ...(bagi ? { jumlah: bagi.jumlah[0] } : {}) } : null,

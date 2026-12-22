@@ -153,6 +153,7 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     customer: t.customer,
     survey: t.survey,
     hargaMurni: t.harga_murni,
+    biayaMeterai: Number(t.biaya_meterai ?? 0),
     hargaTabel: t.harga_tabel ?? null,
     approvedAt: t.approved_at?.toISOString() ?? null,
     bank: t.bank,

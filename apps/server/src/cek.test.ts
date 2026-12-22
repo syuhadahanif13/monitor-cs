@@ -170,4 +170,22 @@ test('Cek Emas: hasil tanpa harga, tidak masuk Finance/Head Store, tercatat "che
   assert.equal(visit.gold_price_per_gram, null);
   assert.equal(visit.totals.final_value, 0);
   assert.equal(visit.totals.nota_total, null);
+  assert.equal(visit.totals.stamp_duty, 0, 'cek emas: tanpa biaya materai');
+
+  // Jual: Rp12.000 e-meterai fee taken off the total paid to the seller (MOM: materai dipotong dari total nota).
+  assert.equal((await call(cs, 'POST', `/api/counters/${counter!.id}/close`, {})).statusCode, 200);
+  const jual = await buat('3201010101010003');
+  assert.equal(jual.statusCode, 200, jual.body);
+  const jualId = jual.json().id as string;
+  // demo account: made as cek above, turned into a jual here (creating a jual is checked in simnik.test.ts)
+  await one(`UPDATE transactions SET jenis = 'jual', biaya_meterai = 12000, harga_murni = 2000000 WHERE id = $1`, [jualId]);
+  const it2 = await call(cs, 'POST', `/api/tx/${jualId}/items`, { jenis: 'Perhiasan', nama: 'Gelang uji' });
+  assert.equal(it2.statusCode, 200, it2.body);
+  assert.equal((await call(cs, 'POST', `/api/items/${it2.json().id}/demo-fill`, { phase: 'awal' })).statusCode, 200);
+  const tj = (await call(cs, 'GET', `/api/tx/${jualId}`)).json();
+  const { nilaiEmasTx } = await import('@rajaemas/shared');
+  assert.equal(tj.biayaMeterai, 12_000);
+  assert.ok(nilaiEmasTx(tj, 'final') > 12_000, 'nilai emas terisi');
+  assert.equal(totalTx(tj, 'final'), nilaiEmasTx(tj, 'final') - 12_000, 'total = nilai emas − materai');
+  assert.equal(totalTx({ ...tj, items: [] }, 'final'), 0, 'tanpa barang: tidak minus');
 });

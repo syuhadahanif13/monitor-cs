@@ -55,6 +55,8 @@ import {
   type IdJenis,
   phaseStarted,
   laporanPdfUrl,
+  nilaiEmasTx,
+  potonganMeterai,
 } from '@rajaemas/shared';
 import { api, fmtTime, getToken, setToken, useCounterLive, type AntrianCall, type UnassignedXrf } from '../../api';
 import { ELEMENT_NAMES } from '../../components/customer';
@@ -1857,6 +1859,11 @@ function ActiveTx({
             <div className="cs-tawar-total">
               <small>Jumlah yang diterima pelanggan</small>
               <b>{rupiah(totalTx(tx, 'final'))}</b>
+              {potonganMeterai(tx) > 0 && (
+                <small>
+                  Nilai emas {rupiah(nilaiEmasTx(tx, 'final'))} − biaya materai {rupiah(nilaiEmasTx(tx, 'final') - totalTx(tx, 'final'))}
+                </small>
+              )}
             </div>
             {bagi && (
               <dl className="cs-split-ringkas">

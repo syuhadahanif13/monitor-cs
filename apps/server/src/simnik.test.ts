@@ -85,4 +85,12 @@ test('SIM bernomor NIK diverifikasi Dukcapil; SIM lama tidak', { skip: TEST_DATA
   assert.match(lama.tx.customer.nik, /^SIM-\d{12}$/);
   assert.equal(lama.tx.idv.result, 'override');
   assert.match(lama.tx.idv.alasan, /nomor belum NIK/);
+
+  // E-meterai fee: jual only (the amount is set when a jual starts; the subtraction is checked in cek.test.ts)
+  const { BIAYA_METERAI, potonganMeterai } = await import('@rajaemas/shared');
+  assert.equal(BIAYA_METERAI, 12_000);
+  const cekTx = (await app.inject({ url: `/api/tx/${sudah.body.id}`, headers: { authorization: `Bearer ${token}` } })).json();
+  assert.equal(cekTx.biayaMeterai, 0, 'cek emas: tanpa biaya materai');
+  assert.equal(potonganMeterai({ jenis: 'jual', biayaMeterai: 12_000 }), 12_000);
+  assert.equal(potonganMeterai({ jenis: 'beli', biayaMeterai: 12_000 }), 0, 'beli: tanpa potongan');
 });

@@ -22,6 +22,7 @@ import {
   karat,
   nilaiPhase,
   totalTx,
+  BIAYA_METERAI,
   STATUS_LABEL,
   STATUS_MANUAL,
   type TxJenis,
@@ -475,9 +476,11 @@ export async function transaksiRoutes(app: FastifyInstance) {
         t = (
           await client.query(
             `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, ktp_path, idv, jenis, harga_tabel, harga_jual, demo,
-                                       google_review, google_reviewed_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, CASE WHEN $13 THEN 'sudah' ELSE 'belum' END, CASE WHEN $13 THEN now() END) RETURNING id, no`,
-            [no, s.branchId, cid, s.sid, JSON.stringify({ ...cust, tglLahir: tglLahir ?? undefined }), harga.hargaMurni, ktpPath, idv && JSON.stringify(idv), jenis, hargaTabel && JSON.stringify(hargaTabel), hj && JSON.stringify(hj), demo, sudahUlasan],
+                                       google_review, google_reviewed_at, biaya_meterai)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, CASE WHEN $13 THEN 'sudah' ELSE 'belum' END, CASE WHEN $13 THEN now() END, $14) RETURNING id, no`,
+            [no, s.branchId, cid, s.sid, JSON.stringify({ ...cust, tglLahir: tglLahir ?? undefined }), harga.hargaMurni, ktpPath, idv && JSON.stringify(idv), jenis, hargaTabel && JSON.stringify(hargaTabel), hj && JSON.stringify(hj), demo, sudahUlasan,
+             // Jual: the e-meterai fee is taken off the seller's total
+             jenis === 'jual' ? BIAYA_METERAI : 0],
           )
         ).rows[0];
         await client.query('UPDATE counters SET active_tx_id = $1 WHERE id = $2', [t.id, cid]);

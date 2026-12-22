@@ -464,6 +464,8 @@ export interface Transaction {
   /** Identity check against population data (api.co.id), or a reasoned override when the service was down. */
   idv: { result: 'verified' | 'override'; referenceNumber?: string; checkedAt?: string; alasan?: string; by?: string; source?: 'pelanggan_terdaftar' } | null;
   survey: { sumber?: string; kepemilikan?: string; jumlah?: number } | null;
+  /** Jual: e-meterai fee (Rp) taken off the total paid to the seller, fixed when the transaction started; 0 = none. */
+  biayaMeterai?: number;
   hargaMurni: number;            // Rp per gram of 100% Au (K24*); legacy linear pricing when hargaTabel is null
   /** Official price list (api-harga) frozen when the transaction started. Null = legacy: kadar × hargaMurni. */
   hargaTabel: PriceTable | null;
@@ -852,12 +854,26 @@ export function nilaiPhase(tx: Priced, it: Pick<Item, 'jenis' | 'produkLm'>, p: 
 
 export const totalBeli = (tx: Pick<Transaction, 'beli'>) => (tx.beli ?? []).reduce((a, b) => a + b.harga, 0);
 
-export function totalTx(tx: Transaction, phase: Phase | 'final'): number {
+/** Jual: the e-meterai fee taken off the seller's total (Rp), for transactions started from 2026-12-22 on. */
+export const BIAYA_METERAI = 12_000;
+
+/** Value of the gold (sum of the items), before the e-meterai fee. */
+export function nilaiEmasTx(tx: Transaction, phase: Phase | 'final'): number {
   if (tx.jenis === 'beli') return totalBeli(tx);
   return tx.items.reduce((sum, it) => {
     const p = phase === 'final' ? finalPhase(it) : it[phase];
     return sum + (nilaiPhase(tx, it, p) ?? 0);
   }, 0);
+}
+
+/** E-meterai fee of this transaction (jual only). */
+export const potonganMeterai = (tx: Pick<Transaction, 'jenis' | 'biayaMeterai'>) => (tx.jenis === 'jual' ? (tx.biayaMeterai ?? 0) : 0);
+
+/** What changes hands: jual = gold value minus the e-meterai fee (paid to the seller); beli = price of the bars. */
+export function totalTx(tx: Transaction, phase: Phase | 'final'): number {
+  const nilai = nilaiEmasTx(tx, phase);
+  const m = potonganMeterai(tx);
+  return m && nilai > 0 ? Math.max(0, nilai - m) : nilai;
 }
 
 export function totalBersih(tx: Transaction, phase: Phase | 'final'): number {

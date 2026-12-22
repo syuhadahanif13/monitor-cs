@@ -47,6 +47,9 @@ interface Doc {
     harga_murni?: number;
     daftar_harga?: { sumber: string; wilayah: string; wilayah_lm: string; diperbarui: string } | null;
     total?: number;
+    /** jual: gold value and the e-meterai fee taken off it (total = nilai_emas − biaya_meterai) */
+    nilai_emas?: number;
+    biaya_meterai?: number;
     terbilang?: string;
     rekening?: { bank: string; norek: string; atas_nama: string; jumlah?: number } | null;
     rekening_2?: {
@@ -300,6 +303,18 @@ export default function Dokumen() {
         </>}
         {sale && (
           <>
+            {c.biaya_meterai ? (
+              <>
+                <div className="row" style={{ justifyContent: 'space-between', marginTop: 12, fontSize: 14 }}>
+                  <span>Nilai emas</span>
+                  <span>{rupiah(c.nilai_emas)}</span>
+                </div>
+                <div className="row" style={{ justifyContent: 'space-between', fontSize: 14 }}>
+                  <span>Biaya materai</span>
+                  <span>− {rupiah(c.biaya_meterai)}</span>
+                </div>
+              </>
+            ) : null}
             <div className="row" style={{ justifyContent: 'space-between', borderTop: '2px solid var(--ink)', marginTop: 16, paddingTop: 10 }}>
               <b>Harga total</b>
               <b style={{ fontSize: 20 }}>{rupiah(c.total)}</b>

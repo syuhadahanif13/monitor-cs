@@ -29,7 +29,7 @@ import {
   identitas,
   finalPhase,
   kadarAcuan,
-  phaseStarted, laporanPdfUrl } from '@rajaemas/shared';
+  phaseStarted, laporanPdfUrl, nilaiEmasTx, potonganMeterai } from '@rajaemas/shared';
 import PdfHalaman from '../../components/PdfHalaman';
 import TidakJadi from '../../components/TidakJadi';
 import { api, useCounterLive } from '../../api';
@@ -688,6 +688,11 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
             <span>
               {tx.items.length} barang · berat bersih {gram(totalBersih(tx, 'final'))} · {terbilang(total)} rupiah
             </span>
+            {potonganMeterai(tx) > 0 && (
+              <span>
+                Nilai emas {rupiah(nilaiEmasTx(tx, 'final'))} − biaya materai {rupiah(nilaiEmasTx(tx, 'final') - total)}
+              </span>
+            )}
           </div>
           <hr />
           <table className="items tb-ringkas">
@@ -707,7 +712,7 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
                   </td>
                   <td className="num">{gram(beratBersih(finalPhase(it)))}</td>
                   <td className="num">{persen(kadarAcuan(finalPhase(it)))}</td>
-                  <td className="num">{rupiah(totalTx({ ...tx, items: [it] }, 'final'))}</td>
+                  <td className="num">{rupiah(nilaiEmasTx({ ...tx, items: [it] }, 'final'))}</td>
                 </tr>
               ))}
             </tbody>

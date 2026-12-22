@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { DOC_SHORT, laporanPdfUrl, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rincianBayar, rupiah, teksSni, terbilang, titikTampil, totalTx, jumlahSplit, type Ownership, type Transaction, identitas } from '@rajaemas/shared';
+import { DOC_SHORT, laporanPdfUrl, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rincianBayar, nilaiEmasTx, potonganMeterai, rupiah, teksSni, terbilang, titikTampil, totalTx, jumlahSplit, type Ownership, type Transaction, identitas } from '@rajaemas/shared';
 import { api, fmtDate } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
 import { COMPANY } from '../../config';
@@ -206,11 +206,11 @@ function NotaJual({ tx }: { tx: NotaTx }) {
             <tbody>
               <tr>
                 <td>Sub Total</td>
-                <td className="num">{rupiah(total)}</td>
+                <td className="num">{rupiah(nilaiEmasTx(tx, 'final'))}</td>
               </tr>
               <tr>
                 <td>Biaya Adm Bank &amp; Materai</td>
-                <td className="num">{rupiah(0)}</td>
+                <td className="num">{potonganMeterai(tx) ? `− ${rupiah(nilaiEmasTx(tx, 'final') - total)}` : rupiah(0)}</td>
               </tr>
               <tr className="grand">
                 <td>Grand Total</td>
