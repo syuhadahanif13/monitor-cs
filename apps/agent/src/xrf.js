@@ -56,6 +56,36 @@ const XRF_PATH_GUESSES = [
   '/mnt/sdcard/TrueX',
 ];
 const XRF_MOUNT_GLOBS = ['/storage/*', '/mnt/media_rw/*', '/mnt/*'];
+// Deep search when none of the above holds it: any folder (whatever its name) up to 4 levels under these roots
+// that has basedata/sample.dat. Shell globbing only: old analyzers have no find, head or wc.
+const XRF_CRAWL_ROOTS = ['/storage', '/mnt', '/sdcard', '/data/media'];
+const XRF_CRAWL_DEPTH = 4;
+const XRF_CRAWL_EVERY_MS = 5 * 60_000;
+
+/** One adb shell line: "@@ <folder>" + its sample.dat "ls -l" line for every pattern that exists, then "@@end". */
+export function cariScript(patterns) {
+  return (
+    `for f in ${patterns.join(' ')}; do [ -f "$f" ] && echo "@@ \${f%/basedata/sample.dat}" && ls -l "$f"; done 2>/dev/null; echo "@@end"`
+  );
+}
+/** basedata/sample.dat patterns for the deep search: one to four wildcard folders under each root. */
+export function crawlPatterns(roots = XRF_CRAWL_ROOTS, depth = XRF_CRAWL_DEPTH) {
+  const out = [];
+  for (const r of roots) for (let d = 1; d <= depth; d++) out.push(`${r}${'/*'.repeat(d)}/basedata/sample.dat`);
+  return out;
+}
+/** Folders found by cariScript, with the time of their sample.dat (for picking the newest). */
+export function parseFound(out) {
+  const found = [];
+  for (const block of String(out).split('@@ ').slice(1)) {
+    const [head, ...rest] = block.split('\n');
+    const base = head.trim().replace(/\/+$/, '');
+    if (!base || base === 'end' || found.some((f) => f.base === base)) continue;
+    const m = /\s(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)/.exec(rest.join(' '));
+    found.push({ base, when: m ? `${m[1]} ${m[2]}` : '' });
+  }
+  return found;
+}
 
 async function adb(args, timeout = 30_000) {
   // execFile wants a whole number of ms (a size-based timeout is fractional: ERR_OUT_OF_RANGE)
@@ -272,21 +302,20 @@ export class XrfPuller {
   async resolveBase(serial) {
     if (this.base) return this.base;
     const first = this.xrf.path.replace(/\/$/, '');
-    const fixed = [first, ...XRF_PATH_GUESSES.filter((p) => p !== first)];
+    // The folder found by a deep search last time comes first: it is where this analyzer keeps its data.
+    const ingat = this.loadState().xrf_base;
+    const fixed = [...new Set([...(ingat ? [ingat] : []), first, ...XRF_PATH_GUESSES])];
     // mksh (Android 5+) has [ and globbing built in; ls -l prints size + date for the newest pick
-    const script =
-      `for b in ${fixed.map((p) => `'${p.replace(/'/g, '')}'`).join(' ')}; do f="$b/basedata/sample.dat"; ` +
-      `[ -f "$f" ] && echo "@@ $b" && ls -l "$f"; done 2>/dev/null; ` +
-      `for d in ${XRF_MOUNT_GLOBS.join(' ')}; do b="$d/TrueX"; f="$b/basedata/sample.dat"; ` +
-      `[ -f "$f" ] && echo "@@ $b" && ls -l "$f"; done 2>/dev/null; echo "@@end"`;
-    const out = await adb(['-s', serial, 'shell', script]).catch((e) => String(e.stdout || ''));
-    const found = [];
-    for (const block of out.split('@@ ').slice(1)) {
-      const [head, ...rest] = block.split('\n');
-      const base = head.trim();
-      if (!base || base === 'end' || found.some((f) => f.base === base)) continue;
-      const m = /\s(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)/.exec(rest.join(' '));
-      found.push({ base, when: m ? `${m[1]} ${m[2]}` : '' });
+    const sh = (pola) => adb(['-s', serial, 'shell', cariScript(pola)]).catch((e) => String(e.stdout || ''));
+    const q = (p) => `'${p.replace(/'/g, '')}'`;
+    let found = parseFound(await sh([...fixed.map((b) => `${q(b)}/basedata/sample.dat`), ...XRF_MOUNT_GLOBS.map((d) => `${d}/TrueX/basedata/sample.dat`)]));
+    // Not in the usual places: crawl the storage for any folder holding basedata/sample.dat (not every cycle).
+    if (!found.length && Date.now() - (this.crawlAt ?? 0) > XRF_CRAWL_EVERY_MS) {
+      this.crawlAt = Date.now();
+      this.log.info('[xrf] folder TrueX tidak ada di tempat biasa — mencari di seluruh penyimpanan alat…');
+      found = parseFound(await adb(['-s', serial, 'shell', cariScript(crawlPatterns())], 90_000).catch((e) => String(e.stdout || '')));
+      if (found.length) this.log.info(`[xrf] folder hasil ukur ditemukan: ${found.map((f) => f.base).join(', ')}`);
+      else this.log.warn('[xrf] pencarian selesai: tidak ada basedata/sample.dat di penyimpanan alat');
     }
     if (!found.length) {
       // listing blocked or nothing found: try the configured path, the pull below then says why
@@ -298,6 +327,11 @@ export class XrfPuller {
     if (pick.base !== first || found.length > 1)
       this.log.info(`[xrf] folder TrueX dipakai: ${pick.base}${found.length > 1 ? ` (juga ada: ${found.filter((f) => f !== pick).map((f) => f.base).join(', ')})` : ''}`);
     this.status = { ...this.status, path: pick.base };
+    if (pick.base !== first && pick.base !== ingat) {
+      const st = this.loadState();
+      st.xrf_base = pick.base;
+      this.saveState(st);
+    }
     return (this.base = pick.base);
   }
 
