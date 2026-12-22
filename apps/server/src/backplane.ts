@@ -42,7 +42,15 @@ export function startBackplane() {
 /** Publish a room event to the other processes. Fire-and-forget: local delivery already happened. */
 export function publish(ev: Record<string, unknown>) {
   if (!pub) return;
-  pub.publish('mcs:room', JSON.stringify({ ...ev, o: originId })).catch(() => {});
+  pub.publish('mcs:room', JSON.stringify({ ...ev, o: originId })).catch(gagalKirim);
+}
+
+/** A lost message is not retried, but it is logged (at most once a minute), so a full Redis (OOM) shows in the log. */
+let gagalTerakhir = 0;
+function gagalKirim(e: any) {
+  if (Date.now() - gagalTerakhir < 60_000) return;
+  gagalTerakhir = Date.now();
+  console.warn(`[backplane] pesan antar-proses tidak terkirim: ${e?.message ?? e}`);
 }
 
 /**

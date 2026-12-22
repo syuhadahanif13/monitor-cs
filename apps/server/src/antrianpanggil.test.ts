@@ -284,3 +284,36 @@ test('mesin antrian memeriksa username + PIN petugas', { skip: TEST_DATABASE_URL
   assert.equal(terkunci.statusCode, 429);
   assert.equal(terkunci.json().error.code, 'too_many_attempts');
 });
+
+test('tiket yang dibatalkan hilang dari konsol CS walau pesan Redis-nya hilang', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE_URL belum diatur' }, async () => {
+  const { applySchema, one, q } = await import('./db.ts');
+  const { panggil } = await import('./antrian.ts');
+  const { room, selaraskanPanggilan } = await import('./realtime.ts');
+  const { EventEmitter } = await import('node:events');
+  await applySchema();
+  const sfx = randomUUID().slice(0, 8);
+  const b = await one(`INSERT INTO branches (kode, nama, harga_murni) VALUES ($1, 'Cabang Selaras', 2000000) RETURNING id`, [`SL-${sfx}`]);
+  const cid = (await one(`INSERT INTO counters (branch_id, nama, display_token, agent_token) VALUES ($1, 'Counter 1', $2, $3) RETURNING id`, [b.id, randomUUID(), randomUUID()])).id as string;
+  // a CS console on this process (fake socket)
+  const ws: any = new EventEmitter();
+  ws.OPEN = 1;
+  ws.readyState = 1;
+  ws.sent = [] as any[];
+  ws.send = (m: string) => ws.sent.push(JSON.parse(m));
+  const klien = { ws, kind: 'staff', sending: new Map(), cams: null, biner: false } as any;
+  room(cid).clients.add(klien);
+  const panggilan = () => ws.sent.filter((m: any) => m.type === 'antrian_call');
+
+  const p = await panggil(cid, 'A7', { source: 'api' });
+  ws.sent.length = 0;
+  await selaraskanPanggilan();
+  assert.equal(panggilan().at(-1)?.call?.ticket, 'A7', 'tiket tampil');
+  // cancelled on another process whose Redis message never arrived: only the database knows
+  await q(`UPDATE antrian_panggilan SET status = 'batal' WHERE id = $1`, [p!.id]);
+  await selaraskanPanggilan();
+  assert.equal(panggilan().at(-1)?.call, null, 'tiket batal hilang dari konsol');
+  const n = panggilan().length;
+  await selaraskanPanggilan();
+  assert.equal(panggilan().length, n, 'tidak dikirim ulang bila tidak berubah');
+  room(cid).clients.delete(klien);
+});

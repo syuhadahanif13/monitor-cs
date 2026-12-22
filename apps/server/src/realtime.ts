@@ -354,6 +354,28 @@ function applyRemoteState(counterId: string, r: Room, key: string, value: any) {
 // A ticket called to this counter by the queue machine (or scanned by CS): shown on the CS console.
 onPanggilan((counterId, call) => broadcast(counterId, { type: 'antrian_call', call }, 'staff'));
 
+// A queue call reaches screens on other processes over Redis; a lost message (Redis full or briefly down) left a ticket
+// the queue machine had cancelled on the CS console until a reload (MOM). Every 20 s each process re-reads the call of the
+// counters its CS screens have open and sends it when it differs from what it last sent.
+const panggilanTerkirim = new Map<string, string>();
+export async function selaraskanPanggilan() {
+  for (const [counterId, r] of rooms) {
+    if (![...r.clients].some((c) => c.kind === 'staff')) {
+      panggilanTerkirim.delete(counterId);
+      continue;
+    }
+    try {
+      const data = JSON.stringify({ type: 'antrian_call', call: await panggilanCounter(counterId) });
+      if (panggilanTerkirim.get(counterId) === data) continue;
+      panggilanTerkirim.set(counterId, data);
+      localBroadcast(counterId, data, 'staff');
+    } catch (e: any) {
+      console.warn('[antrian] selaras', e.message);
+    }
+  }
+}
+setInterval(() => void selaraskanPanggilan(), 20_000).unref?.();
+
 export async function publishTx(counterId: string) {
   // One database round trip (remote database): the counter's active transaction is looked up inside the queries.
   sendTx(counterId, await loadActiveTx(counterId));
