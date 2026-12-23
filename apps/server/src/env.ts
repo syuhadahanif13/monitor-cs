@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 // caller, so `npm run dev` could not switch integrations off and tests ran against the database in .env.
 // Tests never reach the real CRM from .env either (a test that needs one sets its own stand-in before importing).
 // Outside services a test must never reach with the values in .env (production): a test that needs one sets its own.
-const HANYA_BUKAN_TES = new Set(['S3_BUCKET', 'S3_ENDPOINT', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'CRM_API_URL', 'CRM_API_KEY', 'ANTRIAN_WEBHOOK_URL', 'ANTRIAN_API_KEY', 'WA_DIAL_URL', 'WA_DIAL_PASSWORD', 'WA_WEBHOOK_URL', 'RAPIG_WORKER_URL', 'RAPIG_WORKER_TOKEN', 'RAPIG_SYSTEM_URL', 'RAPIG_SYSTEM_TOKEN']);
+const HANYA_BUKAN_TES = new Set(['S3_BUCKET', 'S3_ENDPOINT', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'CRM_API_URL', 'CRM_API_KEY', 'ANTRIAN_WEBHOOK_URL', 'ANTRIAN_API_KEY', 'WA_DIAL_URL', 'WA_DIAL_PASSWORD', 'WA_WEBHOOK_URL', 'RAPIG_WORKER_URL', 'RAPIG_WORKER_TOKEN', 'RAPIG_SYSTEM_URL', 'RAPIG_SYSTEM_TOKEN', 'APP_ENV', 'IDV_MOCK']);
 if (fs.existsSync('.env')) {
   for (const [k, v] of Object.entries(util.parseEnv(fs.readFileSync('.env', 'utf8'))))
     if (process.env[k] === undefined && !(process.env.TEST_DATABASE_URL && HANYA_BUKAN_TES.has(k))) process.env[k] = v;
@@ -32,6 +32,19 @@ function s3Env() {
 
 // The SDK adds /v1 itself.
 const aiBaseUrl = (process.env.AI_BASE_URL || '').trim().replace(/\/+$/, '').replace(/\/v1$/, '');
+
+/** APP_ENV: hanya staging/dev/development yang dikenal selain production; nilai lain = production. */
+export function parseAppEnv(v: string | undefined): 'production' | 'staging' | 'dev' {
+  const s = (v || '').trim().toLowerCase();
+  if (s === 'staging') return 'staging';
+  if (s === 'dev' || s === 'development') return 'dev';
+  return 'production';
+}
+
+/** IDV mock (verifikasi KTP dummy untuk uji staging) tidak pernah hidup di production. */
+export function idvMockAllowed(appEnv: string | undefined, flag: string | undefined): boolean {
+  return parseAppEnv(appEnv) !== 'production' && ['1', 'true'].includes((flag || '').trim().toLowerCase());
+}
 
 export const env = {
   port: Number(process.env.PORT ?? 8787),
@@ -88,6 +101,11 @@ export const env = {
   rapigWorkerToken: (process.env.RAPIG_WORKER_TOKEN || '').trim(),
   rapigSystemUrl: (process.env.RAPIG_SYSTEM_URL || '').trim().replace(/\/+$/, ''),
   rapigSystemToken: (process.env.RAPIG_SYSTEM_TOKEN || '').trim(),
+  // Lingkungan aplikasi: default production (paling aman). IDV_MOCK=1 hanya
+  // berlaku di staging/dev — di production selalu mati walau env terisi,
+  // supaya verifikasi KTP dummy tidak pernah lolos di production.
+  appEnv: parseAppEnv(process.env.APP_ENV),
+  idvMock: idvMockAllowed(process.env.APP_ENV, process.env.IDV_MOCK),
   aiModel: process.env.AI_MODEL || 'claude-opus-5-5',
   // Per task model; each falls back to AI_MODEL. Test before choosing a smaller model: on test
   // photos of a 7-segment scale display, Haiku 5.5 read 5/14 and Sonnet 5.5 6/14, Opus 5.5 13/14.
@@ -111,4 +129,10 @@ export const env = {
 
 if (env.secret === 'dev-secret-change-me') {
   console.warn('[env] APP_SECRET belum diatur — hanya untuk development.');
+}
+if (['1', 'true'].includes((process.env.IDV_MOCK || '').trim().toLowerCase()) && !env.idvMock) {
+  console.warn(`[env] IDV_MOCK diabaikan: APP_ENV=${env.appEnv} (mock hanya staging/dev).`);
+}
+if (env.idvMock) {
+  console.warn(`[env] IDV_MOCK AKTIF (APP_ENV=${env.appEnv}) — verifikasi KTP dummy lolos tanpa Dukcapil.`);
 }

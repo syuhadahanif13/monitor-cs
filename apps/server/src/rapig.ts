@@ -44,8 +44,43 @@ export function rapigList(entity: RapigEntity, limit: number) {
   return worker(`/list?entity=${entity}&limit=${n}`);
 }
 
-/** Candidate customer dari antrian yang menunggu verifikasi CS. */
-export const rapigCandidates = () => system('/candidates');
+/** Candidate customer dari antrian yang menunggu verifikasi CS (phone_hash hanya untuk validasi server). */
+export interface RapigCandidate {
+  id: string;
+  name: string | null;
+  phone_hash: string | null;
+  phone_mask: string | null;
+  branch_code: string | null;
+  branch_name: string | null;
+  source: string | null;
+  status: string | null;
+  created_at: string | null;
+}
 
-/** Verifikasi candidate: rapig-system menjawab 202, lalu customer menyatu ke master Rapig. */
-export const rapigVerify = (id: string, verifiedBy: string) => system('/verify', { method: 'POST', body: { id, verified_by: verifiedBy } });
+export async function rapigCandidates(): Promise<RapigCandidate[]> {
+  const r = (await system('/candidates')) as { candidates?: unknown };
+  const rows = Array.isArray(r?.candidates) ? r.candidates : Array.isArray(r) ? (r as unknown[]) : [];
+  return rows
+    .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+    .map((x) => ({
+      id: String(x.id ?? ''),
+      name: x.name == null ? null : String(x.name),
+      phone_hash: x.phone_hash == null ? null : String(x.phone_hash),
+      phone_mask: x.phone_mask == null ? null : String(x.phone_mask),
+      branch_code: x.branch_code == null ? null : String(x.branch_code),
+      branch_name: x.branch_name == null ? null : String(x.branch_name),
+      source: x.source == null ? null : String(x.source),
+      status: x.status == null ? null : String(x.status),
+      created_at: x.created_at == null ? null : String(x.created_at),
+    }))
+    .filter((x) => x.id);
+}
+
+/**
+ * Event customer verified/deleted dari Monitor-CS ke rapig-system
+ * (POST /customer-verified). Payload dibangun customerverified.ts:
+ * tanpa NIK/KTP/HP plaintext. Dipanggil publisher outbox (retry di sana).
+ */
+export const rapigCustomerVerified = (payload: unknown) => system('/customer-verified', { method: 'POST', body: payload });
+
+export const rapigSystemConfigured = () => !!(env.rapigSystemUrl && env.rapigSystemToken);
