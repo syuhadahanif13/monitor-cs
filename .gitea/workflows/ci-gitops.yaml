@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feat/rapig-system-staging
+      - feat/customer-verified-monitor
 
 jobs:
   build-and-push:

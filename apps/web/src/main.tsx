@@ -36,6 +36,7 @@ const UangMasuk = lazy(() => import('./pages/admin/UangMasuk'));
 const Checker = lazy(() => import('./pages/admin/Checker'));
 const HeadStore = lazy(() => import('./pages/admin/HeadStore'));
 const PenugasanCounter = lazy(() => import('./pages/admin/PenugasanCounter'));
+const Candidate = lazy(() => import('./pages/admin/Candidate'));
 // Customer (no login: tablet uses the counter token in the URL, documents use signed links)
 const Home = lazy(() => import('./pages/customer/Home'));
 const Tablet = lazy(() => import('./pages/customer/Tablet'));
@@ -59,6 +60,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/admin/login" element={<Login />} />
           <Route path="/admin" element={<Console />} />
           <Route path="/admin/riwayat" element={<Riwayat />} />
+          <Route path="/admin/candidate" element={<Candidate />} />
           <Route path="/admin/pengaturan" element={<Pengaturan />} />
           <Route path="/admin/akun" element={<Akun />} />
           <Route path="/admin/kamera" element={<Kamera />} />
