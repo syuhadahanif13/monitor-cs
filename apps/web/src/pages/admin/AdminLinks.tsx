@@ -9,6 +9,7 @@ const ADMIN = ['admin', 'superadmin'];
 const ITEMS = [
   { to: '/admin', label: 'Konsol', icon: 'point_of_sale', end: true, roles: COUNTER },
   { to: '/admin/riwayat', label: 'Riwayat', icon: 'history', roles: [...COUNTER, 'headstore', 'checker', 'finance'] },
+  { to: '/admin/candidate', label: 'Candidate', icon: 'how_to_reg', roles: [...COUNTER, 'headstore'] },
   { to: '/admin/kamera', label: 'Kamera', icon: 'videocam', roles: COUNTER },
   { to: '/headstore', label: 'Head Store', icon: 'verified_user', roles: ['headstore', ...ADMIN], end: true },
   { to: '/headstore/counter', label: 'Penugasan', icon: 'assignment_ind', roles: ['headstore', ...ADMIN] },
@@ -29,6 +30,7 @@ type NavBawah = { to: string; label: string; /** Figma icon in /figma-cs */ icon
 const CS_NAV: NavBawah[] = [
   { to: '/admin', label: 'Beranda', icon: 'nav-beranda', end: true },
   { to: '/admin/riwayat', label: 'Riwayat', icon: 'nav-riwayat' },
+  { to: '/admin/candidate', label: 'Candidate', ms: 'how_to_reg' },
   // Kamera: superadmin only
   { to: '/admin/kamera', label: 'Kamera', icon: 'nav-kamera', roles: ['superadmin'] },
   { to: '/admin/profil', label: 'Profil', icon: 'nav-profil' },
@@ -40,6 +42,7 @@ const NAV_BAWAH: Record<string, NavBawah[]> = {
     { to: '/headstore', label: 'Validasi', ms: 'verified_user', end: true },
     { to: '/headstore/counter', label: 'Counter', ms: 'assignment_ind' },
     { to: '/admin/riwayat', label: 'Riwayat', icon: 'nav-riwayat' },
+    { to: '/admin/candidate', label: 'Candidate', ms: 'how_to_reg' },
     { to: '/checker', label: 'Checker', ms: 'fact_check' },
     { to: '/edge', label: 'Edge', ms: 'router' },
     { to: '/admin/profil', label: 'Profil', icon: 'nav-profil' },

@@ -30,6 +30,7 @@ import {
 } from '@rajaemas/shared';
 import { cleanAgama, cleanDob, readIdDoc, readKtp } from '../ktp.ts';
 import { IdvError, idvEnabled, verifyIdentity } from '../idv.ts';
+import { enqueueVerifiedCustomerByNik } from '../customerverified.ts';
 import { audit, one, pool, q } from '../db.ts';
 import { reportSlug, type StaffSession } from '../auth.ts';
 import { loadTx, loadTxMany, notaUrlOf, hasilUrlOf } from '../txview.ts';
@@ -515,6 +516,16 @@ export async function transaksiRoutes(app: FastifyInstance) {
     if (ionbit) await audit(t!.id, s.nama, 'pelanggan.ionbit', { id: ionbit!.id, cocok: ionbit.cocok, sudahUlasan: ionbit.sudahUlasan, transaksi: ionbit.transaksi });
     await audit(t!.id, s.nama, 'tx.create', { no, hargaMurni: harga.hargaMurni, jenis, hargaJual: hj && { produk: hj.produk.length, diambil: hj.diambil }, hargaTabel: hargaTabel && { wilayah: hargaTabel.wilayahKarat.nama, diperbarui: hargaTabel.diperbarui } });
     if (idv) await audit(t!.id, s.nama, idv.result === 'verified' ? 'idv.verified' : 'idv.override', idv);
+    // Customer verified lewat transaksi diterbitkan ke Rapig/antrian lewat
+    // outbox; override (SIM/paspor/demo/tanpa Dukcapil) tidak. Gagal enqueue
+    // tidak menggagalkan transaksi — backfill publisher menyusulinya.
+    if (idv?.result === 'verified' && !demo) {
+      try {
+        await enqueueVerifiedCustomerByNik(cust.nik, { verifiedBy: s.nama });
+      } catch (e) {
+        req.log.warn({ err: e }, 'enqueue customer verified gagal — backfill menyusul');
+      }
+    }
     await publishTx(cid);
     await publishUnassigned(cid); // a new customer: the previous one's XRF readings leave the list
     // The previous customer's transaction was done but never closed: the queue machine still has that ticket open.
