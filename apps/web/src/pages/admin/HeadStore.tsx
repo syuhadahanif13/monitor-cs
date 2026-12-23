@@ -244,7 +244,13 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
   const docs: { label: string; url: string }[] = [
     ...tx.documents.map((d) => ({ label: d.kind === 'kepemilikan' ? 'Surat kepemilikan' : d.kind === 'persetujuan' ? 'Surat persetujuan (BAST)' : d.no, url: d.url })),
     ...(tx.notaUrl ? [{ label: 'Nota', url: tx.notaUrl }] : []),
-    ...(beli && tx.paidProofUrl && !tunai ? [{ label: 'Bukti transfer', url: tx.paidProofUrl }] : []),
+    ...(beli && !tunai
+      ? tx.buktiRekening?.length
+        ? tx.buktiRekening.filter((r) => r.url).map((r) => ({ label: `Bukti transfer ${r.untuk === 'lm_rei' ? 'LM Raja Emas' : 'LM brand lain'} (${r.bank} ${r.norek})`, url: r.url! }))
+        : tx.paidProofUrl
+          ? [{ label: 'Bukti transfer', url: tx.paidProofUrl }]
+          : []
+      : []),
     ...(campuran && tx.paidProof2Url ? [{ label: 'Foto uang tunai', url: tx.paidProof2Url }] : []),
     ...(beli
       ? []

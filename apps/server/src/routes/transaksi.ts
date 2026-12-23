@@ -23,6 +23,7 @@ import {
   nilaiPhase,
   totalTx,
   BIAYA_METERAI,
+  buktiRekeningKurang,
   STATUS_LABEL,
   STATUS_MANUAL,
   type TxJenis,
@@ -725,6 +726,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
               paid_by = CASE WHEN $6 THEN NULL ELSE paid_by END,
               paid_proof_path = CASE WHEN $6 THEN NULL ELSE paid_proof_path END,
               paid_proof2_path = CASE WHEN $6 THEN NULL ELSE paid_proof2_path END,
+              bukti_rekening = CASE WHEN $6 THEN '[]' ELSE bukti_rekening END,
               hs_validated_at = CASE WHEN $8 THEN NULL ELSE hs_validated_at END,
               hs_validated_by = CASE WHEN $8 THEN NULL ELSE hs_validated_by END,
               hs_validated_nama = CASE WHEN $8 THEN NULL ELSE hs_validated_nama END,
@@ -910,7 +912,15 @@ export async function transaksiRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const t = await txForStaff(s, id);
     if (t.status !== 'menunggu_pembayaran') throw bad('Transaksi belum siap dibayar');
-    const { bukti, bukti2, metode, diterima, tunai } = (req.body ?? {}) as { bukti?: string; bukti2?: string; metode?: MetodeBayar; diterima?: number; tunai?: number };
+    const { bukti, bukti2, metode, diterima, tunai, buktiRekening } = (req.body ?? {}) as {
+      bukti?: string;
+      bukti2?: string;
+      metode?: MetodeBayar;
+      diterima?: number;
+      tunai?: number;
+      /** bars of different brands → more than one company account: the transfer proof per account (lm_rei / lain) */
+      buktiRekening?: Partial<Record<'lm_rei' | 'lain', string>>;
+    };
     if (t.jenis === 'beli') {
       // The customer pays Raja Emas: cash at the counter (photo of the cash received), a transfer (proof), or split:
       // part cash, the rest by transfer (both). Required, so the Head Store and Finance see what came in.
@@ -927,7 +937,17 @@ export async function transaksiRoutes(app: FastifyInstance) {
       const harusTunai = metode === 'tunai' ? total : (bagianTunai ?? 0);
       // the cash photo: bukti for tunai, bukti2 for split (bukti = the transfer proof)
       const fotoTunai = metode === 'tunai' ? bukti : campuran ? bukti2 : undefined;
-      const buktiTransfer = metode === 'tunai' ? undefined : bukti;
+      // LM Raja Emas and other brands in one nota go to different accounts (see rekeningBeli): one proof per account
+      const rekening = (await loadTx(id))?.rekeningBeli ?? [];
+      const perRekening = rekening.length > 1 && metode !== 'tunai';
+      const kurang = perRekening ? buktiRekeningKurang(rekening, metode, buktiRekening ?? {}) : [];
+      if (kurang.length)
+        throw bad(
+          metode === 'campuran'
+            ? 'Unggah bukti transfer ke rekening yang menerima transfer'
+            : `Unggah bukti transfer ke ${kurang.map((r) => `${r.bank} ${r.norek} (${r.untuk === 'lm_rei' ? 'LM Raja Emas' : 'LM brand lain'})`).join(' dan ')}`,
+        );
+      const buktiTransfer = metode === 'tunai' ? undefined : perRekening ? rekening.map((r) => buktiRekening?.[r.untuk]).find(Boolean) : bukti;
       if (metode !== 'tunai' && !buktiTransfer) throw bad('Unggah bukti transfer dari pembeli');
       if (metode !== 'transfer' && !fotoTunai && !t.demo) throw bad('Foto uang tunai yang diterima dari pembeli');
       let uang: number | null = null;
@@ -939,18 +959,27 @@ export async function transaksiRoutes(app: FastifyInstance) {
         const f = d ? decodeUpload(d, true) : null;
         return f ? await saveFile('bukti', f.buf, f.ext) : null;
       };
-      const p = await simpan(metode === 'tunai' ? fotoTunai : buktiTransfer);
+      const perAkun = perRekening
+        ? await Promise.all(
+            rekening
+              .filter((r) => buktiRekening?.[r.untuk])
+              .map(async (r) => ({ untuk: r.untuk, bank: r.bank, norek: r.norek, atasNama: r.atasNama, jumlah: r.jumlah, path: await simpan(buktiRekening![r.untuk]) })),
+          )
+        : [];
+      // the first proof stays in paid_proof_path too, so every screen that knows only one proof still shows one
+      const p = perAkun.length ? perAkun[0].path : await simpan(metode === 'tunai' ? fotoTunai : buktiTransfer);
       const p2 = campuran ? await simpan(fotoTunai) : null;
       const pembayaran: PembayaranBeli = campuran ? { metode, tunai: bagianTunai, transfer: total - bagianTunai!, diterima: uang } : { metode, diterima: uang };
       // Recorded, not yet paid: Finance verifies the money came in (transfer on the account, cash handed in) before the
       // bars are handed over. Recording again while Finance has not decided replaces the earlier record.
       const r = await q(
-        `UPDATE transactions SET paid_proof_path = $1, paid_proof2_path = $6, pembayaran = $2, masuk_diajukan_at = now(), masuk_diajukan_by = $4, masuk_diajukan_nama = $5
+        `UPDATE transactions SET paid_proof_path = $1, paid_proof2_path = $6, pembayaran = $2, masuk_diajukan_at = now(), masuk_diajukan_by = $4, masuk_diajukan_nama = $5,
+                bukti_rekening = $7
           WHERE id = $3 AND status = 'menunggu_pembayaran' RETURNING id`,
-        [p, JSON.stringify(pembayaran), id, s.sid, s.nama, p2],
+        [p, JSON.stringify(pembayaran), id, s.sid, s.nama, p2, JSON.stringify(perAkun)],
       );
       if (!r.length) throw bad('Status transaksi sudah berubah — muat ulang halaman');
-      await audit(id, s.nama, 'tx.paid', { bukti: p, ...(p2 ? { bukti2: p2 } : {}), metode, total, ...(campuran ? { tunai: bagianTunai, transfer: total - bagianTunai! } : {}), diterima: uang, menungguFinance: true });
+      await audit(id, s.nama, 'tx.paid', { bukti: p, ...(p2 ? { bukti2: p2 } : {}), ...(perAkun.length ? { buktiRekening: perAkun } : {}), metode, total, ...(campuran ? { tunai: bagianTunai, transfer: total - bagianTunai! } : {}), diterima: uang, menungguFinance: true });
       await publishTx(t.counter_id);
       return { ok: true, menungguFinance: true };
     }

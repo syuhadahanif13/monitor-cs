@@ -359,6 +359,20 @@ export function rekeningBeli(beli: { jenis: string; harga: number }[], grup: { b
   if (lain > 0) out.push({ ...(grup ?? REKENING_BELI_DEFAULT), untuk: 'lain', jumlah: lain });
   return out;
 }
+/** Transfer proof for one company account of a beli paid to more than one account. */
+export interface BuktiRekening extends RekeningBeli {
+  url: string | null;
+}
+/**
+ * Which accounts need their own transfer proof: every account when the buyer pays by transfer; when part is paid in
+ * cash (campuran) the cash may cover one account, so at least one proof. Single account: none (the one bukti).
+ */
+export function buktiRekeningKurang(rekening: RekeningBeli[], metode: string, ada: Partial<Record<RekeningBeli['untuk'], unknown>>): RekeningBeli[] {
+  if (rekening.length < 2 || metode === 'tunai') return [];
+  const kurang = rekening.filter((r) => !ada[r.untuk]);
+  if (metode === 'campuran') return kurang.length === rekening.length ? kurang : [];
+  return kurang;
+}
 /** Brands without a price list: CS types gramasi and price. Any other brand can be typed too. */
 export const BRAND_LAIN = ['LM Antam', 'LM UBS', 'LM Galeri 24', 'LM Lotus Archi', 'LM HRTA', 'LM King Halim'];
 /** One product from the sell-price sheet (LM Raja Emas, Kitkat Gold, LM Budaya, …). Harga = per keping. */
@@ -516,6 +530,8 @@ export interface Transaction {
   } | null;
   /** Beli: company account(s) to transfer to, split by brand (see rekeningBeli). Empty for other kinds. */
   rekeningBeli?: RekeningBeli[];
+  /** Beli paid to more than one account: the transfer proof per account (empty = a single proof, paidProofUrl). */
+  buktiRekening?: BuktiRekening[];
   timeline: TimelineEntry[];
   createdAt: string;
   completedAt: string | null;

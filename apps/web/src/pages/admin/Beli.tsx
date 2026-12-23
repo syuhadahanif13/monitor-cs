@@ -2,7 +2,7 @@
 // Prices come from the list frozen in the transaction, or are typed for a brand that is not on it; one row
 // per bar, each with its serial number (unique per brand across all sales). Payment: cash or bank transfer.
 import { useEffect, useRef, useState } from 'react';
-import { BRAND_LAIN, LM_RAJA_EMAS, METODE_BAYAR_LABEL, STATUS_LABEL, gramasi, kurangSerial, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type ProdukLm, type Transaction } from '@rajaemas/shared';
+import { BRAND_LAIN, LM_RAJA_EMAS, METODE_BAYAR_LABEL, STATUS_LABEL, buktiRekeningKurang, gramasi, kurangSerial, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type ProdukLm, type RekeningBeli as Rek, type Transaction } from '@rajaemas/shared';
 import { api } from '../../api';
 import TidakJadi from '../../components/TidakJadi';
 import { TtdCs } from '../../components/TtdCs';
@@ -254,6 +254,10 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
   const [diterima, setDiterima] = useState('');
   const [bukti, setBukti] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  // LM Raja Emas and other brands in one nota: the buyer transfers to two company accounts, one proof each
+  const [buktiRek, setBuktiRek] = useState<Partial<Record<Rek['untuk'], string>>>({});
+  const perRekening = (tx.rekeningBeli?.length ?? 0) > 1 && metode !== 'tunai';
+  const kurangRek = buktiRekeningKurang(tx.rekeningBeli ?? [], metode, buktiRek);
   const [foto, setFoto] = useState<string | null>(null);
   const fotoRef = useRef<HTMLInputElement>(null);
   const uang = Number(diterima.replace(/\D/g, '')) || 0;
@@ -310,10 +314,23 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                   {kembalian ? ` · kembalian ${rupiah(kembalian)}` : ''}.{' '}
                   <b>Jangan serahkan logam mulia dulu</b> — halaman ini dan tablet pembeli berlanjut ke serah terima begitu Head Store dan Finance memverifikasinya.
                 </p>
-                {tx.paidProofUrl && (
-                  <a href={tx.paidProofUrl} target="_blank" rel="noreferrer">
-                    {tx.pembayaran?.metode === 'tunai' ? 'Lihat foto uang tunai' : 'Lihat bukti transfer'}
-                  </a>
+                {tx.buktiRekening?.length ? (
+                  tx.buktiRekening.map((r, i) => (
+                    <span key={r.untuk}>
+                      {i > 0 && ' · '}
+                      {r.url && (
+                        <a href={r.url} target="_blank" rel="noreferrer">
+                          Bukti transfer {r.untuk === 'lm_rei' ? 'LM Raja Emas' : 'LM brand lain'} ({r.bank} {r.norek})
+                        </a>
+                      )}
+                    </span>
+                  ))
+                ) : (
+                  tx.paidProofUrl && (
+                    <a href={tx.paidProofUrl} target="_blank" rel="noreferrer">
+                      {tx.pembayaran?.metode === 'tunai' ? 'Lihat foto uang tunai' : 'Lihat bukti transfer'}
+                    </a>
+                  )
                 )}
                 {tx.pembayaran?.metode === 'campuran' && tx.paidProof2Url && (
                   <>
@@ -378,6 +395,24 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
               {metode !== 'tunai' && (
                 <>
                   <RekeningBeli rekening={tx.rekeningBeli} judul={metode === 'campuran' && transferBagian > 0 ? `Pembeli transfer ${rupiah(transferBagian)} ke` : 'Pembeli transfer ke'} />
+                  {perRekening ? (
+                    <>
+                      <p className="muted" style={{ margin: '10px 0 0' }}>
+                        {metode === 'campuran'
+                          ? 'Unggah bukti transfer ke setiap rekening yang menerima transfer (minimal satu).'
+                          : 'Unggah bukti transfer untuk masing-masing rekening.'}
+                      </p>
+                      {(tx.rekeningBeli ?? []).map((r) => (
+                        <UnggahBuktiRekening
+                          key={r.untuk}
+                          rek={r}
+                          value={buktiRek[r.untuk] ?? null}
+                          onChange={(v) => setBuktiRek((b) => ({ ...b, [r.untuk]: v ?? undefined }))}
+                        />
+                      ))}
+                    </>
+                  ) : (
+                  <>
                   <div
                     className="panel"
                     style={{ minHeight: 110, marginTop: 10, cursor: 'pointer', background: '#fffaf0', color: 'var(--ink)', border: '2px dashed var(--gold)' }}
@@ -403,6 +438,8 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                       e.target.value = '';
                     }}
                   />
+                  </>
+                  )}
                 </>
               )}
               {metode !== 'transfer' && (
@@ -460,7 +497,7 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                 className="btn gold"
                 style={{ marginTop: 12 }}
                 disabled={
-                  (metode !== 'tunai' && !bukti) ||
+                  (metode !== 'tunai' && (perRekening ? kurangRek.length > 0 : !bukti)) ||
                   (metode !== 'transfer' && ((uang > 0 && uang < harusTunai) || (!foto && !tx.demo))) ||
                   (metode === 'campuran' && (bagianTunai <= 0 || bagianTunai >= total))
                 }
@@ -471,7 +508,8 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                         body: {
                           metode,
                           // tunai: the cash photo; transfer and split: the transfer proof (split sends the cash photo as bukti2)
-                          bukti: (metode === 'tunai' ? foto : bukti) ?? undefined,
+                          bukti: (metode === 'tunai' ? foto : perRekening ? null : bukti) ?? undefined,
+                          buktiRekening: perRekening ? buktiRek : undefined,
                           bukti2: metode === 'campuran' ? (foto ?? undefined) : undefined,
                           tunai: metode === 'campuran' ? bagianTunai : undefined,
                           diterima: metode !== 'transfer' && uang ? uang : undefined,
@@ -543,6 +581,47 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Transfer proof for one company account (beli of LM Raja Emas together with other brands). */
+function UnggahBuktiRekening({ rek, value, onChange }: { rek: Rek; value: string | null; onChange: (v: string | null) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const label = rek.untuk === 'lm_rei' ? 'LM Raja Emas' : 'LM brand lain';
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 14 }}>
+        <span>
+          <b>{label}</b> · {rek.bank} {rek.norek} a.n. {rek.atasNama}
+        </span>
+        <b>{rupiah(rek.jumlah)}</b>
+      </div>
+      <div
+        className="panel"
+        style={{ minHeight: 90, marginTop: 6, cursor: 'pointer', background: '#fffaf0', color: 'var(--ink)', border: `2px dashed ${value ? 'var(--gold)' : 'var(--line, #d9cfa8)'}` }}
+        onClick={() => ref.current?.click()}
+      >
+        {value && value.startsWith('data:image') ? (
+          <img src={value} alt={`Bukti transfer ${label}`} style={{ objectFit: 'contain' }} />
+        ) : (
+          <div style={{ textAlign: 'center' }}>
+            <div style={{ fontSize: 22 }}>🧾</div>
+            <b>{value ? `PDF bukti transfer ${label} dipilih` : `Pilih bukti transfer ke rekening ${label} (JPG, PNG, PDF)`}</b>
+          </div>
+        )}
+      </div>
+      <input
+        ref={ref}
+        type="file"
+        accept="image/jpeg,image/png,application/pdf"
+        hidden
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          if (f) onChange(await fileToDataUrl(f));
+          e.target.value = '';
+        }}
+      />
     </div>
   );
 }

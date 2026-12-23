@@ -302,7 +302,7 @@ export async function financeRoutes(app: FastifyInstance) {
     if (alasan.length < 5) throw bad('Tulis alasan pembatalan pembayaran');
     cekPegang(t, s);
     await q(
-      `UPDATE transactions SET status = 'menunggu_pembayaran', step = 'pembayaran', paid_at = NULL, completed_at = NULL, paid_proof_path = NULL, paid_proof2_path = NULL, paid_by = NULL, paid_by_nama = NULL
+      `UPDATE transactions SET status = 'menunggu_pembayaran', step = 'pembayaran', paid_at = NULL, completed_at = NULL, paid_proof_path = NULL, paid_proof2_path = NULL, bukti_rekening = '[]', paid_by = NULL, paid_by_nama = NULL
         WHERE id = $1 AND status IN ('dibayar', 'lunas') AND received_at IS NULL`,
       [t.id],
     );

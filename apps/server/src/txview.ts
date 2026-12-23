@@ -169,6 +169,7 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     ratingComment: t.rating_comment,
     paidProofUrl: fileUrl(t.paid_proof_path),
     paidProof2Url: fileUrl(t.paid_proof2_path),
+    buktiRekening: (t.bukti_rekening ?? []).map(({ path, ...r }: any) => ({ ...r, jumlah: Number(r.jumlah), url: fileUrl(path) })),
     receiptSignatureUrl: fileUrl(t.receipt_signature_path),
     receivedAt: t.received_at?.toISOString() ?? null,
     waSentAt: t.wa_sent_at?.toISOString() ?? null,

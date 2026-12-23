@@ -26,6 +26,8 @@ interface Baris {
   buktiUrl: string | null;
   /** split payment: photo of the cash part */
   bukti2Url?: string | null;
+  /** LM Raja Emas with other brands: one transfer proof per company account (empty = the single buktiUrl) */
+  buktiRekening?: { untuk: 'lm_rei' | 'lain'; bank: string; norek: string; atasNama: string; jumlah: number; url: string | null }[];
   notaUrl: string | null;
 }
 interface Data {
@@ -139,7 +141,34 @@ export default function UangMasuk() {
               return (
                 <article key={r.id} className="card um-card">
                   <div className="um-bukti">
-                    {r.buktiUrl ? (
+                    {r.buktiRekening?.length ? (
+                      r.buktiRekening.map((b) => {
+                        const label = b.untuk === 'lm_rei' ? 'LM Raja Emas' : 'LM brand lain';
+                        return (
+                          <div key={b.untuk} className="um-bukti-rek">
+                            <div className="um-bukti-label">
+                              {label} · {b.bank} {b.norek} · <b>{rupiah(b.jumlah)}</b>
+                            </div>
+                            {b.url ? (
+                              <a href={b.url} target="_blank" rel="noreferrer" title={`Buka bukti transfer ${label}`}>
+                                {/\.pdf(\?|$)/i.test(b.url) ? (
+                                  <span className="um-pdf">
+                                    <span className="ms" aria-hidden>
+                                      picture_as_pdf
+                                    </span>
+                                    Bukti transfer {label} (PDF)
+                                  </span>
+                                ) : (
+                                  <img src={b.url} alt={`Bukti transfer ${label} ${r.no}`} />
+                                )}
+                              </a>
+                            ) : (
+                              <span className="um-pdf">Tanpa bukti transfer</span>
+                            )}
+                          </div>
+                        );
+                      })
+                    ) : r.buktiUrl ? (
                       <a href={r.buktiUrl} target="_blank" rel="noreferrer" title={metode === 'tunai' ? 'Buka foto uang tunai' : 'Buka bukti transfer'}>
                         {pdf ? (
                           <span className="um-pdf">
