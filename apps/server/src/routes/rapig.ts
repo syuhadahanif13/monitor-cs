@@ -70,6 +70,13 @@ export async function rapigRoutes(app: FastifyInstance) {
     await candidatePending(id);
     const b = (req.body ?? {}) as { image?: string };
     const img = decodeUpload(b.image ?? '', false);
+    // IDV_MOCK (staging/dev saja): KTP dummy tidak dibaca OCR/AI — CS
+    // mengisi manual dan verify-ktp mock yang memutuskan. Tanpa ini
+    // upload dummy menggantung di OCR/AI eksternal.
+    if (env.idvMock) {
+      const path = await saveFile('ktp', img.buf, img.ext);
+      return { ref: ktpRef(path), nik: null, nama: null, tglLahir: null, alamat: null, agama: null, kota: null, source: null, note: 'IDV_MOCK: OCR dilewati, isi manual' };
+    }
     const [path, read] = await Promise.all([saveFile('ktp', img.buf, img.ext), readKtp(img.buf, img.mime as 'image/jpeg' | 'image/png')]);
     return { ref: ktpRef(path), ...read };
   });
