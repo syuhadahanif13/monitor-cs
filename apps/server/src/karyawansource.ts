@@ -25,8 +25,20 @@
 // Finance accounts are only added from the data: once made, the data never corrects them (name, role, branch) nor
 // switches them off — admin pusat keeps them (2026-12-17).
 //
+// Source since 2026-12-24: RAPIG (rapig-core gateway) when RAPIG_API_KEY + RAPIG_HMAC_SECRET are set — the old employee
+// API (api-rei-a.vercel.app) is gone. RAPIG has other field names and coarser branch names ("REI Jogja 2" holds people
+// of Yogyakarta, Sleman and Yogyakarta 2), so with RAPIG (admin pusat's choice, 2026-12-24):
+//  - an existing account keeps its branch; branch names are not changed and no branch is created. A RAPIG branch name
+//    is paired with the branch where more than half of its people's accounts are now, else by words (without "REI");
+//    "Office …" / "Produksi …" (head office, factory) are never paired by the sync; a name with
+//    neither waits for admin pusat in Pengaturan (its new people get no account until then).
+//  - roles: CS = divisi Frontliner except Security Cabang (and Head Store / Vice Head); finance = jabatan Finance Staff /
+//    Finance Asisten Manajer / Finance Manajer; checkers cannot be told apart from other Final QC staff, so checker
+//    accounts are not this sync's business.
+//
 // Guards: an incomplete answer (fewer records than total), zero Head Stores, or a sync that would switch off more than
 // max(10, 10%) active personal accounts changes nothing (admin pusat can force the last one).
+import crypto from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { audit, pool, q } from './db.ts';
 import { words } from './crmmatch.ts';
@@ -34,9 +46,15 @@ import { batasNonaktif } from './crmsource.ts';
 import { csDariKaryawan, diToko, isCsKaryawan, kunciNip, pasangkanCs, PERAN_KARYAWAN, peranKaryawan, type PeranKaryawan } from './karyawancs.ts';
 import { buatCounterAwal } from './counterawal.ts';
 
-const apiUrl = () => (process.env.KARYAWAN_API_URL ?? '').trim() || 'https://api-rei-a.vercel.app/api/v1/employees';
+const rapigUrl = () => ((process.env.RAPIG_API_URL ?? '').trim() || 'https://api-rapig.rajaemas.cloud').replace(/\/+$/, '');
+const rapigKey = () => (process.env.RAPIG_API_KEY ?? '').trim();
+const rapigSecret = () => (process.env.RAPIG_HMAC_SECRET ?? '').trim();
+/** Employee data from RAPIG (key + HMAC secret set) instead of the old employee API. */
+export const sumberRapig = () => !!rapigKey() && !!rapigSecret();
+const apiUrl = () =>
+  sumberRapig() ? `${rapigUrl()}/api/karyawan/employees` : (process.env.KARYAWAN_API_URL ?? '').trim() || 'https://api-rei-a.vercel.app/api/v1/employees';
 const apiKey = () => (process.env.KARYAWAN_API_KEY ?? '').trim();
-export const karyawanEnabled = () => !!apiKey();
+export const karyawanEnabled = () => sumberRapig() || !!apiKey();
 
 const SYNC_EVERY_MS = 6 * 3600_000;
 const PAGE = 500;
@@ -101,7 +119,7 @@ export class SyncHeld extends Error {
   ) {
     super(
       `sinkron dibatalkan: ${deactivate} dari ${active} akun pribadi (Head Store / CS) akan dinonaktifkan (batas ${batasNonaktif(active)}). ` +
-        `Periksa KARYAWAN_API_URL / KARYAWAN_API_KEY; bila memang benar, admin pusat dapat memaksa sinkron`,
+        `Periksa sumber data karyawan (RAPIG_API_KEY / KARYAWAN_API_KEY); bila memang benar, admin pusat dapat memaksa sinkron`,
     );
   }
 }
@@ -163,16 +181,53 @@ let status: {
 export const menungguAkun = () => status.menunggu;
 let running: Promise<KaryawanResult> | null = null;
 
+/** RAPIG request headers: X-API-Key + HMAC-SHA256 over METHOD, path+query, timestamp, nonce and the body hash. */
+export function rapigHeaders(pathWithQuery: string, key: string, secret: string, now = Date.now()) {
+  const ts = String(now);
+  const nonce = crypto.randomBytes(16).toString('base64url');
+  const canonical = `GET\n${pathWithQuery}\n${ts}\n${nonce}\n${crypto.createHash('sha256').update('').digest('hex')}`;
+  return { 'X-API-Key': key, 'X-Timestamp': ts, 'X-Nonce': nonce, 'X-Signature': crypto.createHmac('sha256', secret).update(canonical).digest('hex') };
+}
+
+const FINANCE_RAPIG = ['finance staff', 'finance asisten manajer', 'finance manajer'];
+/**
+ * A RAPIG employee in the shape the sync knows (karyawancs.ts peranKaryawan): sub_divisi Frontliner for CS (not Security
+ * Cabang), sub_divisi + cabang Finance for finance staff; any other divisi gives no role. Checkers are never derived.
+ */
+export function dariRapig(r: any): Karyawan {
+  const divisi = teks(r?.divisi);
+  const jabatan = teks(r?.jabatan);
+  const j = (jabatan ?? '').toLowerCase();
+  const finance = FINANCE_RAPIG.includes(j);
+  const frontliner = divisi?.toLowerCase() === 'frontliner' && j !== 'security cabang';
+  return {
+    nip: String(r?.nip ?? '').trim(),
+    nama: String(r?.nama_lengkap ?? r?.nama ?? '').trim(),
+    cabang: finance ? 'Finance' : teks(r?.cabang_toko),
+    perusahaan: teks(r?.perusahaan),
+    sub_divisi: finance ? 'Finance' : frontliner ? 'Frontliner' : divisi && divisi.toLowerCase() !== 'frontliner' ? divisi : null,
+    posisi_jabatan: jabatan,
+    kategori_jabatan: teks(r?.kategori_jabatan),
+  };
+}
+
 async function page(offset: number): Promise<{ data: Karyawan[]; total: number }> {
-  const res = await fetch(`${apiUrl()}?limit=${PAGE}&offset=${offset}`, {
-    headers: { 'X-API-Key': apiKey(), accept: 'application/json', 'user-agent': 'RajaEmas-CSMonitor/1.0' },
+  const rapig = sumberRapig();
+  const path = rapig ? `/api/karyawan/employees?limit=${PAGE}&offset=${offset}&status_aktif=1` : null;
+  const res = await fetch(rapig ? `${rapigUrl()}${path}` : `${apiUrl()}?limit=${PAGE}&offset=${offset}`, {
+    headers: {
+      ...(rapig ? rapigHeaders(path!, rapigKey(), rapigSecret()) : { 'X-API-Key': apiKey() }),
+      accept: 'application/json',
+      'user-agent': 'RajaEmas-CSMonitor/1.0',
+    },
     signal: AbortSignal.timeout(30_000),
   });
   const body: any = await res.json().catch(() => null);
-  if (res.status === 401 || res.status === 403) throw new Error(`kunci API karyawan ditolak (${res.status})`);
+  if (res.status === 401 || res.status === 403)
+    throw new Error(`kunci API karyawan ditolak (${res.status}${body?.error?.code ? ` ${body.error.code}` : ''})`);
   if (!res.ok || !Array.isArray(body?.data) || typeof body?.total !== 'number')
-    throw new Error(`HTTP ${res.status}: ${body?.detail ?? body?.message ?? 'format respons tidak dikenal'}`);
-  return { data: body.data, total: body.total };
+    throw new Error(`HTTP ${res.status}: ${body?.error?.message ?? body?.detail ?? body?.message ?? 'format respons tidak dikenal'}`);
+  return { data: rapig ? body.data.map(dariRapig) : body.data, total: body.total };
 }
 
 /** Every employee, or an error: a short list would otherwise switch accounts off. */
@@ -232,7 +287,7 @@ async function buatCabang(c: PoolClient, nama: string, branches: { kode: string 
   return b;
 }
 
-async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force: boolean, ch: Changes): Promise<Menunggu[]> {
+async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force: boolean, ch: Changes, rapig = false): Promise<Menunggu[]> {
   const branches = (await c.query('SELECT id, kode, nama, nama_karyawan FROM branches WHERE NOT gudang')).rows as {
     id: string;
     kode: string;
@@ -251,7 +306,7 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
   // one, else the shortest code), move the other's accounts and name pairs over, and remove it when it has no history;
   // a double that has history only loses the name.
   const perNama = new Map<string, typeof branches>();
-  for (const b of branches) if (b.nama_karyawan) perNama.set(b.nama_karyawan, [...(perNama.get(b.nama_karyawan) ?? []), b]);
+  if (!rapig) for (const b of branches) if (b.nama_karyawan) perNama.set(b.nama_karyawan, [...(perNama.get(b.nama_karyawan) ?? []), b]);
   for (const [nama, bs] of perNama) {
     if (bs.length < 2) continue;
     const crm = new Set((await c.query('SELECT id FROM branches WHERE id = ANY($1::uuid[]) AND crm_outlet_id IS NOT NULL', [bs.map((b) => b.id)])).rows.map((r) => r.id));
@@ -281,9 +336,48 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
   const jumlah = new Map<string, number>();
   for (const k of people) { const n = teks(k.cabang); if (n && diToko(peranKaryawan(k))) jumlah.set(n, (jumlah.get(n) ?? 0) + 1); }
   const names = [...jumlah.keys()].sort();
+  // RAPIG: the branch where most of a name's people have their (shop) account now.
+  const mayoritas = new Map<string, string>();
+  if (rapig) {
+    const akun = new Map(
+      (await c.query(`SELECT nip, branch_id FROM staff WHERE nip IS NOT NULL AND active AND role IN ('cs', 'headstore')`)).rows.map((r) => [kunciNip(r.nip), r.branch_id as string]),
+    );
+    const hitung = new Map<string, Map<string, number>>();
+    for (const k of people) {
+      const n = teks(k.cabang);
+      const b = akun.get(kunciNip(k.nip));
+      if (!n || !b || !diToko(peranKaryawan(k))) continue;
+      const m = hitung.get(n) ?? new Map<string, number>();
+      m.set(b, (m.get(b) ?? 0) + 1);
+      hitung.set(n, m);
+    }
+    for (const [n, m] of hitung) {
+      const [b, jml] = [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+      const semua = [...m.values()].reduce((x, y) => x + y, 0);
+      if (jml * 2 > semua) mayoritas.set(n, b); // more than half, else admin pusat picks
+    }
+  }
   const want = new Map<string, string | null>();
   for (const nama of names) {
     const p = pairs.get(nama);
+    if (rapig) {
+      const kata = nama.replace(/^REI\s+/i, '');
+      // Head office and factory ("Office Cengkareng", "Produksi Citra") are no shop: only admin pusat pairs them.
+      if (/^(office|produksi)\b/i.test(nama)) {
+        want.set(nama, p?.manual ? p.branch_id : null);
+        continue;
+      }
+      want.set(
+        nama,
+        p?.manual
+          ? p.branch_id
+          : ((p?.branch_id && byId.has(p.branch_id) ? p.branch_id : null) ??
+              mayoritas.get(nama) ??
+              byKode.get(CABANG_AWAL[kata] ?? '')?.id ??
+              cocokCabang(kata, branches)),
+      );
+      continue;
+    }
     // The branch already carrying this name comes first: an older version of this sync (or a hand edit) may have pointed
     // the name elsewhere since.
     const sendiri = branches.find((b) => b.nama_karyawan === nama)?.id ?? null;
@@ -308,7 +402,8 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
   };
   const klaim = new Map<string, string[]>();
   for (const [nama, id] of want) if (id) klaim.set(id, [...(klaim.get(id) ?? []), nama]);
-  for (const [id, ns] of klaim) {
+  // RAPIG names are coarser: several may share one branch.
+  for (const [id, ns] of rapig ? [] : klaim) {
     if (ns.length < 2) continue;
     const manual = ns.filter((n) => pairs.get(n)?.manual);
     const bernama = ns.filter((n) => byId.get(id)!.nama_karyawan === n);
@@ -333,7 +428,7 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
     const p = pairs.get(nama);
     let id = want.get(nama) ?? null;
     // No branch for this name yet: create it. A manual pair without a branch = admin pusat said it is no shop.
-    if (!id && !p?.manual) {
+    if (!id && !p?.manual && !rapig) {
       const b = await buatCabang(c, nama, branches);
       branches.push(b);
       byKode.set(b.kode, b);
@@ -354,7 +449,7 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
   }
   // The branch name is the employee-data name. nama_karyawan keeps it there: the CRM and REI syncs no longer rename it.
   const namaOf = new Map<string, string>();
-  for (const [nama, id] of cabangOf) {
+  for (const [nama, id] of rapig ? [] : cabangOf) {
     if (!id) continue;
     const cur = namaOf.get(id);
     if (!cur || (jumlah.get(nama) ?? 0) > (jumlah.get(cur) ?? 0)) namaOf.set(id, nama);
@@ -371,11 +466,22 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
   }
   // Finance and checkers: the head office branch (PST), like the shared finance / checker accounts.
   const pusat = byKode.get('PST')?.id ?? null;
-  const branchOf = (k: Karyawan) => (diToko(peranKaryawan(k)) ? (cabangOf.get(teks(k.cabang) ?? '') ?? null) : pusat);
+  const branchOf0 = (k: Karyawan) => (diToko(peranKaryawan(k)) ? (cabangOf.get(teks(k.cabang) ?? '') ?? null) : pusat);
 
   // 2. CRM CS accounts without a NIP: pair them with CS employees who have no account yet.
   const staff = (await c.query('SELECT id, nama, username, branch_id, active, nip, jabatan, role, crm_cs_id FROM staff')).rows;
   const byNip = new Map(staff.filter((s) => s.nip).map((s) => [kunciNip(s.nip), s]));
+  // RAPIG: someone who already has a shop account stays at that branch while they keep a shop role — unless admin pusat
+  // marked their branch name as no shop (a closed shop): then no shop account.
+  const bukanToko = (k: Karyawan) => {
+    const p = pairs.get(teks(k.cabang) ?? '');
+    return !!p?.manual && !p.branch_id;
+  };
+  const branchOf = (k: Karyawan) => {
+    if (rapig && diToko(peranKaryawan(k)) && bukanToko(k)) return null;
+    const s = rapig ? byNip.get(kunciNip(k.nip)) : null;
+    return s?.branch_id && diToko(s.role) && diToko(peranKaryawan(k)) ? (s.branch_id as string) : branchOf0(k);
+  };
   const lamaCs = () => staff.filter((s) => s.role === 'cs' && !s.nip && s.active && s.crm_cs_id != null);
   if (withCs) {
     const orang = people.filter((k) => isCsKaryawan(k) && !byNip.has(kunciNip(k.nip))).map((k) => ({ nip: k.nip, nama: String(k.nama ?? ''), branchId: branchOf(k) }));
@@ -416,8 +522,9 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
   // Without the CS part, CS accounts linked to a NIP are not this sync's business. Admin pusat / admin cabang accounts
   // that carry a NIP are not either. Finance accounts neither (admin pusat, 2026-12-17): the employee data does not
   // correct them — name, role and branch stay as set, and they are never switched off. It only adds new ones.
+  // RAPIG cannot tell checkers apart: checker accounts are left alone too.
   const mine = (s: { nip: string | null; role: string }) =>
-    !!s.nip && PERAN_KARYAWAN.includes(s.role as PeranKaryawan) && s.role !== 'finance' && (withCs || s.role !== 'cs');
+    !!s.nip && PERAN_KARYAWAN.includes(s.role as PeranKaryawan) && s.role !== 'finance' && !(rapig && s.role === 'checker') && (withCs || s.role !== 'cs');
   const active = staff.filter((s) => mine(s) && s.active).length;
   const drop = staff.filter((s) => mine(s) && s.active && !keep.has(kunciNip(s.nip)));
   if (!force && drop.length > batasNonaktif(active)) throw new SyncHeld(drop.length, active);
@@ -429,6 +536,7 @@ async function simpan(c: PoolClient, people: Karyawan[], withCs: boolean, force:
     const s = byNip.get(kunciNip(k.nip));
     if (s) {
       if (s.role === 'finance') continue; // finance accounts: not corrected from the employee data (see mine)
+      if (rapig && s.role === 'checker') continue; // checkers: see mine
       // The role follows the employee data (CS → Head Store, Frontliner → Finance, …); an admin account keeps its role.
       const nextRole = PERAN_KARYAWAN.includes(s.role) ? role : s.role;
       if (s.nama !== nama || s.branch_id !== branchId || !s.active || s.jabatan !== jabatan || s.role !== nextRole) {
@@ -487,7 +595,7 @@ async function doSync(actor: string, force: boolean): Promise<KaryawanResult> {
     const c = await pool.connect();
     try {
       await c.query('BEGIN');
-      menunggu = await simpan(c, all.filter((k) => { const r = peranKaryawan(k); return !!r && (withCs || r !== 'cs'); }), withCs, force, changes);
+      menunggu = await simpan(c, all.filter((k) => { const r = peranKaryawan(k); return !!r && (withCs || r !== 'cs'); }), withCs, force, changes, sumberRapig());
       await c.query('COMMIT');
     } catch (e) {
       await c.query('ROLLBACK').catch(() => {});
@@ -520,7 +628,7 @@ async function doSync(actor: string, force: boolean): Promise<KaryawanResult> {
 
 /** One sync at a time; a second caller waits for the running one. */
 export function syncKaryawan(actor = 'sistem', force = false): Promise<KaryawanResult> {
-  if (!karyawanEnabled()) return Promise.resolve({ ok: false, error: 'KARYAWAN_API_KEY belum diisi' });
+  if (!karyawanEnabled()) return Promise.resolve({ ok: false, error: 'RAPIG_API_KEY + RAPIG_HMAC_SECRET (atau KARYAWAN_API_KEY) belum diisi' });
   running ??= doSync(actor, force).finally(() => (running = null));
   return running;
 }
@@ -528,7 +636,7 @@ export function syncKaryawan(actor = 'sistem', force = false): Promise<KaryawanR
 /** First run after `setelah` (the branch syncs: employees are paired with branches by name). */
 export function startKaryawanSync(setelah: Promise<unknown> = Promise.resolve()) {
   if (!karyawanEnabled()) {
-    console.log('[karyawan] KARYAWAN_API_KEY kosong — akun Head Store tidak disinkron dari data karyawan REI');
+    console.log('[karyawan] RAPIG_API_KEY / KARYAWAN_API_KEY kosong — akun Head Store tidak disinkron dari data karyawan REI');
     return;
   }
   void setelah.catch(() => {}).then(() => syncKaryawan()).then((r) =>

@@ -304,3 +304,106 @@ test('sinkron karyawan: akun CS dari CRM dipasangkan, sisanya nonaktif, finance 
   assert.equal((await one('SELECT active FROM staff WHERE id = $1', [ade.id])).active, true, 'tidak ada di data: tetap aktif');
   assert.equal((await one('SELECT active FROM staff WHERE id = $1', [siti.id])).active, true, 'finance tidak dinonaktifkan');
 });
+
+test('RAPIG: tanda tangan HMAC dan bentuk data karyawan', async () => {
+  const crypto = await import('node:crypto');
+  const { rapigHeaders, dariRapig } = await import('./karyawansource.ts');
+  const { peranKaryawan } = await import('./karyawancs.ts');
+  const h = rapigHeaders('/api/karyawan/employees?limit=1', 'rek_1_x', 'rahasia', 1_700_000_000_000);
+  const kanon = `GET\n/api/karyawan/employees?limit=1\n1700000000000\n${h['X-Nonce']}\n${crypto.createHash('sha256').update('').digest('hex')}`;
+  assert.equal(h['X-Signature'], crypto.createHmac('sha256', 'rahasia').update(kanon).digest('hex'));
+  assert.match(h['X-Nonce'], /^[A-Za-z0-9_-]{16,128}$/);
+  const r = (divisi: string, jabatan: string, kategori_jabatan: string | null = 'Staff', cabang_toko = 'REI Subang') =>
+    peranKaryawan(dariRapig({ nip: 'EMA.1', nama_lengkap: 'A', divisi, jabatan, kategori_jabatan, cabang_toko }));
+  assert.equal(r('Frontliner', 'Customer Service'), 'cs');
+  assert.equal(r('Frontliner', 'Koordinator', 'Koordinator'), 'cs');
+  assert.equal(r('Frontliner', 'Content Creator Cabang'), 'cs');
+  assert.equal(r('Frontliner', 'Security Cabang'), null, 'security tidak mendapat akun');
+  assert.equal(r('Frontliner', 'Head Store', 'Head Store'), 'headstore');
+  assert.equal(r('Frontliner', 'Vice Head Store', 'Vice Head'), 'headstore');
+  assert.equal(r('Finance, Accounting, & Tax', 'Finance Staff', null, 'Office Cengkareng'), 'finance');
+  assert.equal(r('Finance, Accounting, & Tax', 'Finance Manajer', null, 'Office Cengkareng'), 'finance');
+  assert.equal(r('Finance, Accounting, & Tax', 'GL & Reporting Staff', 'Staff', 'Office Petojo'), null);
+  assert.equal(r('Refinery & Head Office Opperational Support', 'Final QC A', null, 'Office Cengkareng'), null, 'checker tidak diturunkan');
+  assert.equal(dariRapig({ nip: ' EMA.2 ', nama_lengkap: 'Budi', cabang_toko: 'REI Solo' }).nama, 'Budi');
+});
+
+test('sinkron karyawan dari RAPIG: cabang akun lama tetap, nama cabang tidak diubah, checker dibiarkan', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE_URL belum diatur' }, async (t) => {
+  const crypto = await import('node:crypto');
+  const n = randomInt(1_000_000, 900_000_000);
+  const x = Array.from({ length: 8 }, () => String.fromCharCode(65 + randomInt(26))).join('');
+  const emp = (i: number, cabang_toko: string, divisi: string, jabatan: string, kategori_jabatan: string | null = 'Staff') => ({
+    id: i, nip: `R${n}.${i}`, nama_lengkap: `Orang ${i} ${x}`, divisi, jabatan, kategori_jabatan, cabang_toko, perusahaan: 'PT Uji', status_aktif: 1,
+  });
+  const echo = `REI Echo${x} 2`;
+  const data = [
+    emp(1, echo, 'Frontliner', 'Head Store', 'Head Store'),
+    emp(2, `REI Golf${x}`, 'Frontliner', 'Customer Service'), // has an account at Echo: stays there
+    emp(3, 'Office Cengkareng', 'Refinery & Head Office Opperational Support', 'Final QC A', null), // checker account: left alone
+    emp(4, echo, 'Frontliner', 'Customer Service'), // new: Echo, where most of "REI Echo… 2" are
+    emp(5, echo, 'Frontliner', 'Security Cabang'), // no account
+    emp(6, `REI Hotel${x}`, 'Frontliner', 'Customer Service'), // no branch for the name: waits for admin pusat
+    emp(7, 'Office Cengkareng', 'Finance, Accounting, & Tax', 'Finance Staff', null), // finance at the head office
+    emp(8, 'Office Cengkareng', 'Frontliner', 'Customer Service'), // head office is no shop: waits for admin pusat
+  ];
+  const secret = 'rahasia-uji';
+  let ditolak = 0;
+  const srv = http.createServer((req, res) => {
+    const h = req.headers;
+    const kanon = `GET\n${req.url}\n${h['x-timestamp']}\n${h['x-nonce']}\n${crypto.createHash('sha256').update('').digest('hex')}`;
+    res.setHeader('content-type', 'application/json');
+    if (h['x-api-key'] !== 'rek_uji' || h['x-signature'] !== crypto.createHmac('sha256', secret).update(kanon).digest('hex')) {
+      ditolak++;
+      res.statusCode = 401;
+      return res.end('{"error":{"code":"BAD_SIGNATURE","message":"x"}}');
+    }
+    const u = new URL(req.url!, 'http://x');
+    assert.equal(u.pathname, '/api/karyawan/employees');
+    assert.equal(u.searchParams.get('status_aktif'), '1');
+    const off = Number(u.searchParams.get('offset'));
+    const lim = Number(u.searchParams.get('limit'));
+    res.end(JSON.stringify({ total: data.length, limit: lim, offset: off, data: data.slice(off, off + lim) }));
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  t.after(() => {
+    srv.close();
+    delete process.env.RAPIG_API_URL;
+    delete process.env.RAPIG_API_KEY;
+    delete process.env.RAPIG_HMAC_SECRET;
+  });
+  process.env.DATABASE_URL = TEST_DATABASE_URL;
+  process.env.APP_SECRET = 'test-secret';
+  process.env.RAPIG_API_URL = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+  process.env.RAPIG_API_KEY = 'rek_uji';
+  process.env.RAPIG_HMAC_SECRET = secret;
+  const { applySchema, one, q } = await import('./db.ts');
+  const { syncKaryawan, menungguAkun } = await import('./karyawansource.ts');
+  await applySchema();
+  await q('UPDATE staff SET nip = NULL, active = false WHERE nip LIKE $1 OR nip LIKE $2 OR nip LIKE $3', ['T%', 'C%', 'R%']);
+  const cabang = (kode: string, nama: string) => one(`INSERT INTO branches (kode, nama, nama_karyawan, alamat) VALUES ($1,$2,$2,'') RETURNING id`, [kode, nama]);
+  const pusat = (await one(`SELECT id FROM branches WHERE kode = 'PST'`)) ?? (await cabang('PST', 'RAJA EMAS - PUSAT'));
+  const e = await cabang(`E-${x}`, `Echo${x}`);
+  const g = await cabang(`G-${x}`, `Golf${x}`);
+  const akun = (i: number, b: { id: string }, role: string) =>
+    one(`INSERT INTO staff (branch_id, nama, username, pin_hash, role, nip) VALUES ($1,$2,$3,'hash','${role}',$4) RETURNING id`, [b.id, `ORANG ${i} ${x}`, `r${n}.${i}`, `R${n}.${i}`]);
+  const hs = await akun(1, e, 'headstore');
+  const cs = await akun(2, e, 'cs');
+  const chk = await akun(3, pusat, 'checker');
+
+  const r = await syncKaryawan('uji');
+  assert.ok(r.ok, JSON.stringify(r));
+  assert.equal(ditolak, 0, 'tanda tangan diterima');
+  const st = async (id: string) => one('SELECT role, branch_id, active FROM staff WHERE id = $1', [id]);
+  assert.deepEqual(await st(hs.id), { role: 'headstore', branch_id: e.id, active: true });
+  assert.deepEqual(await st(cs.id), { role: 'cs', branch_id: e.id, active: true }, 'tetap di cabangnya walau RAPIG menyebut cabang lain');
+  assert.deepEqual(await st(chk.id), { role: 'checker', branch_id: pusat.id, active: true }, 'checker tidak disentuh');
+  assert.deepEqual(await one('SELECT role, branch_id FROM staff WHERE nip = $1', [`R${n}.4`]), { role: 'cs', branch_id: e.id });
+  assert.equal(await one('SELECT 1 FROM staff WHERE nip = $1', [`R${n}.5`]), null, 'security tanpa akun');
+  assert.equal(await one('SELECT 1 FROM staff WHERE nip = $1', [`R${n}.6`]), null, 'cabang belum dipasangkan: menunggu admin');
+  assert.deepEqual(await one('SELECT role, branch_id FROM staff WHERE nip = $1', [`R${n}.7`]), { role: 'finance', branch_id: pusat.id });
+  assert.deepEqual(await one('SELECT nama, nama_karyawan FROM branches WHERE id = $1', [e.id]), { nama: `Echo${x}`, nama_karyawan: `Echo${x}` }, 'nama cabang tidak diubah');
+  assert.equal(await one(`SELECT 1 FROM branches WHERE nama ILIKE $1`, [`%Hotel${x}%`]), null, 'tidak membuat cabang');
+  assert.deepEqual(await one('SELECT branch_id FROM karyawan_cabang WHERE nama = $1', [`REI Hotel${x}`]), { branch_id: null }, 'nama tampil di Pengaturan untuk dipilih');
+  assert.equal(await one('SELECT 1 FROM staff WHERE nip = $1', [`R${n}.8`]), null, 'Office tidak dipasangkan otomatis');
+  assert.equal(menungguAkun().length, 0);
+});

@@ -20,8 +20,10 @@ export interface KaryawanLike {
 }
 
 export const SUB_DIVISI_CS = 'Frontliner';
-/** CS accounts follow the employee data (default once KARYAWAN_API_KEY is set); CS_SUMBER=crm puts them back on the CRM. */
-export const csDariKaryawan = () => !!(process.env.KARYAWAN_API_KEY ?? '').trim() && (process.env.CS_SUMBER ?? '').trim().toLowerCase() !== 'crm';
+/** CS accounts follow the employee data (default once KARYAWAN_API_KEY or RAPIG_API_KEY is set); CS_SUMBER=crm puts them back on the CRM. */
+export const csDariKaryawan = () =>
+  !!((process.env.KARYAWAN_API_KEY ?? '').trim() || ((process.env.RAPIG_API_KEY ?? '').trim() && (process.env.RAPIG_HMAC_SECRET ?? '').trim())) &&
+  (process.env.CS_SUMBER ?? '').trim().toLowerCase() !== 'crm';
 const HEAD = ['head store', 'vice head'];
 const norm = (s: unknown) => String(s ?? '').trim().toLowerCase();
 
