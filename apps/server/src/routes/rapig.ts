@@ -9,7 +9,7 @@ import { one, pool, q } from '../db.ts';
 import { env } from '../env.ts';
 import { IdvError, idvEnabled, verifyIdentity } from '../idv.ts';
 import { cleanAgama, cleanDob, readKtp } from '../ktp.ts';
-import { rapigCandidates, rapigList, rapigStats, type RapigCandidate, type RapigEntity } from '../rapig.ts';
+import { rapigCandidates, rapigList, rapigStats, rapigSystemConfigured, type RapigCandidate, type RapigEntity } from '../rapig.ts';
 import { enqueueCustomerVerified, phoneHash, phoneMask } from '../customerverified.ts';
 import { readStored, saveFile } from '../storage.ts';
 import { HttpError, bad, decodeUpload, ktpRef, parseKtpRef, staffOf } from './bersama.ts';
@@ -33,6 +33,12 @@ async function candidatePending(id: string): Promise<RapigCandidate> {
 }
 
 export async function rapigRoutes(app: FastifyInstance) {
+  // Fitur yang aktif di server ini: menu Candidate hanya tampil bila intake rapig-system dikonfigurasi.
+  app.get('/api/rapig/fitur', async (req) => {
+    staffOf(req);
+    return { candidate: rapigSystemConfigured() };
+  });
+
   app.get('/api/rapig/stats', async (req) => {
     staffOf(req);
     return rapigStats();

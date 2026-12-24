@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { gayaUtama, ingatPeran, peranTerakhir, setToken } from '../../api';
+import { api, gayaUtama, ingatPeran, peranTerakhir, setToken } from '../../api';
 import ChatWidget, { ChatNavItem, PERAN_CHAT } from '../../components/Chat';
 
 const COUNTER = ['cs', 'admin', 'superadmin'];
@@ -22,6 +22,21 @@ const ITEMS = [
   { to: '/admin/pengaturan', label: 'Pengaturan', icon: 'settings', roles: ADMIN },
   { to: '/admin/profil', label: 'Profil', icon: 'person', roles: [...COUNTER, 'headstore', 'checker', 'finance'] },
 ];
+/** Menus for a server feature that may be off (Candidate: only where the rapig-system intake is configured). */
+const FITUR: Record<string, 'candidate'> = { '/admin/candidate': 'candidate' };
+let fiturCache: Promise<Record<string, boolean>> | null = null;
+const fiturServer = () => (fiturCache ??= api<Record<string, boolean>>('/api/rapig/fitur').catch(() => ({})));
+function useFitur() {
+  const [f, setF] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    let hidup = true;
+    void fiturServer().then((x) => hidup && setF(x));
+    return () => {
+      hidup = false;
+    };
+  }, []);
+  return f;
+}
 const NAMA_PERAN: Record<string, string> = { finance: 'Finance', headstore: 'Head Store', checker: 'Checker', admin: 'Admin cabang', superadmin: 'Admin pusat' };
 /** One-page roles: nothing to switch to, so no menu (the logout button stays). Every role has Riwayat now. */
 const NO_MENU: string[] = [];
@@ -61,6 +76,7 @@ const NAV_BAWAH: Record<string, NavBawah[]> = {
  */
 export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS: name in the header, opens the account menu */ nama?: string; /** CS: extra rows in the account menu */ akun?: ReactNode }) {
   const nav = useNavigate();
+  const fitur = useFitur();
   const menu = !NO_MENU.includes(role ?? '');
   // the slot is in the app bar this button sits in; found after the bar is in the page
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -100,7 +116,9 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
   const menuIsi = (
     NAV_BAWAH[peran] ??
     (peran === 'cs' ? CS_NAV : ITEMS.filter((i) => i.roles.includes(peran)).map((i): NavBawah => ({ to: i.to, label: i.label, ms: i.icon, end: i.end })))
-  ).filter((i) => !i.roles || i.roles.includes(role ?? ''));
+  )
+    .filter((i) => !i.roles || i.roles.includes(role ?? ''))
+    .filter((i) => !FITUR[i.to] || fitur[FITUR[i.to]]);
   // Many pages (admin pusat): the pills get a row of their own in the header, the bottom menu on phones scrolls sideways.
   const banyak = atas && menuIsi.length > 6;
   // Phones, header roles with chat (Finance, Head Store, …): "Pesan" sits in the bottom menu (before Profil) instead of the floating button
@@ -233,7 +251,7 @@ export default function AdminLinks({ role, nama, akun }: { role?: string; /** CS
         slot &&
         createPortal(
           <nav className="topnav" aria-label="Menu petugas">
-            {ITEMS.filter((i) => i.roles.includes(role ?? 'cs')).map((i) => (
+            {ITEMS.filter((i) => i.roles.includes(role ?? 'cs') && (!FITUR[i.to] || fitur[FITUR[i.to]])).map((i) => (
               <NavLink key={i.to} to={i.to} end={i.end} className="topnav-item">
                 {i.label}
               </NavLink>

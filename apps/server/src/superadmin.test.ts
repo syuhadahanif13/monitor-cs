@@ -43,6 +43,10 @@ test('superadmin: semua menu, semua cabang, kelola akun', { skip: TEST_DATABASE_
   let tok = (await login(`superadmin-${x}`)).json().token as string;
   const admin = (await login(`admin-${x}`)).json().token as string;
   const cs = (await login(`cs-${x}`)).json().token as string;
+  // Menu Candidate hanya tampil bila intake rapig-system dikonfigurasi (di tes: tidak).
+  const fitur = await app.inject({ method: 'GET', url: '/api/rapig/fitur', headers: { authorization: `Bearer ${cs}` } });
+  assert.deepEqual([fitur.statusCode, fitur.json()], [200, { candidate: false }]);
+  assert.equal((await app.inject({ method: 'GET', url: '/api/rapig/fitur' })).statusCode, 401, 'tanpa login');
 
   const halaman = ['/api/me', '/api/transactions', '/api/admin/overview', '/api/admin/branches', '/api/admin/crm-staff', '/api/admin/api-keys', '/api/admin/latih-air',
     '/api/admin/meterai', '/api/finance/tx', '/api/finance/branches', '/api/headstore/tx', '/api/checker/items', '/api/edge'];
