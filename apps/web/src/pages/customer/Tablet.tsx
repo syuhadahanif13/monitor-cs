@@ -19,7 +19,7 @@ import {
   totalTx,
   jumlahSplit,
   pernyataanPihak2,
-  pernyataanKepemilikan,
+  suratKepemilikan,
   pernyataanPersetujuan,
   umur,
   type Item,
@@ -36,6 +36,7 @@ import { api, useCounterLive } from '../../api';
 import { TABLET_KEY } from './Home';
 import { FotoCs } from '../../components/FotoProfil';
 import { SignaturePad } from '../../components/SignaturePad';
+import { ButirList } from '../../components/ButirSurat';
 import { Qr, TopBar, namaCabang, useToast } from '../../components/ui';
 import { BatasTunai, Timeline } from '../../components/customer';
 import { BeliApproval, BeliPayment, BeliProduk, BeliReceipt } from './TabletBeli';
@@ -473,7 +474,7 @@ function Pilihan<T extends string>({ opsi, nilai, pilih }: { opsi: readonly T[];
   );
 }
 
-/** Surat Keterangan Kepemilikan Emas: the customer states who owns the gold and signs, then the sale goes ahead. */
+/** Surat Pernyataan Kepemilikan, Asal-Usul, dan Keabsahan Barang: the customer states who owns the gold and signs, then the sale goes ahead. */
 function OwnershipSign({ tx, post, onBack }: { tx: Transaction; post: (p: string, b: unknown) => Promise<unknown> | void; onBack: () => void }) {
   const [own, setOwn] = useState<Ownership>({
     status: tx.survey?.kepemilikan === 'Milik keluarga' ? 'Milik keluarga' : 'Milik sendiri',
@@ -485,6 +486,7 @@ function OwnershipSign({ tx, post, onBack }: { tx: Transaction; post: (p: string
   const keluarga = own.status === 'Milik keluarga';
   const filled = !!own.asal && (!keluarga || ((own.pemilik ?? '').trim().length >= 3 && !!own.hubungan));
   const id = identitas(tx.customer);
+  const surat = suratKepemilikan(own, { cabang: tx.branch.nama, txNo: tx.no });
   return (
     <>
       <h1 className="tb-judul">{DOC_TITLE.kepemilikan}</h1>
@@ -493,12 +495,12 @@ function OwnershipSign({ tx, post, onBack }: { tx: Transaction; post: (p: string
           <h2>Data Anda</h2>
           <Baris
             rows={[
-              ['Nama', tx.customer.nama],
-              [id.label, id.nomor],
+              ['Nama lengkap (sesuai ID)', tx.customer.nama],
+              [`Nomor ID (${id.label})`, id.nomor],
               ...(tx.customer.tglLahir ? [['Tanggal lahir', tx.customer.tglLahir] as [string, ReactNode]] : []),
               ['Usia', umur(tx.customer.tglLahir) != null ? `${umur(tx.customer.tglLahir)} tahun` : '–'],
               ['Agama', tx.customer.agama || '–'],
-              ...(tx.customer.alamat ? [['Alamat', tx.customer.alamat] as [string, ReactNode]] : []),
+              ...(tx.customer.alamat ? [['Alamat lengkap (sesuai ID)', tx.customer.alamat] as [string, ReactNode]] : []),
               ['No. HP', tx.customer.hp || '–'],
               ['No. transaksi', tx.no],
             ]}
@@ -506,7 +508,7 @@ function OwnershipSign({ tx, post, onBack }: { tx: Transaction; post: (p: string
         </section>
         <section className="card tb-surat">
           <h2>Pernyataan</h2>
-          <p>Saya menyatakan bahwa {tx.items.length} barang berikut:</p>
+          <p>{surat.pembuka}</p>
           <ol className="tb-daftar">
             {tx.items.map((it) => (
               <li key={it.id}>
@@ -534,12 +536,9 @@ function OwnershipSign({ tx, post, onBack }: { tx: Transaction; post: (p: string
             <label>Emas diperoleh dari</label>
             <Pilihan opsi={ASAL_EMAS_OPTIONS} nilai={own.asal} pilih={(v) => setOwn({ ...own, asal: v })} />
           </div>
-          <p>dengan ini menyatakan:</p>
-          <ol className="tb-daftar">
-            {pernyataanKepemilikan({ ...own, asal: own.asal || '(asal perolehan)' }).map((t) => (
-              <li key={t}>{t}</li>
-            ))}
-          </ol>
+          <p>{surat.pengantar}</p>
+          <ButirList className="tb-daftar" butir={surat.butir} />
+          <p>{surat.penutup}</p>
           <Centang checked={ok} onChange={setOk}>
             Saya sudah membaca dan menyetujui isi surat ini
           </Centang>

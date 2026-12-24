@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { LM_RAJA_EMAS, gram, gramasi, persen, rupiah, type DocRef } from '@rajaemas/shared';
+import { LM_RAJA_EMAS, gram, gramasi, persen, rupiah, type ButirSurat, type DocRef } from '@rajaemas/shared';
 import { api } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
 import PdfHalaman from '../../components/PdfHalaman';
+import { ButirList } from '../../components/ButirSurat';
 
 /** Frozen copy of a signed document (server: documents.ts). Rendered as stored — never recomputed. */
 interface Doc {
@@ -65,6 +66,11 @@ interface Doc {
     keping?: { no: number; sku: string | null; jenis?: string; nama: string; berat: number; serial: string | null; harga: number }[];
     metode_bayar?: string;
     pernyataan: string[];
+    /** Ownership letter in Legal's wording (Surat Pernyataan Kepemilikan, Asal-Usul, dan Keabsahan Barang). */
+    pembuka?: string;
+    pengantar?: string;
+    butir?: ButirSurat[];
+    penutup?: string;
   };
 }
 
@@ -162,11 +168,11 @@ export default function Dokumen() {
 
         <p style={{ fontSize: 14 }}>Yang bertanda tangan di bawah ini:</p>
         <dl className="kv" style={{ fontSize: 14 }}>
-          <dt>Nama</dt>
+          <dt>{c.butir ? 'Nama lengkap (sesuai ID)' : 'Nama'}</dt>
           <dd>
             <b>{c.pihak.nama}</b>
           </dd>
-          <dt>{c.pihak.id_label ?? 'NIK'}</dt>
+          <dt>{c.butir ? `Nomor ID (${c.pihak.id_label ?? 'NIK'})` : (c.pihak.id_label ?? 'NIK')}</dt>
           <dd>{c.pihak.id_nomor ?? c.pihak.nik}</dd>
           {c.pihak.kewarganegaraan && (
             <>
@@ -194,7 +200,7 @@ export default function Dokumen() {
           )}
           {c.pihak.alamat && (
             <>
-              <dt>Alamat</dt>
+              <dt>{c.butir ? 'Alamat lengkap (sesuai ID)' : 'Alamat'}</dt>
               <dd>{c.pihak.alamat}</dd>
             </>
           )}
@@ -258,7 +264,7 @@ export default function Dokumen() {
           </>
         )}
         {!buy && <>
-        <p style={{ fontSize: 14 }}>{sale ? 'menjual dan menyerahkan kepada Raja Emas barang berikut:' : 'atas barang berikut:'}</p>
+        <p style={{ fontSize: 14 }}>{sale ? 'menjual dan menyerahkan kepada Raja Emas barang berikut:' : (c.pembuka ?? 'atas barang berikut:')}</p>
         <table>
           <thead>
             <tr>
@@ -335,13 +341,23 @@ export default function Dokumen() {
           </>
         )}
 
-        <p style={{ fontSize: 14, marginBottom: 4 }}>dengan ini menyatakan:</p>
-        <ol style={{ fontSize: 14, lineHeight: 1.6, paddingLeft: 20 }}>
-          {c.pernyataan.map((t) => (
-            <li key={t}>{t}</li>
-          ))}
-          {c.rekening_2?.pernyataan && <li>{c.rekening_2.pernyataan}</li>}
-        </ol>
+        {c.butir ? (
+          <>
+            <p style={{ fontSize: 14, marginBottom: 4 }}>{c.pengantar}</p>
+            <ButirList butir={c.butir} style={{ fontSize: 14, lineHeight: 1.6, paddingLeft: 20 }} />
+            {c.penutup && <p style={{ fontSize: 14 }}>{c.penutup}</p>}
+          </>
+        ) : (
+          <>
+            <p style={{ fontSize: 14, marginBottom: 4 }}>dengan ini menyatakan:</p>
+            <ol style={{ fontSize: 14, lineHeight: 1.6, paddingLeft: 20 }}>
+              {c.pernyataan.map((t) => (
+                <li key={t}>{t}</li>
+              ))}
+              {c.rekening_2?.pernyataan && <li>{c.rekening_2.pernyataan}</li>}
+            </ol>
+          </>
+        )}
 
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 28 }}>
           <div style={{ fontSize: 12 }}>
@@ -351,7 +367,7 @@ export default function Dokumen() {
             <div>
               {c.gerai.nama}, {waktu(d.signedAt)}
             </div>
-            <div>Yang menyatakan,</div>
+            <div>{c.butir ? 'Yang membuat pernyataan,' : 'Yang menyatakan,'}</div>
             <img src={d.signatureUrl} style={{ height: 80 }} alt="Tanda tangan elektronik" />
             <div style={{ borderTop: '1px solid var(--ink)', paddingTop: 4, minWidth: 220 }}>
               <b>{c.pihak.nama}</b>

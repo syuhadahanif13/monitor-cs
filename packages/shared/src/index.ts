@@ -445,7 +445,7 @@ export interface Ownership {
 }
 export type DocKind = 'kepemilikan' | 'persetujuan' | 'pembelian';
 export const DOC_TITLE: Record<DocKind, string> = {
-  kepemilikan: 'Surat Keterangan Kepemilikan Emas',
+  kepemilikan: 'Surat Pernyataan Kepemilikan, Asal-Usul, dan Keabsahan Barang',
   persetujuan: 'Surat Persetujuan Transaksi Jual Beli Emas',
   pembelian: 'Surat Persetujuan Pembelian Logam Mulia',
 };
@@ -939,6 +939,77 @@ export function pernyataanKepemilikan(o: Ownership): string[] {
   ];
 }
 
+/** One numbered point of a letter: a heading, its text and optional lettered sub-points. */
+export interface ButirSurat {
+  judul: string;
+  isi: string;
+  sub?: string[];
+}
+
+/** Why the customer has no purchase receipt, from how the gold was obtained (point 3 of the ownership letter). */
+export function alasanTanpaNota(asal: string): string {
+  switch (asal) {
+    case '':
+      return '(sesuai asal perolehan yang dipilih)';
+    case 'Beli di toko emas':
+      return 'nota/kwitansi pembelian telah hilang atau rusak';
+    case 'Warisan':
+      return 'barang tersebut diperoleh sebagai warisan';
+    case 'Hadiah / pemberian':
+      return 'barang tersebut diperoleh sebagai hadiah / pemberian';
+    case 'Mas kawin':
+      return 'barang tersebut diperoleh sebagai mas kawin';
+    default:
+      return 'nota/kwitansi pembelian tidak lagi tersimpan';
+  }
+}
+
+/** Branch name without the brand prefix: "RAJA EMAS - CENGKARENG" → "CENGKARENG". */
+const cabangSaja = (nama: string) => nama.replace(/^\s*raja\s+emas\s*[-–:]?\s*/i, '').trim() || nama;
+
+/**
+ * Surat Pernyataan Kepemilikan, Asal-Usul, dan Keabsahan Barang (Legal's wording). The same text on the tablet,
+ * in the frozen document content, on the document page and in the e-meterai PDF.
+ */
+export function suratKepemilikan(o: Ownership, ctx: { cabang: string; txNo: string }) {
+  const butir: ButirSurat[] = [
+    {
+      judul: 'Jaminan Kepemilikan Sah dan Bebas Sengketa',
+      isi: 'Barang tersebut adalah benar-benar hak milik saya pribadi yang sah secara hukum (atau milik sah dari pemberi kuasa berdasarkan Surat Kuasa bermeterai serta salinan e-KTP asli pemberi kuasa yang dilampirkan), diperoleh melalui cara yang halal dan sah menurut peraturan perundang-undangan.',
+    },
+    {
+      judul: 'Bukan Hasil Tindak Pidana',
+      isi: 'Barang tersebut sama sekali bukan merupakan barang yang diperoleh dari atau berkaitan dengan tindak pidana pencurian, penggelapan, penipuan, perampasan, korupsi, pencucian uang, maupun tindak pidana lainnya sebagaimana diatur dalam peraturan perundang-undangan.',
+    },
+    {
+      judul: 'Keterangan Ketiadaan Dokumen Pembelian',
+      isi: `Saya menerangkan secara jujur bahwa nota/kwitansi asli dari barang tersebut tidak dapat saya sertakan saat ini semata-mata karena ${alasanTanpaNota(o.asal)}, dan bukan karena upaya menyembunyikan asal-usul barang yang melawan hukum.`,
+    },
+    {
+      judul: 'Transparansi Prosedur dan Kewajaran Harga Pasar (Good Faith Transaction)',
+      isi: 'Saya mengakui bahwa PT Raja Emas Indonesia telah menjalankan prosedur verifikasi identitas asli, pemeriksaan fisik dan pengujian kadar secara terbuka menggunakan mesin X-Ray Fluorescence (XRF) di hadapan saya, serta membeli barang tersebut secara terbuka pada jam operasional resmi dengan harga beli (buyback) yang wajar dan sesuai standar harga pasar emas yang berlaku (bukan harga di bawah kewajaran) dan pembayaran telah saya terima secara penuh.',
+    },
+    {
+      judul: 'Konsekuensi Pidana Keterangan Palsu & Pembebasan Tuntutan (Indemnity)',
+      isi: 'Saya menyadari sepenuhnya bahwa memberikan keterangan yang tidak benar dalam Surat Pernyataan ini merupakan perbuatan melawan hukum yang dapat dituntut secara pidana (termasuk dugaan penipuan dan/atau memberikan keterangan palsu). Apabila di kemudian hari pernyataan ini terbukti tidak benar atau terdapat klaim/penyitaan dari pihak ketiga maupun aparat penegak hukum, maka:',
+      sub: [
+        'Saya bertanggung jawab penuh secara pribadi baik secara pidana maupun perdata;',
+        'Saya membebaskan dan melepaskan PT Raja Emas Indonesia, direksi, komisaris, kepala cabang, serta seluruh karyawannya dari segala bentuk tuduhan tindak pidana penadahan (Pasal 591 dan Pasal 592 UU No. 1 Tahun 2023) maupun gugatan perdata apa pun, mengingat perusahaan telah bertindak sebagai pembeli yang beritikad baik.',
+      ],
+    },
+  ];
+  return {
+    pembuka: `Dengan ini menyatakan dengan sebenar-benarnya, dalam keadaan sehat jasmani dan rohani, serta tanpa ada paksaan maupun tekanan dari pihak mana pun, sehubungan dengan transaksi penjualan logam mulia / perhiasan emas kepada PT Raja Emas Indonesia (Cabang ${cabangSaja(ctx.cabang)}), dengan rincian objek transaksi sebagaimana Nota Nomor ${ctx.txNo}:`,
+    pengantar: 'Guna memenuhi prinsip kehati-hatian (due diligence) dan sebagai bentuk jaminan hukum atas transaksi ini, saya menyatakan dan menjamin hal-hal sebagai berikut:',
+    butir,
+    penutup: 'Demikian Surat Pernyataan ini saya buat dengan penuh kesadaran dan tanggung jawab untuk dapat dipergunakan sebagai alat bukti yang sah secara hukum.',
+  };
+}
+
+/** A point as one line of text (for lists that cannot show headings and sub-points). */
+export const butirTeks = (b: ButirSurat) =>
+  [`${b.judul}: ${b.isi}`, ...(b.sub ?? []).map((t, i) => `${String.fromCharCode(97 + i)}. ${t}`)].join(' ');
+
 /** pihak2: rekening 2 atas nama orang lain (split), dinyatakan dalam butir tersendiri (pernyataanPihak2). */
 export function pernyataanPersetujuan(kepemilikanNo: string | null, metode: MetodeBayar = 'transfer', pihak2 = false): string[] {
   return [
@@ -949,7 +1020,7 @@ export function pernyataanPersetujuan(kepemilikanNo: string | null, metode: Meto
         ? 'Saya menjual dan menyerahkan emas tersebut kepada Raja Emas dengan harga total di atas, yang dibayarkan melalui transfer ke rekening atas nama saya sendiri dan rekening pihak yang saya tunjuk di bawah ini.'
         : 'Saya menjual dan menyerahkan emas tersebut kepada Raja Emas dengan harga total di atas, yang dibayarkan melalui transfer ke rekening atas nama saya sendiri.',
     kepemilikanNo
-      ? `Emas yang dijual sesuai dengan Surat Keterangan Kepemilikan Emas No. ${kepemilikanNo} yang telah saya tandatangani.`
+      ? `Emas yang dijual sesuai dengan ${DOC_TITLE.kepemilikan} No. ${kepemilikanNo} yang telah saya tandatangani.`
       : 'Emas yang dijual adalah milik sah saya, bukan hasil kejahatan, dan tidak dalam sengketa atau jaminan.',
     'Saya menyetujui data identitas, foto, dan rekaman transaksi disimpan Raja Emas untuk keperluan administrasi dan hukum.',
     'Surat ini saya tandatangani secara elektronik atas kehendak sendiri, dalam keadaan sadar dan tanpa paksaan.',

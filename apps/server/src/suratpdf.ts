@@ -1,4 +1,4 @@
-// PDF of the signed Surat Keterangan Kepemilikan Emas — the file that receives the e-meterai.
+// PDF of the signed ownership letter (Surat Pernyataan Kepemilikan, Asal-Usul, dan Keabsahan Barang) — the file that receives the e-meterai.
 // It shows the frozen document content (documents.ts), so it says exactly what the customer signed,
 // and leaves an empty box for the e-meterai directly left of the signature.
 import { fileURLToPath } from 'node:url';
@@ -7,7 +7,9 @@ import PDFDocument from 'pdfkit';
 import { gram, persen } from '@rajaemas/shared';
 import type { kepemilikanContent } from './documents.ts';
 
-type Content = ReturnType<typeof kepemilikanContent>;
+type Baru = 'pembuka' | 'pengantar' | 'butir' | 'penutup';
+/** Letters signed before Legal's wording have no opening, numbered points or closing: only `pernyataan`. */
+type Content = Omit<ReturnType<typeof kepemilikanContent>, Baru> & Partial<Pick<ReturnType<typeof kepemilikanContent>, Baru>>;
 
 /** Where the e-meterai goes. Points (1/72 inch), origin top-left, `page` starts at 1. */
 export interface MeteraiBox {
@@ -88,14 +90,15 @@ export async function suratKepemilikanPdf(
     doc.fillColor(TINTA).text(t, M, doc.y, { width: W });
     doc.y += gap;
   };
+  const baru = !!c.butir;
   para('Yang bertanda tangan di bawah ini:');
-  kv('Nama', c.pihak.nama, true);
-  kv(c.pihak.id_label ?? 'NIK', c.pihak.id_nomor ?? c.pihak.nik);
+  kv(baru ? 'Nama lengkap (sesuai ID)' : 'Nama', c.pihak.nama, true);
+  kv(baru ? `Nomor ID (${c.pihak.id_label ?? 'NIK'})` : (c.pihak.id_label ?? 'NIK'), c.pihak.id_nomor ?? c.pihak.nik);
   kv('Kewarganegaraan', c.pihak.kewarganegaraan);
   kv('Tanggal lahir', c.pihak.tgl_lahir);
   kv('Usia', c.pihak.umur != null ? `${c.pihak.umur} tahun` : null);
   kv('Agama', c.pihak.agama);
-  kv('Alamat', c.pihak.alamat);
+  kv(baru ? 'Alamat lengkap (sesuai ID)' : 'Alamat', c.pihak.alamat);
   kv('No. HP', c.pihak.hp);
   const own = c.kepemilikan;
   kv('Status emas', own.status + (own.pemilik ? ` — pemilik ${own.pemilik} (${own.hubungan})` : ''));
@@ -103,7 +106,7 @@ export async function suratKepemilikanPdf(
   doc.y += 6;
 
   // ---- Items
-  para('atas barang berikut:');
+  para(c.pembuka ?? 'atas barang berikut:');
   const col = [
     { t: 'No', x: M + 8, w: 22, a: 'left' as const },
     { t: 'Uraian barang', x: M + 34, w: W - 34 - 150, a: 'left' as const },
@@ -144,16 +147,38 @@ export async function suratKepemilikanPdf(
   doc.y += 12;
 
   // ---- Statements
-  para('dengan ini menyatakan:', 4);
-  c.pernyataan.forEach((t, i) => {
-    doc.font('r').fontSize(10);
-    const h = doc.heightOfString(t, { width: W - 18, lineGap: 1.5 });
-    need(h + 4);
+  const nomor = (label: string, t: string, x: number, font: 'r' | 'b' = 'r', gap = 4) => {
+    doc.font(font).fontSize(10);
+    const w = right - x - 18;
+    const h = doc.heightOfString(t, { width: w, lineGap: 1.5 });
+    need(h + gap);
     const y = doc.y;
-    doc.fillColor(TINTA).text(`${i + 1}.`, M, y, { width: 16 });
-    doc.text(t, M + 18, y, { width: W - 18, lineGap: 1.5 });
-    doc.y = y + h + 4;
-  });
+    doc.font('r').fillColor(TINTA).text(label, x, y, { width: 16 });
+    doc.font(font).text(t, x + 18, y, { width: w, lineGap: 1.5 });
+    doc.y = y + h + gap;
+  };
+  const teks = (t: string, x: number, gap = 4) => {
+    doc.font('r').fontSize(10);
+    const w = right - x;
+    const h = doc.heightOfString(t, { width: w, lineGap: 1.5 });
+    need(h + gap);
+    doc.fillColor(TINTA).text(t, x, doc.y, { width: w, lineGap: 1.5 });
+    doc.y += gap;
+  };
+  if (c.butir) {
+    para(c.pengantar ?? '', 4);
+    c.butir.forEach((b, i) => {
+      need(40); // a heading never sits alone at the bottom of a page
+      nomor(`${i + 1}.`, b.judul, M, 'b', 2);
+      teks(b.isi, M + 18);
+      (b.sub ?? []).forEach((t, j) => nomor(`${String.fromCharCode(97 + j)}.`, t, M + 18));
+      doc.y += 2;
+    });
+    if (c.penutup) para(c.penutup);
+  } else {
+    para('dengan ini menyatakan:', 4);
+    c.pernyataan.forEach((t, i) => nomor(`${i + 1}.`, t, M));
+  }
 
   // ---- Signatures: officer on the left, customer (e-meterai + signature) on the right. Never split over pages.
   doc.y += 12;
@@ -165,7 +190,7 @@ export async function suratKepemilikanPdf(
   doc.font('r').fontSize(10).fillColor(TINTA);
   doc.text('Disaksikan petugas,', M, y0 + 14, { width: kiriW, align: 'center' });
   doc.text(`${c.gerai.nama}, ${waktu(signedAt)}`, kananX, y0, { width: kananW, align: 'center', height: 13, ellipsis: true });
-  doc.text('Yang menyatakan,', kananX, y0 + 14, { width: kananW, align: 'center' });
+  doc.text(baru ? 'Yang membuat pernyataan,' : 'Yang menyatakan,', kananX, y0 + 14, { width: kananW, align: 'center' });
   const boxY = y0 + 34;
   const box: MeteraiBox = {
     page: doc.bufferedPageRange().count,

@@ -8,7 +8,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
-import { pernyataanKepemilikan, type Ownership } from '@rajaemas/shared';
+import { alasanTanpaNota, butirTeks, pernyataanKepemilikan, suratKepemilikan, type Ownership } from '@rajaemas/shared';
 
 const DB = process.env.TEST_DATABASE_URL;
 const storage = await fs.mkdtemp(path.join(os.tmpdir(), 'meterai-'));
@@ -80,6 +80,21 @@ test('surat PDF: satu halaman untuk surat biasa, kotak e-meterai di dalam halama
     else assert.ok(box.page > 1);
     const b = bboxOf(box);
     assert.ok(b.llx > 0 && b.lly > 40 && b.urx < box.pageWidth && b.ury < box.pageHeight && b.urx - b.llx === b.ury - b.lly, JSON.stringify(b));
+  }
+});
+
+test('surat kepemilikan versi Legal: 5 butir, alasan tanpa nota otomatis, PDF dengan kotak e-meterai di dalam halaman', async () => {
+  const surat = suratKepemilikan({ status: 'Milik sendiri', asal: 'Warisan' }, { cabang: 'RAJA EMAS - CENGKARENG', txNo: 'RE/2026/00123' });
+  assert.equal(surat.butir.length, 5);
+  assert.match(surat.pembuka, /PT Raja Emas Indonesia \(Cabang CENGKARENG\).*Nota Nomor RE\/2026\/00123/);
+  assert.match(surat.butir[2].isi, /semata-mata karena barang tersebut diperoleh sebagai warisan/);
+  assert.equal(surat.butir[4].sub?.length, 2);
+  assert.match(alasanTanpaNota('Beli di toko emas'), /hilang atau rusak/);
+  for (const n of [1, 30]) {
+    const c = { ...content('SKK/2026/00002', n), ...surat, pernyataan: surat.butir.map(butirTeks) };
+    const { pdf, box } = await suratKepemilikanPdf(c, sig, new Date(), 'b'.repeat(64));
+    assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+    assert.ok(box.y + box.size <= box.pageHeight && box.x + box.size <= box.pageWidth);
   }
 });
 

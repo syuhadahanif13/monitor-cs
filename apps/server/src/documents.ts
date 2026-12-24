@@ -1,4 +1,4 @@
-// Signed documents: Surat Keterangan Kepemilikan Emas (signed when the customer agrees to the estimate)
+// Signed documents: Surat Pernyataan Kepemilikan, Asal-Usul, dan Keabsahan Barang (signed when the customer agrees to the estimate)
 // and Surat Persetujuan Transaksi Jual Beli Emas (signed with the BAST, before payment). Both are signed
 // by the customer on the counter tablet.
 //
@@ -22,7 +22,8 @@ import {
   karatAcuan,
   nilaiPhase,
   METODE_BAYAR_LABEL,
-  pernyataanKepemilikan,
+  suratKepemilikan,
+  butirTeks,
   pernyataanPembelian,
   pernyataanPersetujuan,
   pernyataanPihak2,
@@ -114,6 +115,7 @@ function parties(tx: Transaction) {
 }
 
 export function kepemilikanContent(tx: Transaction, own: Ownership) {
+  const surat = suratKepemilikan(own, { cabang: tx.branch.nama, txNo: tx.no });
   return {
     kind: 'kepemilikan',
     title: DOC_TITLE.kepemilikan,
@@ -134,7 +136,10 @@ export function kepemilikanContent(tx: Transaction, own: Ownership) {
       kadar: kadarAcuan(it.awal),
       kadar_dari: labelAcuan(it.awal),
     })),
-    pernyataan: pernyataanKepemilikan(own),
+    // Legal's wording (Surat Pernyataan Kepemilikan, Asal-Usul, dan Keabsahan Barang). `pernyataan` = the same
+    // points as plain lines, for readers that only know the older letters.
+    ...surat,
+    pernyataan: surat.butir.map(butirTeks),
   };
 }
 
