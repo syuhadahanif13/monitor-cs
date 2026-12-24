@@ -2,7 +2,7 @@
 // live while CS records the bars, the customer picks how to pay and signs the purchase agreement, waits for
 // CS to confirm the payment, then ticks every bar received and signs the handover.
 import { useState, type ReactNode } from 'react';
-import { METODE_BAYAR_LABEL, gramasi, pernyataanPembelian, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type Transaction } from '@rajaemas/shared';
+import { METODE_BAYAR_LABEL, bolehSplitBill, gramasi, pernyataanPembelian, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type Transaction } from '@rajaemas/shared';
 import { BatasTunai, Timeline } from '../../components/customer';
 import TidakJadi from '../../components/TidakJadi';
 import { Baris, Centang } from './TabletKit';
@@ -116,6 +116,11 @@ export function BeliApproval({ tx, post, SignaturePad }: { tx: Transaction; post
             <button type="button" className={metode === 'campuran' ? 'on' : ''} onClick={() => setMetode('campuran')}>
               <span className="ms" aria-hidden>call_split</span> Transfer + tunai
             </button>
+            {bolehSplitBill(tx.beli) && (
+              <button type="button" className={metode === 'bagi' ? 'on' : ''} onClick={() => setMetode('bagi')}>
+                <span className="ms" aria-hidden>receipt_long</span> Split bill (beberapa pembayaran)
+              </button>
+            )}
           </div>
           {metode && (
             <p className="tb-info">
@@ -125,7 +130,9 @@ export function BeliApproval({ tx, post, SignaturePad }: { tx: Transaction; post
                   ? 'Transfer ke rekening resmi Raja Emas yang ditunjukkan petugas. Logam mulia diserahkan setelah dana diterima.'
                   : metode === 'campuran'
                     ? 'Bayar sebagian tunai kepada petugas, sisanya transfer ke rekening resmi Raja Emas. Petugas mencatat jumlah masing-masing.'
-                    : 'Bayar tunai kepada petugas di counter ini.'}
+                    : metode === 'bagi'
+                      ? 'Bayar dalam beberapa kali pembayaran, misalnya dua transfer dari bank berbeda atau transfer dan tunai. Petugas mencatat setiap pembayaran dengan buktinya; jumlahnya harus sama dengan total.'
+                      : 'Bayar tunai kepada petugas di counter ini.'}
               </span>
             </p>
           )}
@@ -180,6 +187,9 @@ export function BeliPayment({ tx, rating }: { tx: Transaction; rating: ReactNode
                     ['Transfer', rupiah(rinci.transfer)],
                   ] as [string, string][])
                 : []),
+              ...(m === 'bagi' && tx.pembayaran?.bagian?.length
+                ? tx.pembayaran.bagian.map((b, i): [string, string] => [`Pembayaran ${i + 1} (${b.cara})`, rupiah(b.jumlah)])
+                : []),
               ['Penerima', `${tx.staff.nama}, ${tx.counter.nama}`],
             ]}
           />
@@ -199,6 +209,8 @@ export function BeliPayment({ tx, rating }: { tx: Transaction; rating: ReactNode
                     ? 'Petugas menghitung uang dan mencatat pembayaran Anda.'
                     : m === 'campuran'
                       ? 'Serahkan bagian tunai kepada petugas dan tunjukkan bukti transfer sisanya. Petugas sedang mencatat pembayaran Anda.'
+                      : m === 'bagi'
+                        ? 'Tunjukkan setiap bukti transfer dan serahkan bagian tunai (bila ada) kepada petugas. Petugas sedang mencatat setiap pembayaran Anda.'
                       : 'Tunjukkan bukti transfer kepada petugas. Petugas sedang mengecek pembayaran Anda.'}
                 </span>
               </div>
@@ -252,7 +264,9 @@ export function BeliReceipt({ tx, post, SignaturePad, rating }: { tx: Transactio
               ))}
             </ul>
             <p className="tb-catatan">
-              {tx.pembayaran?.metode === 'campuran'
+              {tx.pembayaran?.metode === 'bagi' && tx.pembayaran.bagian?.length
+                ? `Pembayaran ${rupiah(total)} sudah diterima dalam ${tx.pembayaran.bagian.length} pembayaran: ${tx.pembayaran.bagian.map((b) => `${b.cara} ${rupiah(b.jumlah)}`).join(', ')}`
+                : tx.pembayaran?.metode === 'campuran'
                 ? `Pembayaran ${rupiah(total)} sudah diterima: tunai ${rupiah(rinci.tunai)} dan transfer ${rupiah(rinci.transfer)}`
                 : `Pembayaran ${tx.pembayaran?.metode === 'transfer' ? 'transfer' : 'tunai'} ${rupiah(total)} sudah diterima`}
               {kembali ? ` · kembalian ${rupiah(kembali)}` : ''}.

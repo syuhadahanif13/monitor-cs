@@ -1,6 +1,6 @@
 // Dokumen publik: nota, surat, laporan, hasil (tautan bertanda tangan).
 import type { FastifyInstance } from 'fastify';
-import { finalPhase, hasNota, kadarAcuan, karatAcuan, titikTampil, type Item, type Phase, type PhaseData } from '@rajaemas/shared';
+import { finalPhase, hasNota, kadarAcuan, karatAcuan, tahapXrf, titikTampil, type Item, type Phase, type PhaseData } from '@rajaemas/shared';
 import { dialStatus, dialStatusSah } from '../wa.ts';
 import { audit, one } from '../db.ts';
 import { parseNotaSlug, parseReportSlug } from '../auth.ts';
@@ -15,8 +15,8 @@ import { HttpError, bad, isAdmin, staffOf, txForStaff } from './bersama.ts';
 
 export async function publikRoutes(app: FastifyInstance) {
   // ---------- Public documents ----------
-  // XRF report of one item, for the customer: the final result and at most one test point (none before CS settled
-  // the kadar). The readings of every point stay on the server.
+  // XRF report of one item, for the customer: the final result, the reading of every shot with their average, and one
+  // test point with its picture and composition (nothing before CS settled the kadar).
   const dataLaporan = async (slug: string) => {
     const itemId = parseReportSlug(slug);
     const it = itemId ? await one('SELECT tx_id FROM items WHERE id = $1', [itemId]) : null;
@@ -31,7 +31,8 @@ export async function publikRoutes(app: FastifyInstance) {
     const item: Item = { ...full, awal: tanpaTitik(full.awal), validasi: tanpaTitik(full.validasi) };
     // the XRF device that measured the point shown (TrueX readings carry its serial number)
     const dev = titik ? await one('SELECT serial_number FROM xrf_device_readings WHERE measurement_id = $1 LIMIT 1', [titik.id]) : null;
-    return { item, fase, hasil, titik, tx, serial: (dev?.serial_number as string | undefined) ?? null };
+    const tahap = titik ? tahapXrf(p).map((t) => ({ ...t, titik: t.titik.map((x) => ({ ...x, elements: {}, pdfUrl: null })) })) : [];
+    return { item, fase, hasil, titik, tahap, tx, serial: (dev?.serial_number as string | undefined) ?? null };
   };
 
   app.get('/api/public/laporan/:slug', async (req) => {
@@ -41,6 +42,7 @@ export async function publikRoutes(app: FastifyInstance) {
       fase: d.fase,
       hasil: d.hasil,
       titik: d.titik,
+      tahap: d.tahap,
       tx: { no: d.tx.no, branch: d.tx.branch, staff: d.tx.staff, status: d.tx.status, createdAt: d.tx.createdAt },
       alat: { serial: d.serial },
     };
@@ -55,6 +57,7 @@ export async function publikRoutes(app: FastifyInstance) {
       p: d.item[d.fase],
       hasil: d.hasil,
       titik: d.titik,
+      tahap: d.tahap,
       tx: { no: d.tx.no, branch: d.tx.branch, staff: d.tx.staff, createdAt: d.tx.createdAt },
       serial: d.serial,
       url: `${env.publicWebUrl}/laporan/${slug}`,

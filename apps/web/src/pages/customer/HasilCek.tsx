@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { beratBersih, laporanPdfUrl, finalPhase, gram, kadarAcuan, karat, labelAcuan, persen, type Item } from '@rajaemas/shared';
+import { beratBersih, laporanPdfUrl, finalPhase, gram, kadarAcuan, karat, labelAcuan, persen, tahapXrf, type Item } from '@rajaemas/shared';
 import { api, fmtDate } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
 
@@ -75,6 +75,19 @@ export default function HasilCek() {
                     <dt>Pengukuran kadar</dt>
                     <dd>{labelAcuan(p)}</dd>
                   </dl>
+                  {tahapXrf(p).map((th) => (
+                    <div key={th.judul} className="xrf-titik">
+                      <div className="xrf-titik-judul">{th.judul} · tiap tembakan</div>
+                      <ol>
+                        {th.titik.map((x) => (
+                          <li key={x.id}>{persen(x.au)}</li>
+                        ))}
+                      </ol>
+                      <div className="xrf-titik-rata">
+                        Rata-rata {th.titik.length} tembakan <b>{persen(th.rata)}</b>
+                      </div>
+                    </div>
+                  ))}
                   {p.xrf.length > 0 && it.reportUrl && (
                     <a className="noprint" href={laporanPdfUrl(it.reportUrl)} target="_blank" rel="noreferrer">
                       Lihat laporan uji XRF

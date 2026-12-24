@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
 import sharp from 'sharp';
-import { beratBersih, gram, karatRange, persen, subNo, type Item, type PhaseData, type XrfPoint } from '@rajaemas/shared';
+import { beratBersih, gram, karatRange, persen, subNo, type Item, type PhaseData, type TahapXrf, type XrfPoint } from '@rajaemas/shared';
 import { readStored } from './storage.ts';
 
 const require = createRequire(import.meta.url);
@@ -42,6 +42,8 @@ export interface LaporanPdfInput {
   hasil: { kadar: number | null; karat: number | null; catatan: string | null };
   /** The test point shown, null before CS settled the kadar. */
   titik: XrfPoint | null;
+  /** Every XRF shot per stage and their average (empty before CS settled the kadar). */
+  tahap?: TahapXrf[];
   tx: { no: string; branch: { nama: string; alamat?: string | null }; staff: { nama: string }; createdAt: string };
   serial: string | null;
   /** Web address of the report: the QR code points here. */
@@ -62,7 +64,7 @@ async function gambar(url: string | null | undefined, lebar: number): Promise<Bu
   }
 }
 
-export async function laporanXrfPdf({ item, p, hasil, titik: t, tx, serial, url }: LaporanPdfInput): Promise<Buffer> {
+export async function laporanXrfPdf({ item, p, hasil, titik: t, tahap = [], tx, serial, url }: LaporanPdfInput): Promise<Buffer> {
   const { kadar: k, karat: kr, catatan } = hasil;
   const code = `XRF-${item.reportCode}`;
   const diuji = t?.measuredAt ?? tx.createdAt;
@@ -192,9 +194,35 @@ export async function laporanXrfPdf({ item, p, hasil, titik: t, tx, serial, url 
   }
   y += DH + 10;
 
+  // ---- every shot's reading and the average, one row per stage
+  if (tahap.length) {
+    const SH = 32 + tahap.length * 36;
+    kartu(y, SH);
+    judulKartu('Hasil tiap tembakan XRF', y, 'kadar emas (Au) per tembakan dan rata-ratanya');
+    tahap.forEach((th, r) => {
+      const ry = y + 32 + r * 36;
+      const banyak = th.titik.length + 1;
+      const lbl = tahap.length > 1 ? 70 : 0;
+      if (lbl) doc.font('b').fontSize(7.5).fillColor(TEKS_2).text(th.judul.replace(/^Uji /, '').replace(/ \(.*\)$/, ''), L + 14, ry + 9, { width: lbl - 6 });
+      const bw = Math.min(78, (W - 28 - lbl - (banyak - 1) * 6) / banyak);
+      th.titik.forEach((x, i) => {
+        const bx = L + 14 + lbl + i * (bw + 6);
+        doc.roundedRect(bx, ry, bw, 28, 6).fill(WADAH);
+        doc.font('r').fontSize(6.5).fillColor(TEKS_2).text(`Tembakan ${i + 1}`, bx, ry + 4, { width: bw, align: 'center' });
+        doc.font('b').fontSize(9.5).fillColor(TEKS).text(persen(x.au), bx, ry + 13, { width: bw, align: 'center' });
+      });
+      const ax = L + 14 + lbl + th.titik.length * (bw + 6);
+      doc.roundedRect(ax, ry, bw, 28, 6).fill(WADAH_PRIMER);
+      doc.font('s').fontSize(6.5).fillColor(PRIMER_GELAP).text('Rata-rata', ax, ry + 4, { width: bw, align: 'center' });
+      doc.font('x').fontSize(9.5).fillColor(PRIMER_GELAP).text(persen(th.rata), ax, ry + 13, { width: bw, align: 'center' });
+    });
+    y += SH + 10;
+  }
+
   // ---- test point: camera picture with the shot marked, metal composition
   if (t) {
-    const ph = 168;
+    // shrinks when the cards above took more room, so the page never spills over the foot
+    const ph = Math.max(90, Math.min(168, PH - 32 - 40 - 10 - y - 66));
     const TH = 40 + ph + 26;
     kartu(y, TH);
     judulKartu('Titik uji', y, `${jam(t.measuredAt)} WIB`);

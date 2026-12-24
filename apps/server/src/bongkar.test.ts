@@ -20,7 +20,7 @@ test('aturan bongkar perhiasan (tanpa database)', async () => {
   const { itemSelesai, perluBongkar, siapTanyaBongkar } = await import('@rajaemas/shared');
   const x = (setelahBongkar = false) => ({ id: randomUUID(), pointNo: 1, au: 75, elements: {}, method: null, measuredAt: '', pdfUrl: null, fotoUrl: null, setelahBongkar });
   const air = { id: 'a', beratUdara: 5, beratAir: null, densitas: 15.6, kadar: 75, karat: null, kadarDari: 'alat' as const, sumber: 'manual' as const, alat: null, at: '', setelahBongkar: true };
-  const p: any = { berat: 5, beratSumber: 'manual', beratFoto: null, nonEmas: 0, foto: null, xrf: [x(), x(), x()], airs: [], acuan: null };
+  const p: any = { berat: 5, beratSumber: 'manual', beratFoto: null, nonEmas: 0, foto: null, xrf: [x(), x(), x(), x(), x()], airs: [], acuan: null };
   assert.equal(perluBongkar('Perhiasan', 'awal'), true);
   assert.equal(perluBongkar('Perhiasan', 'validasi'), false);
   assert.equal(perluBongkar('Logam mulia', 'awal'), false);
@@ -81,7 +81,7 @@ test('bongkar perhiasan: persetujuan di tablet, XRF 2, timbangan air, tolak = ti
   // ---- setuju ----
   const a = await mulai();
   assert.equal((await bongkar(a.item, true)).status, 400, 'belum ditanya sebelum XRF 1 lengkap');
-  for (let i = 0; i < 3; i++) await xrf(a.item, i);
+  for (let i = 0; i < 5; i++) await xrf(a.item, i);
   assert.equal((await air(a.item)).status, 400, 'timbangan air baru setelah dibongkar');
   const tahap = await call(cs, `/api/tx/${a.tx}/step`, { step: 'persetujuan' });
   assert.equal(tahap.status, 400);
@@ -108,14 +108,14 @@ test('bongkar perhiasan: persetujuan di tablet, XRF 2, timbangan air, tolak = ti
   const tx = (await call(cs, `/api/tx/${a.tx}`)).body;
   const p = tx.items[0].awal;
   assert.equal(p.bongkar.status, 'setuju');
-  assert.deepEqual(p.xrf.map((x: any) => !!x.setelahBongkar), [false, false, false, true]);
+  assert.deepEqual(p.xrf.map((x: any) => !!x.setelahBongkar), [false, false, false, false, false, true]);
   assert.equal(p.airs[0].setelahBongkar, true);
   assert.equal(tx.status, 'aktif');
 
   // ---- tolak: transaksi tidak jadi ----
   await q(`UPDATE transactions SET status = 'batal' WHERE id = $1`, [a.tx]);
   const b = await mulai();
-  for (let i = 0; i < 3; i++) await xrf(b.item, i);
+  for (let i = 0; i < 5; i++) await xrf(b.item, i);
   assert.equal((await bongkar(b.item, false)).status, 200);
   const row = await one('SELECT status, batal_kode, batal_oleh, batal_catatan FROM transactions WHERE id = $1', [b.tx]);
   assert.deepEqual({ ...row }, { status: 'batal', batal_kode: 'tolak_bongkar', batal_oleh: 'pelanggan', batal_catatan: 'Barang 1 (Cincin)' });

@@ -141,14 +141,16 @@ export async function authRoutes(app: FastifyInstance) {
     if (!boleh.includes(t.status))
       throw bad(t.jenis === 'beli' ? 'Nota ditandatangani CS setelah pembayaran dicatat' : 'Nota ditandatangani CS setelah pelanggan menandatangani dan sebelum validasi Head Store');
     if (t.cs_ttd_path) throw bad('Nota sudah ditandatangani CS');
+    // CS must have compared the customer's signature with the one on the KTP (not for SIM/paspor-less demo shortcuts)
+    if ((req.body as any)?.ttdSesuaiKtp !== true) throw bad('Cocokkan dulu tanda tangan pelanggan dengan tanda tangan di KTP');
     const img = decodeUpload(String((req.body as any)?.ttd ?? ''), false);
     const path = await saveFile('ttd', img.buf, 'png');
     const r = await q(
-      `UPDATE transactions SET cs_ttd_path = $2, cs_ttd_at = now(), cs_ttd_nama = $3 WHERE id = $1 AND status = ANY($4::text[]) AND cs_ttd_path IS NULL RETURNING id`,
+      `UPDATE transactions SET cs_ttd_path = $2, cs_ttd_at = now(), cs_ttd_nama = $3, ttd_ktp_cek_at = now(), ttd_ktp_cek_nama = $3 WHERE id = $1 AND status = ANY($4::text[]) AND cs_ttd_path IS NULL RETURNING id`,
       [t.id, path, s.nama, boleh],
     );
     if (!r.length) throw bad('Nota sudah ditandatangani atau tahapnya berubah');
-    await audit(t.id, s.nama, 'cs.ttd', { path });
+    await audit(t.id, s.nama, 'cs.ttd', { path, ttdSesuaiKtp: true });
     await notaDitandatangani(t.id); // the ownership letter is stamped with this signature on it
     await publishTx(t.counter_id);
     return { ok: true };

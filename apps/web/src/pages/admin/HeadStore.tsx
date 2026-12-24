@@ -4,6 +4,7 @@
 // Beli: after the CS recorded the buyer's payment. Validasi → Finance verifies the money came in, then the bars are
 // handed over. Kirim ke CS → the CS fixes the data (jual) or records the payment again (beli). Tolak (jual) → batal.
 import { useEffect, useState, type ReactNode } from 'react';
+import BuktiBagianList from '../../components/BuktiBagian';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { finalPhase, identitas, jumlahSplit, rincianBayar, rupiah, totalTx, type MetodeBayar, type Transaction, type TxStatus } from '@rajaemas/shared';
@@ -147,7 +148,7 @@ export default function HeadStore() {
                     <span className="hsv-baris-bawah">
                       <Jenis beli={r.jenis === 'beli'} />
                       <span className="grow">
-                        {r.pembayaran?.metode === 'tunai' ? 'Tunai' : r.pembayaran?.metode === 'campuran' ? 'Transfer + tunai' : 'Transfer'} · {tgl(r.masuk_diajukan_at ?? r.signed_at ?? r.created_at)}
+                        {r.pembayaran?.metode === 'tunai' ? 'Tunai' : r.pembayaran?.metode === 'campuran' ? 'Transfer + tunai' : r.pembayaran?.metode === 'bagi' ? 'Split bill' : 'Transfer'} · {tgl(r.masuk_diajukan_at ?? r.signed_at ?? r.created_at)}
                       </span>
                       {r.revisi_ke && <span className="hsv-tag info">{r.revisi_ke === 'cs' ? 'Revisi di CS' : 'Perlu revisi'}</span>}
                       {r.demo && <span className="hsv-tag">Demo</span>}
@@ -245,7 +246,9 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
     ...tx.documents.map((d) => ({ label: d.kind === 'kepemilikan' ? 'Surat kepemilikan' : d.kind === 'persetujuan' ? 'Surat persetujuan (BAST)' : d.no, url: d.url })),
     ...(tx.notaUrl ? [{ label: 'Nota', url: tx.notaUrl }] : []),
     ...(beli && !tunai
-      ? tx.buktiRekening?.length
+      ? tx.buktiBagian?.length
+        ? tx.buktiBagian.filter((b) => b.url).map((b, i) => ({ label: `Split bill ${i + 1}: ${b.cara === 'tunai' ? 'foto uang tunai' : 'bukti transfer'} ${rupiah(b.jumlah)}`, url: b.url! }))
+        : tx.buktiRekening?.length
         ? tx.buktiRekening.filter((r) => r.url).map((r) => ({ label: `Bukti transfer ${r.untuk === 'lm_rei' ? 'LM Raja Emas' : 'LM brand lain'} (${r.bank} ${r.norek})`, url: r.url! }))
         : tx.paidProofUrl
           ? [{ label: 'Bukti transfer', url: tx.paidProofUrl }]
@@ -293,6 +296,14 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
                 </>
               ) : (
                 <>
+                {!!tx.buktiBagian?.length && (
+                  <div>
+                    <div className="hsv-label">
+                      Split bill · {tx.buktiBagian.length} pembayaran (tunai {rupiah(rinci.tunai)} + transfer {rupiah(rinci.transfer)})
+                    </div>
+                    <BuktiBagianList bagian={tx.buktiBagian} no={tx.no} />
+                  </div>
+                )}
                 {campuran && (
                   <div>
                     <div className="hsv-label">Tunai {rupiah(rinci.tunai)} + transfer {rupiah(rinci.transfer)}</div>
@@ -355,9 +366,11 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
           {!beli && tx.bank?.validasi && (tx.bank.validasi.status === 'cocok' ? <Cek ok>Rekening{tx.bank2 ? ' 1' : ''} cocok dengan KTP</Cek> : <Cek title={tx.bank.validasi.alasan ?? ''}>Rekening{tx.bank2 ? ' 1' : ''} belum dicek</Cek>)}
           {!beli && tx.bank2?.validasi && (tx.bank2.validasi.status === 'cocok' ? <Cek ok>Rekening 2 cocok dengan KTP{tx.bank2.hubungan ? ' kedua' : ''}</Cek> : <Cek title={tx.bank2.validasi.alasan ?? ''}>Rekening 2 belum dicek</Cek>)}
           {tx.documents.some((d) => d.meterai?.status === 'selesai') && <Cek ok>Surat bermeterai</Cek>}
-          {beli && (tx.paidProofUrl ? <Cek ok>{tunai ? 'Foto uang tunai diunggah CS' : 'Bukti transfer diunggah CS'}</Cek> : <Cek>{tunai ? 'Tanpa foto uang tunai' : 'Tanpa bukti transfer'}</Cek>)}
+          {beli && !tx.buktiBagian?.length && (tx.paidProofUrl ? <Cek ok>{tunai ? 'Foto uang tunai diunggah CS' : 'Bukti transfer diunggah CS'}</Cek> : <Cek>{tunai ? 'Tanpa foto uang tunai' : 'Tanpa bukti transfer'}</Cek>)}
+          {beli && !!tx.buktiBagian?.length && <Cek ok>Split bill: {tx.buktiBagian.length} bukti pembayaran diunggah CS</Cek>}
           {campuran && (tx.paidProof2Url ? <Cek ok>Foto uang tunai diunggah CS</Cek> : <Cek>Tanpa foto uang tunai</Cek>)}
           {!beli && (tx.ttdCs ? <Cek ok>Nota ditandatangani CS</Cek> : !tx.demo && perlu && <Cek>CS belum tanda tangan</Cek>)}
+          {tx.ttdKtpCek && <Cek ok>TTD pelanggan sesuai KTP (dicek {tx.ttdKtpCek.nama ?? 'CS'})</Cek>}
         </div>
 
         {tx.revisi && <RevisiInfo r={tx.revisi} />}

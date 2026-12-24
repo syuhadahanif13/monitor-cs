@@ -8,10 +8,11 @@ const air = [{ id: 'a1', kadar: 70.5 }] as unknown as PhaseData['airs'];
 const p = (d: Partial<PhaseData>): PhaseData => ({ berat: 5, beratSumber: 'manual', beratFoto: null, nonEmas: 0, foto: null, xrf: [], ...d });
 
 test('item selesai: XRF saja', () => {
-  assert.equal(itemSelesai(p({ xrf: x(75, 75) }), 'awal'), false);
-  assert.equal(itemSelesai(p({ xrf: x(75, 75, 75) }), 'awal'), true);
+  // cek awal: 5 tembakan XRF, diambil rata-ratanya
+  assert.equal(itemSelesai(p({ xrf: x(75, 75, 75, 75) }), 'awal'), false);
+  assert.equal(itemSelesai(p({ xrf: x(75, 75, 75, 75, 75) }), 'awal'), true);
   assert.equal(itemSelesai(p({ xrf: x(75, 75) }), 'validasi'), true);
-  assert.equal(itemSelesai(p({ berat: null, xrf: x(75, 75, 75) }), 'awal'), false);
+  assert.equal(itemSelesai(p({ berat: null, xrf: x(75, 75, 75, 75, 75) }), 'awal'), false);
 });
 
 test('item selesai: dengan timbangan air menunggu pilihan kadar', () => {
@@ -29,7 +30,7 @@ test('item selesai: dengan timbangan air menunggu pilihan kadar', () => {
 });
 
 test('barang solid (logam mulia, koin) wajib timbangan air di cek awal', () => {
-  const xrf = p({ xrf: x(99.9, 99.9, 99.9) });
+  const xrf = p({ xrf: x(99.9, 99.9, 99.9, 99.9, 99.9) });
   assert.equal(itemSelesai(xrf, 'awal', 'Perhiasan'), false); // perhiasan: setelah XRF 1 masih bongkar, XRF 2, timbangan air (bongkar.test.ts)
   assert.equal(itemSelesai(xrf, 'awal', 'Lainnya'), true);
   assert.equal(itemSelesai(xrf, 'awal', 'Logam mulia'), false);
@@ -37,4 +38,12 @@ test('barang solid (logam mulia, koin) wajib timbangan air di cek awal', () => {
   assert.equal(itemSelesai({ ...xrf, airs: air, acuan: { sumber: 'rata' } }, 'awal', 'Logam mulia'), true);
   // validasi (re-measuring) does not repeat the water test
   assert.equal(itemSelesai(p({ xrf: x(99.9, 99.9) }), 'validasi', 'Koin'), true);
+});
+
+test('pelanggan melihat tiap tembakan XRF dan rata-ratanya', async () => {
+  const { tahapXrf } = await import('@rajaemas/shared');
+  assert.deepEqual(tahapXrf(p({ xrf: x(75, 76, 77, 74, 73) })).map((t) => [t.judul, t.titik.length, t.rata, t.dipakai]), [['Uji XRF', 5, 75, true]]);
+  const bongkar = p({ xrf: [...x(80, 80, 80, 80, 80), ...x(70, 72).map((y) => ({ ...y, id: y.id + 'b', setelahBongkar: true }))] });
+  assert.deepEqual(tahapXrf(bongkar).map((t) => [t.titik.length, t.rata, t.dipakai]), [[5, 80, false], [2, 71, true]]);
+  assert.deepEqual(tahapXrf(p({})), []);
 });

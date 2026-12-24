@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { XRF_POINTS, itemSelesai, kadarAcuan, karat, karatAcuan, persen, rupiah, type Item, type Phase, type TimelineEntry } from '@rajaemas/shared';
+import { XRF_POINTS, tahapXrf, itemSelesai, kadarAcuan, karat, karatAcuan, persen, rupiah, type Item, type Phase, type TimelineEntry } from '@rajaemas/shared';
 import { fmtTime, type FrameFeed } from '../api';
 import { SedangDiperiksa, UjiProgress } from './ui';
 
@@ -7,8 +7,8 @@ export const ELEMENT_NAMES: Record<string, string> = { Au: 'Emas', Ag: 'Perak', 
 export const ELEMENT_COLORS: Record<string, string> = { Au: '#D4AF37', Ag: '#a9b1bb', Cu: '#c46a3a', Zn: '#7f8fa6' };
 
 /**
- * Customer view of the XRF test. The customer sees the machine at work and how many points are done, never the
- * reading of each point: only the final result CS settled on (the chosen point, the average, or a typed kadar).
+ * Customer view of the XRF test. The customer sees the machine at work and how many points are done; once CS settled
+ * the result, every shot's reading and their average, then the final result (the average, or the one CS chose).
  */
 export function XrfReveal({ item, phase, processing, since, cek }: { item: Item | null; phase: Phase; processing: boolean; /** when CS pressed Mulai uji XRF */ since?: string; cek?: boolean }) {
   const points = item?.[phase].xrf ?? [];
@@ -66,6 +66,20 @@ export function XrfReveal({ item, phase, processing, since, cek }: { item: Item 
       )}
       {!analysing && !points.length && <div className="muted-dark">Menunggu uji kadar dimulai. Petugas akan menembakkan XRF di beberapa titik.</div>}
       {!analysing && points.length > 0 && !final && <div className="muted-dark">{shown} titik sudah diuji. Hasil akhir tampil setelah petugas menetapkannya.</div>}
+      {final &&
+        tahapXrf(p!).map((t) => (
+          <div className="xrf-titik" key={t.judul}>
+            {tahapXrf(p!).length > 1 && <div className="xrf-titik-judul">{t.judul}</div>}
+            <ol>
+              {t.titik.map((x) => (
+                <li key={x.id}>{persen(x.au)}</li>
+              ))}
+            </ol>
+            <div className="xrf-titik-rata">
+              Rata-rata {t.titik.length} tembakan <b>{persen(t.rata)}</b>
+            </div>
+          </div>
+        ))}
       {final && (
         <div className="xrf-result">
           {sumberAir ? 'Kadar dari timbangan air' : 'Hasil uji kadar'} <b>{ka != null ? persen(ka) : '–'}</b>{' '}

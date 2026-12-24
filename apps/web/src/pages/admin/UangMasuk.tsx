@@ -3,7 +3,8 @@
 // opens the handover on the customer tablet; "Belum masuk" sends the record back to the CS with a reason.
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { rupiah, rincianBayar, METODE_BAYAR_LABEL, type PembayaranBeli } from '@rajaemas/shared';
+import { rupiah, rincianBayar, METODE_BAYAR_LABEL, type BuktiBagian, type PembayaranBeli } from '@rajaemas/shared';
+import BuktiBagianList from '../../components/BuktiBagian';
 import { api, getToken } from '../../api';
 import { TopBar, useJudul, useToast } from '../../components/ui';
 import AdminLinks from './AdminLinks';
@@ -27,6 +28,7 @@ interface Baris {
   /** split payment: photo of the cash part */
   bukti2Url?: string | null;
   /** LM Raja Emas with other brands: one transfer proof per company account (empty = the single buktiUrl) */
+  buktiBagian?: BuktiBagian[];
   buktiRekening?: { untuk: 'lm_rei' | 'lain'; bank: string; norek: string; atasNama: string; jumlah: number; url: string | null }[];
   notaUrl: string | null;
 }
@@ -141,7 +143,9 @@ export default function UangMasuk() {
               return (
                 <article key={r.id} className="card um-card">
                   <div className="um-bukti">
-                    {r.buktiRekening?.length ? (
+                    {r.buktiBagian?.length ? (
+                      <BuktiBagianList bagian={r.buktiBagian} no={r.no} />
+                    ) : r.buktiRekening?.length ? (
                       r.buktiRekening.map((b) => {
                         const label = b.untuk === 'lm_rei' ? 'LM Raja Emas' : 'LM brand lain';
                         return (
@@ -224,7 +228,7 @@ export default function UangMasuk() {
                       <dd>
                         {r.masuk_diajukan_nama ?? '–'} · {jam(r.masuk_diajukan_at)}
                       </dd>
-                      {metode === 'campuran' && (
+                      {(metode === 'campuran' || metode === 'bagi') && (
                         <>
                           <dt>Tunai</dt>
                           <dd>{rupiah(rinci.tunai)}</dd>
@@ -280,7 +284,7 @@ export default function UangMasuk() {
                             onClick={() => {
                               if (
                                 !confirm(
-                                  `${r.no}: ${metode === 'campuran' ? `tunai ${rupiah(rinci.tunai)} dan transfer ${rupiah(rinci.transfer)}` : `${rupiah(r.total)} ${metode === 'tunai' ? 'tunai' : 'transfer'}`} sudah masuk? Logam mulia akan diserahkan ke pembeli.`,
+                                  `${r.no}: ${metode === 'bagi' ? `${r.pembayaran?.bagian?.length ?? 0} pembayaran (split bill) total ${rupiah(r.total)}` : metode === 'campuran' ? `tunai ${rupiah(rinci.tunai)} dan transfer ${rupiah(rinci.transfer)}` : `${rupiah(r.total)} ${metode === 'tunai' ? 'tunai' : 'transfer'}`} sudah masuk? Logam mulia akan diserahkan ke pembeli.`,
                                 )
                               )
                                 return;

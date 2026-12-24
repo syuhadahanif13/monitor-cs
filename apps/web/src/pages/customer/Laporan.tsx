@@ -1,22 +1,24 @@
 // Laporan uji kadar emas (XRF) for the customer, in the monitor-cs look (purple header band, white cards, karat pill):
 // one A4 page, saved as PDF from the browser; the same report as a PDF file goes out over WhatsApp (server laporanpdf.ts).
-// It shows the final result CS settled on and one test point (camera picture with the shot marked, metal composition),
-// never every reading.
+// It shows the final result CS settled on, the reading of every shot with their average, and one test point (camera
+// picture with the shot marked, metal composition).
 import { useEffect, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
-import { subNo, gram, karatRange, persen, beratBersih, type Item, type Phase, type XrfPoint } from '@rajaemas/shared';
+import { subNo, gram, karatRange, persen, beratBersih, type Item, type Phase, type TahapXrf, type XrfPoint } from '@rajaemas/shared';
 import { api, fmtDate, fmtTime } from '../../api';
 import { Qr } from '../../components/ui';
 import { LOGO_URL, XRF_INSTRUMENT } from '../../config';
 import { ELEMENT_COLORS, ELEMENT_NAMES, TitikTembak } from '../../components/customer';
 
 interface Data {
-  /** Item without its XRF readings: the server sends only the result and the one point the customer may see. */
+  /** Item without its XRF readings: the result, every shot's reading (tahap) and the one point shown in full. */
   item: Item;
   fase: Phase;
   hasil: { kadar: number | null; karat: number | null; catatan: string | null };
   /** null until CS settled the kadar */
   titik: XrfPoint | null;
+  /** every XRF shot per stage and their average (empty until CS settled the kadar) */
+  tahap?: TahapXrf[];
   tx: { no: string; branch: { nama: string; alamat: string }; staff: { nama: string }; status: string; createdAt: string };
   alat?: { serial: string | null };
 }
@@ -136,6 +138,25 @@ export default function Laporan() {
             ]}
           />
         </section>
+
+        {!!d.tahap?.length && (
+          <section className="lx-kartu">
+            <h2>Hasil tiap tembakan XRF</h2>
+            {d.tahap.map((th) => (
+              <div key={th.judul} className="xrf-titik lx-tembakan">
+                {d.tahap!.length > 1 && <div className="xrf-titik-judul">{th.judul}</div>}
+                <ol>
+                  {th.titik.map((x) => (
+                    <li key={x.id}>{persen(x.au)}</li>
+                  ))}
+                </ol>
+                <div className="xrf-titik-rata">
+                  Rata-rata {th.titik.length} tembakan <b>{persen(th.rata)}</b>
+                </div>
+              </div>
+            ))}
+          </section>
+        )}
 
         {t && (
           <section className="lx-kartu">

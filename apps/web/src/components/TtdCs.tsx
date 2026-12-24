@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import type { Transaction } from '@rajaemas/shared';
-import { api, fmtTime } from '../api';
+import { useEffect, useState } from 'react';
+import { ID_JENIS_LABEL, type Transaction } from '@rajaemas/shared';
+import { api, fmtTime, getToken } from '../api';
 import { SignaturePad } from './SignaturePad';
 
 /**
@@ -9,6 +9,7 @@ import { SignaturePad } from './SignaturePad';
  */
 export function TtdCs({ tx, run }: { tx: Transaction; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
   const [ttd, setTtd] = useState<string | null>(null);
+  const [sesuai, setSesuai] = useState(false);
   const beli = tx.jenis === 'beli';
   if (tx.ttdCs)
     return (
@@ -28,16 +29,58 @@ export function TtdCs({ tx, run }: { tx: Transaction; run: (fn: () => Promise<un
           <span className="wait">Head Store</span>
         </div>
       )}
+      <CocokTtd tx={tx} sesuai={sesuai} setSesuai={setSesuai} />
       <label className="f">Tanda tangan CS di nota ({beli ? 'Diterbitkan oleh' : 'Dibayar oleh'})</label>
       <SignaturePad onChange={setTtd} />
       <button
         className="btn gold"
-        disabled={!ttd}
+        disabled={!ttd || !sesuai}
         style={{ marginTop: 8 }}
-        onClick={() => run(() => api(`/api/tx/${tx.id}/ttd-cs`, { body: { ttd } }), beli ? 'Nota ditandatangani CS' : 'Nota ditandatangani — diteruskan ke Head Store')}
+        onClick={() => run(() => api(`/api/tx/${tx.id}/ttd-cs`, { body: { ttd, ttdSesuaiKtp: sesuai } }), beli ? 'Nota ditandatangani CS' : 'Nota ditandatangani — diteruskan ke Head Store')}
       >
         Tanda tangani nota
       </button>
+    </div>
+  );
+}
+
+/** CS compares the customer's signature (tablet) with the one on the ID card, and confirms they match. */
+function CocokTtd({ tx, sesuai, setSesuai }: { tx: Transaction; sesuai: boolean; setSesuai: (v: boolean) => void }) {
+  const [ktp, setKtp] = useState<string | null>(null);
+  const kartu = ID_JENIS_LABEL[tx.customer.idJenis ?? 'ktp'];
+  useEffect(() => {
+    if (!tx.hasKtp) return;
+    let url: string | null = null;
+    let hidup = true;
+    fetch(`/api/tx/${tx.id}/ktp`, { headers: { authorization: `Bearer ${getToken()}` } })
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((b) => {
+        if (b && hidup) setKtp((url = URL.createObjectURL(b)));
+      })
+      .catch(() => {});
+    return () => {
+      hidup = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [tx.id, tx.hasKtp]);
+  return (
+    <div className="cocok-ttd">
+      <div className="f">Cocokkan tanda tangan pelanggan dengan tanda tangan di {kartu}</div>
+      <div className="cocok-ttd-foto">
+        <figure>
+          {tx.signatureUrl ? <img src={tx.signatureUrl} alt="Tanda tangan pelanggan" /> : <span className="muted">Belum ada</span>}
+          <figcaption>Tanda tangan di tablet</figcaption>
+        </figure>
+        <figure>
+          {ktp ? <img src={ktp} alt={`Foto ${kartu}`} /> : <span className="muted">{tx.hasKtp ? 'Memuat…' : `Foto ${kartu} tidak ada`}</span>}
+          <figcaption>Foto {kartu} (lihat tanda tangannya)</figcaption>
+        </figure>
+      </div>
+      <label className="cocok-ttd-cek">
+        <input type="checkbox" checked={sesuai} onChange={(e) => setSesuai(e.target.checked)} />
+        <span>Tanda tangan pelanggan sesuai dengan tanda tangan di {kartu} asli</span>
+      </label>
+      {!sesuai && <p className="muted small">Bila tidak sesuai, jangan lanjutkan: minta pelanggan menandatangani ulang atau batalkan transaksi.</p>}
     </div>
   );
 }

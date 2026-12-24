@@ -368,11 +368,13 @@ function visitOut(tx: Transaction, row: VisitRow, meta: Meta) {
       price_source: b.sku ? 'price_list' : 'manual',
     })),
     payment: {
-      method: tx.pembayaran?.metode ?? (tx.bank ? 'transfer' : null),
+      // split bill (bagi) goes out as campuran with its sums, so the CRM's method list stays the same; parts = each payment
+      method: tx.pembayaran?.metode === 'bagi' ? 'campuran' : (tx.pembayaran?.metode ?? (tx.bank ? 'transfer' : null)),
       cash_received: tx.pembayaran?.diterima ?? null,
-      // split payment (beli, method campuran): cash part and transfer part of the total; null otherwise
-      cash_amount: tx.pembayaran?.metode === 'campuran' ? (tx.pembayaran.tunai ?? null) : null,
-      transfer_amount: tx.pembayaran?.metode === 'campuran' ? (tx.pembayaran.transfer ?? null) : null,
+      // split payment (beli, method campuran / split bill): cash part and transfer part of the total; null otherwise
+      cash_amount: tx.pembayaran?.metode === 'campuran' || tx.pembayaran?.metode === 'bagi' ? (tx.pembayaran.tunai ?? null) : null,
+      transfer_amount: tx.pembayaran?.metode === 'campuran' || tx.pembayaran?.metode === 'bagi' ? (tx.pembayaran.transfer ?? null) : null,
+      ...(tx.pembayaran?.metode === 'bagi' ? { parts: (tx.pembayaran.bagian ?? []).map((b) => ({ method: b.cara, amount: b.jumlah })) } : {}),
       // staff who recorded the payment: the finance account that transferred, or the CS for cash
       paid_by: tx.paidBy ?? null,
     },

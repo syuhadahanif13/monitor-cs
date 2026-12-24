@@ -24,6 +24,9 @@ import {
   totalTx,
   BIAYA_METERAI,
   buktiRekeningKurang,
+  bolehSplitBill,
+  SPLIT_BILL_MAKS,
+  SPLIT_BILL_MIN,
   STATUS_LABEL,
   STATUS_MANUAL,
   type TxJenis,
@@ -738,6 +741,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
               paid_proof_path = CASE WHEN $6 THEN NULL ELSE paid_proof_path END,
               paid_proof2_path = CASE WHEN $6 THEN NULL ELSE paid_proof2_path END,
               bukti_rekening = CASE WHEN $6 THEN '[]' ELSE bukti_rekening END,
+              bukti_bagian = CASE WHEN $6 THEN '[]' ELSE bukti_bagian END,
               hs_validated_at = CASE WHEN $8 THEN NULL ELSE hs_validated_at END,
               hs_validated_by = CASE WHEN $8 THEN NULL ELSE hs_validated_by END,
               hs_validated_nama = CASE WHEN $8 THEN NULL ELSE hs_validated_nama END,
@@ -754,53 +758,6 @@ export async function transaksiRoutes(app: FastifyInstance) {
     await audit(t.id, oleh, 'tx.status_manual', { no, jenis, dari: { status: t.status, step: t.step }, ke: { status: ke, step }, alasan, sebelumnya: lama });
     if (counter_id) await publishTx(counter_id).catch(() => {});
     return { ok: true, status: ke, step };
-  });
-
-  // Jual, tahap Surat persetujuan: CS membagi dana ke dua rekening (jumlah1 ke rekening 1, sisanya ke rekening 2),
-  // atau kembali ke satu rekening (jumlah1 = null). Tablet pelanggan langsung meminta dua rekening.
-  app.post('/api/tx/:id/split', async (req) => {
-    const s = staffOf(req);
-    const { id } = req.params as { id: string };
-    const tx = await loadTx(id);
-    if (!tx || tx.branch.id !== s.branchId) throw new HttpError(404, 'Transaksi tidak ditemukan');
-    if (tx.jenis !== 'jual' || tx.status !== 'aktif' || tx.step !== 'tinjau') throw bad('Dana bisa dibagi di tahap Surat persetujuan');
-    // pihak2: 'tetap' keeps the second identity already saved (CS only changed the amounts)
-    const body = (req.body ?? {}) as { jumlah1?: number | null; pihak2?: { ktpRef?: string; nik?: string; nama?: string; hubungan?: string } | 'tetap' | null };
-    const raw = body.jumlah1;
-    let jumlah1: number | null = null;
-    // Rekening 2 atas nama orang lain: KTP kedua (difoto CS) dan hubungannya dengan penjual.
-    let pihak2: { nama: string; nik: string; hubungan: string; ktp_path: string } | null = null;
-    if (raw != null) {
-      const total = totalTx(tx, 'final');
-      jumlah1 = Math.round(Number(raw));
-      if (!Number.isFinite(jumlah1) || jumlah1 < 10_000) throw bad('Jumlah ke rekening 1 minimal Rp10.000');
-      if (total - jumlah1 < 10_000) throw bad('Jumlah ke rekening 2 minimal Rp10.000');
-      if (body.pihak2 === 'tetap') {
-        pihak2 = (await one('SELECT split_pihak2 FROM transactions WHERE id = $1', [id]))?.split_pihak2 ?? null;
-        if (!pihak2) throw bad('Data KTP pemilik rekening 2 belum ada — foto KTP-nya dulu');
-      } else if (body.pihak2) {
-        const p = body.pihak2;
-        const ktp_path = parseKtpRef(p.ktpRef ?? '');
-        if (!ktp_path) throw bad('Foto KTP pemilik rekening 2 wajib');
-        const nik = String(p.nik ?? '').replace(/\D/g, '');
-        if (nik.length !== 16) throw bad('NIK pemilik rekening 2 harus 16 digit');
-        if (nik === String(tx.customer.nik ?? '').replace(/\D/g, '')) throw bad('KTP kedua sama dengan KTP penjual — pilih rekening atas nama penjual');
-        const nama = String(p.nama ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
-        if (nama.length < 2 || nama.length > 100) throw bad('Nama pemilik rekening 2 wajib diisi');
-        const hubungan = String(p.hubungan ?? '').trim().replace(/\s+/g, ' ');
-        if (hubungan.length < 2 || hubungan.length > 40) throw bad('Isi hubungan pemilik rekening 2 dengan penjual');
-        pihak2 = { nama, nik, hubungan, ktp_path };
-      }
-    }
-    await q('UPDATE transactions SET split_jumlah1 = $1, split_pihak2 = $2 WHERE id = $3', [jumlah1, pihak2 && JSON.stringify(pihak2), id]);
-    await audit(
-      id,
-      s.nama,
-      jumlah1 ? 'tx.split' : 'tx.split_batal',
-      jumlah1 ? { jumlah1, total: totalTx(tx, 'final'), ...(pihak2 ? { pihak2: { nama: pihak2.nama, nik4: pihak2.nik.slice(-4), hubungan: pihak2.hubungan } } : {}) } : {},
-    );
-    await publishTx(tx.counter.id);
-    return { ok: true };
   });
 
   app.post('/api/tx/:id/step', async (req) => {
@@ -923,7 +880,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const t = await txForStaff(s, id);
     if (t.status !== 'menunggu_pembayaran') throw bad('Transaksi belum siap dibayar');
-    const { bukti, bukti2, metode, diterima, tunai, buktiRekening } = (req.body ?? {}) as {
+    const { bukti, bukti2, metode, diterima, tunai, buktiRekening, bagian } = (req.body ?? {}) as {
       bukti?: string;
       bukti2?: string;
       metode?: MetodeBayar;
@@ -931,12 +888,49 @@ export async function transaksiRoutes(app: FastifyInstance) {
       tunai?: number;
       /** bars of different brands → more than one company account: the transfer proof per account (lm_rei / lain) */
       buktiRekening?: Partial<Record<'lm_rei' | 'lain', string>>;
+      /** split bill: every payment with its proof (transfer proof, or the cash photo) */
+      bagian?: { cara?: string; jumlah?: number; bukti?: string }[];
     };
     if (t.jenis === 'beli') {
       // The customer pays Raja Emas: cash at the counter (photo of the cash received), a transfer (proof), or split:
       // part cash, the rest by transfer (both). Required, so the Head Store and Finance see what came in.
       if (!isMetodeBayar(metode)) throw bad('Pilih metode pembayaran');
       const total = Number(t.total);
+      if (metode === 'bagi') {
+        // Split bill (LM Non-REI): 2..SPLIT_BILL_MAKS payments, each a transfer or cash with its own proof, adding up to the total.
+        const tx = await loadTx(id);
+        if (!tx || !bolehSplitBill(tx.beli)) throw bad('Split bill hanya untuk logam mulia brand lain (bukan LM Raja Emas)');
+        const list = Array.isArray(bagian) ? bagian : [];
+        if (list.length < 2) throw bad('Split bill minimal 2 pembayaran');
+        if (list.length > SPLIT_BILL_MAKS) throw bad(`Split bill paling banyak ${SPLIT_BILL_MAKS} pembayaran`);
+        const rapi = list.map((b, i) => {
+          const cara: 'tunai' | 'transfer' | null = b.cara === 'tunai' ? 'tunai' : b.cara === 'transfer' ? 'transfer' : null;
+          if (!cara) throw bad(`Pembayaran ${i + 1}: pilih tunai atau transfer`);
+          const jumlah = Math.round(Number(b.jumlah));
+          if (!Number.isFinite(jumlah) || jumlah < SPLIT_BILL_MIN) throw bad(`Pembayaran ${i + 1}: jumlah minimal Rp${SPLIT_BILL_MIN.toLocaleString('id-ID')}`);
+          if (!b.bukti && !(cara === 'tunai' && t.demo)) throw bad(`Pembayaran ${i + 1}: unggah ${cara === 'tunai' ? 'foto uang tunai' : 'bukti transfer'}`);
+          return { cara, jumlah, bukti: b.bukti };
+        });
+        const jumlahSemua = rapi.reduce((s, b) => s + b.jumlah, 0);
+        if (jumlahSemua !== total) throw bad(`Jumlah semua pembayaran ${jumlahSemua.toLocaleString('id-ID')} harus sama dengan total ${total.toLocaleString('id-ID')}`);
+        const perBagian = [];
+        for (const b of rapi) {
+          const f = b.bukti ? decodeUpload(b.bukti, b.cara === 'transfer') : null;
+          perBagian.push({ cara: b.cara, jumlah: b.jumlah, path: f ? await saveFile('bukti', f.buf, f.ext) : null });
+        }
+        const sumTunai = rapi.filter((b) => b.cara === 'tunai').reduce((s, b) => s + b.jumlah, 0);
+        const pembayaran: PembayaranBeli = { metode, tunai: sumTunai, transfer: total - sumTunai, bagian: rapi.map(({ cara, jumlah }) => ({ cara, jumlah })) };
+        const r = await q(
+          `UPDATE transactions SET paid_proof_path = $1, paid_proof2_path = NULL, pembayaran = $2, masuk_diajukan_at = now(), masuk_diajukan_by = $4, masuk_diajukan_nama = $5,
+                  bukti_rekening = '[]', bukti_bagian = $6
+            WHERE id = $3 AND status = 'menunggu_pembayaran' RETURNING id`,
+          [perBagian.find((b) => b.path)?.path ?? null, JSON.stringify(pembayaran), id, s.sid, s.nama, JSON.stringify(perBagian)],
+        );
+        if (!r.length) throw bad('Status transaksi sudah berubah — muat ulang halaman');
+        await audit(id, s.nama, 'tx.paid', { metode, total, bagian: perBagian, menungguFinance: true });
+        await publishTx(t.counter_id);
+        return { ok: true, menungguFinance: true };
+      }
       const campuran = metode === 'campuran';
       // split: the cash part, the transfer is the rest (both more than zero)
       let bagianTunai: number | null = null;
@@ -985,7 +979,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
       // bars are handed over. Recording again while Finance has not decided replaces the earlier record.
       const r = await q(
         `UPDATE transactions SET paid_proof_path = $1, paid_proof2_path = $6, pembayaran = $2, masuk_diajukan_at = now(), masuk_diajukan_by = $4, masuk_diajukan_nama = $5,
-                bukti_rekening = $7
+                bukti_rekening = $7, bukti_bagian = '[]'
           WHERE id = $3 AND status = 'menunggu_pembayaran' RETURNING id`,
         [p, JSON.stringify(pembayaran), id, s.sid, s.nama, p2, JSON.stringify(perAkun)],
       );

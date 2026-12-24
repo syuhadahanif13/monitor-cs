@@ -67,7 +67,8 @@ export const STATUS_MANUAL: Record<TxJenis, readonly TxStatus[]> = {
 export const hasNota = (s: TxStatus) => s === 'menunggu_validasi' || s === 'menunggu_pembayaran' || s === 'dibayar' || s === 'lunas';
 
 /** Minimum XRF points per phase (XRF 1 for jewellery); CS may shoot more, the test ends when CS presses Selesai. */
-export const XRF_POINTS: Record<Phase, number> = { awal: 3, validasi: 2 };
+/** XRF shots per item: the first check is tested 5 times and averaged (the customer sees all 5 and the average). */
+export const XRF_POINTS: Record<Phase, number> = { awal: 5, validasi: 2 };
 
 export const SUMBER_OPTIONS = ['Sudah pernah', 'Kebetulan lewat', 'Dari keluarga/teman', 'BPRS', 'Instagram', 'TikTok', 'Google Maps', 'Lainnya'];
 export const KEPEMILIKAN_OPTIONS = ['Milik sendiri', 'Milik keluarga'];
@@ -124,10 +125,29 @@ export interface Pembatalan {
 export const teksPembatalan = (b: Pick<Pembatalan, 'kode' | 'alasan' | 'catatan'> | null | undefined) =>
   !b ? null : [b.kode === ALASAN_LAINNYA && b.catatan ? null : b.alasan, b.catatan].filter(Boolean).join(' — ') || null;
 
-/** Beli: how the buyer pays. campuran = split: part cash at the counter, the rest by transfer. */
-export type MetodeBayar = 'tunai' | 'transfer' | 'campuran';
-export const METODE_BAYAR_LABEL: Record<MetodeBayar, string> = { tunai: 'Tunai', transfer: 'Transfer bank', campuran: 'Transfer + tunai' };
-export const isMetodeBayar = (m: unknown): m is MetodeBayar => m === 'tunai' || m === 'transfer' || m === 'campuran';
+/**
+ * Beli: how the buyer pays. campuran = split: part cash at the counter, the rest by transfer. bagi = split bill: two or
+ * more payments (each a transfer or cash, e.g. two transfers from different banks), each with its own proof; only
+ * for bars of other brands (LM Non-REI), see bolehSplitBill.
+ */
+export type MetodeBayar = 'tunai' | 'transfer' | 'campuran' | 'bagi';
+export const METODE_BAYAR_LABEL: Record<MetodeBayar, string> = { tunai: 'Tunai', transfer: 'Transfer bank', campuran: 'Transfer + tunai', bagi: 'Split bill' };
+export const isMetodeBayar = (m: unknown): m is MetodeBayar => m === 'tunai' || m === 'transfer' || m === 'campuran' || m === 'bagi';
+/** Split bill: at least 2 payments, at most this many. */
+export const SPLIT_BILL_MAKS = 5;
+/** Smallest single payment of a split bill (Rp). */
+export const SPLIT_BILL_MIN = 10_000;
+/** Split bill is offered for LM Non-REI: every bar of the nota is another brand (no LM Raja Emas). */
+export const bolehSplitBill = (beli: { jenis: string }[]) => beli.length > 0 && beli.every((b) => (b.jenis ?? '').trim().toLowerCase() !== LM_RAJA_EMAS.toLowerCase());
+/** One payment of a split bill. */
+export interface BagianBayar {
+  cara: 'tunai' | 'transfer';
+  jumlah: number;
+}
+/** One payment of a split bill with its proof (transfer proof or cash photo), as screens get it. */
+export interface BuktiBagian extends BagianBayar {
+  url: string | null;
+}
 /** Pembayaran beli: cash at the counter and/or transfer. campuran stores the cash part; the transfer is the rest. */
 export interface PembayaranBeli {
   metode: MetodeBayar;
@@ -135,13 +155,19 @@ export interface PembayaranBeli {
   diterima?: number | null;
   /** campuran: cash part of the total. */
   tunai?: number | null;
-  /** campuran: transfer part of the total (total − tunai). */
+  /** campuran: transfer part of the total (total − tunai). bagi: sum of the transfer payments. */
   transfer?: number | null;
+  /** bagi: every payment, in the order recorded (tunai/transfer above are their sums). */
+  bagian?: BagianBayar[] | null;
 }
 /** How much of `total` is cash and how much transfer (split payment, or all of it one way). */
 export function rincianBayar(p: PembayaranBeli | null | undefined, total: number): { tunai: number; transfer: number } {
   if (p?.metode === 'tunai') return { tunai: total, transfer: 0 };
   if (p?.metode === 'campuran' && p.tunai != null) return { tunai: p.tunai, transfer: p.transfer ?? total - p.tunai };
+  if (p?.metode === 'bagi' && p.bagian?.length) {
+    const tunai = p.bagian.filter((b) => b.cara === 'tunai').reduce((s, b) => s + b.jumlah, 0);
+    return { tunai, transfer: total - tunai };
+  }
   return { tunai: 0, transfer: total };
 }
 /** Ulasan Google Maps: belum diminta → link diminta/dikirim → sudah mengulas (dikonfirmasi petugas). */
@@ -546,6 +572,10 @@ export interface Transaction {
   invalid?: { at: string; alasan: string; oleh: string | null } | null;
   /** Jual: the CS signed the nota after the customer ("Dibayar oleh"), before the Head Store. */
   ttdCs?: { url: string; nama: string | null; at: string } | null;
+  /** CS confirmed the customer's signature matches the signature on the KTP (before signing the nota). */
+  ttdKtpCek?: { at: string; nama: string | null } | null;
+  /** Beli, split bill: every payment with its proof. */
+  buktiBagian?: BuktiBagian[];
   /** "Diketahui Pusat": admin pusat or the branch's finance signs electronically after the Head Store validated. */
   ttdPusat?: { url: string; nama: string | null; at: string } | null;
   /**
@@ -608,6 +638,31 @@ export function avg(nums: number[]): number | null {
 export function xrfUntukRata(p: PhaseData): XrfPoint[] {
   const setelah = p.xrf.filter((x) => x.setelahBongkar);
   return setelah.length ? setelah : p.xrf;
+}
+
+/** One stage of XRF shots as the customer sees it: every point and their average. */
+export interface TahapXrf {
+  judul: string;
+  titik: XrfPoint[];
+  rata: number | null;
+  /** this stage's average is the one the kadar is taken from (unless CS chose another measurement) */
+  dipakai: boolean;
+}
+/**
+ * The XRF results the customer sees for one phase: every shot, per stage (jewellery: before and after taking the piece
+ * apart), with the average of each stage.
+ */
+export function tahapXrf(p: PhaseData): TahapXrf[] {
+  const rata = (t: XrfPoint[]) => {
+    const v = avg(t.map((x) => x.au));
+    return v == null ? null : Math.round(v * 100) / 100;
+  };
+  const satu = xrfSebelumBongkar(p), dua = xrfSetelahBongkar(p);
+  if (!dua.length) return satu.length ? [{ judul: 'Uji XRF', titik: satu, rata: rata(satu), dipakai: true }] : [];
+  return [
+    ...(satu.length ? [{ judul: 'Uji XRF 1 (sebelum dibongkar)', titik: satu, rata: rata(satu), dipakai: false }] : []),
+    { judul: 'Uji XRF 2 (setelah dibongkar)', titik: dua, rata: rata(dua), dipakai: true },
+  ];
 }
 
 /** Au average of the XRF points for one phase (one stage only, see xrfUntukRata), rounded to 2 decimals. */
@@ -1031,7 +1086,13 @@ export function pernyataanPembelian(metode: MetodeBayar): string[] {
   return [
     'Saya membeli logam mulia dari Raja Emas sebagaimana tercantum dalam surat ini, dengan nomor seri dan harga yang telah saya periksa dan setujui.',
     `Saya akan membayar harga total di atas secara ${
-      metode === 'tunai' ? 'tunai di gerai' : metode === 'campuran' ? 'sebagian tunai di gerai dan sisanya transfer ke rekening resmi Raja Emas' : 'transfer ke rekening resmi Raja Emas'
+      metode === 'tunai'
+        ? 'tunai di gerai'
+        : metode === 'campuran'
+          ? 'sebagian tunai di gerai dan sisanya transfer ke rekening resmi Raja Emas'
+          : metode === 'bagi'
+            ? 'beberapa kali pembayaran (split bill), tunai di gerai dan/atau transfer ke rekening resmi Raja Emas, yang jumlahnya sama dengan harga total'
+            : 'transfer ke rekening resmi Raja Emas'
     }; logam mulia diserahkan setelah pembayaran diterima.`,
     'Dana yang saya gunakan berasal dari sumber yang sah dan bukan hasil tindak pidana.',
     'Saya menyetujui data identitas, foto, dan rekaman transaksi disimpan Raja Emas untuk keperluan administrasi dan hukum.',

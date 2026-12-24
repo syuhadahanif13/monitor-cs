@@ -4,9 +4,9 @@ import crypto from 'node:crypto';
 import {
   type BankValidasi,
   type RekeningBayar,
-  jumlahSplit,
   type MetodeBayar,
   isMetodeBayar,
+  bolehSplitBill,
   finalPhase,
   totalTx,
   type Transaction,
@@ -28,7 +28,6 @@ import { cleanOwnership, createDocument, kepemilikanContent, pembelianContent, p
 import {
   HttpError,
   MISMATCH,
-  MISMATCH2,
   NO_ANSWER,
   autoWhatsApp,
   bad,
@@ -382,6 +381,7 @@ export async function tabletRoutes(app: FastifyInstance) {
       const total = totalTx(tx, 'final');
       if (setuju) {
         if (!isMetodeBayar(metode)) throw bad('Pilih cara pembayaran');
+        if (metode === 'bagi' && !bolehSplitBill(tx.beli)) throw bad('Split bill hanya untuk logam mulia brand lain (bukan LM Raja Emas)');
         if (!pernyataan) throw bad('Centang pernyataan pembelian');
         if (!tx.beli.length || tx.beli.some(kurangSerial)) throw bad('Daftar logam mulia belum lengkap');
         const m = /^data:image\/png;base64,(.+)$/.exec(signature ?? '');
@@ -443,27 +443,22 @@ export async function tabletRoutes(app: FastifyInstance) {
     const { token } = req.params as { token: string };
     const { tx } = await txForDisplay(token);
     if (tx.step !== 'tinjau') throw bad('Bukan tahap tinjau');
-    const b = (req.body ?? {}) as { bank?: string; bankCode?: string; norek?: string; ke?: number };
+    const b = (req.body ?? {}) as { bank?: string; bankCode?: string; norek?: string };
     const norek = String(b.norek ?? '').replace(/\D/g, '');
     if (!b.bank) throw bad('Pilih bank');
     if (norek.length < 6 || norek.length > 20) throw bad('Nomor rekening tidak valid');
     if (!bankValEnabled()) return { status: 'tidak_dicek', alasan: 'Cek rekening belum diaktifkan' };
     const code = await resolveBankCode(b.bank, b.bankCode);
-    // Rekening 2 (dana dibagi) has its own last check, so checking it does not throw away rekening 1's.
-    const ke2 = b.ke === 2;
-    // rekening 2 atas nama orang lain: dicocokkan dengan nama di KTP kedua
-    const pihak2 = ke2 ? tx.split?.pihak2 : null;
-    const nama = pihak2?.nama ?? tx.customer.nama;
-    const c = await bankCheckFor(ke2 ? `${tx.id}:2` : tx.id, code, norek, nama);
+    const nama = tx.customer.nama;
+    const c = await bankCheckFor(tx.id, code, norek, nama);
     await audit(tx.id, 'pelanggan', 'bank.check', {
-      ...(ke2 ? { rekening: 2 } : {}),
       bankCode: code,
       norek4: norek.slice(-4),
       valid: c.result?.valid ?? null,
       score: c.result?.score ?? null,
       error: c.err?.message ?? null,
     });
-    if (c.result) return c.result.valid ? { status: 'cocok', score: c.result.score, namaBank: c.result.name } : { status: 'tidak_cocok', pesan: pihak2 ? MISMATCH2(nama) : MISMATCH(nama) };
+    if (c.result) return c.result.valid ? { status: 'cocok', score: c.result.score, namaBank: c.result.name } : { status: 'tidak_cocok', pesan: MISMATCH(nama) };
     if (needsRecheck(c)) return { status: 'tidak_cocok', pesan: NO_ANSWER };
     if (c.err && !c.err.providerDown) throw bad(c.err.message);
     return { status: 'tidak_dicek', alasan: c.err?.message ?? 'Layanan cek rekening tidak tersedia' };
@@ -477,9 +472,6 @@ export async function tabletRoutes(app: FastifyInstance) {
       bank: string;
       bankCode?: string;
       norek: string;
-      bank2?: string;
-      bankCode2?: string;
-      norek2?: string;
       signature: string;
       setuju: boolean;
       metode?: MetodeBayar;
@@ -488,54 +480,36 @@ export async function tabletRoutes(app: FastifyInstance) {
     // Payout: transfer to the seller's own account (default) or cash at the counter.
     const metode: MetodeBayar = b.metode === 'tunai' ? 'tunai' : 'transfer';
     const total = totalTx(tx, 'final');
-    // Dana dibagi ke dua rekening (set by CS): only for transfers; cash is paid at once.
-    const bagi = metode === 'transfer' && tx.split ? jumlahSplit(total, tx.split) : null;
-    if (metode === 'transfer' && tx.split && !bagi) throw bad('Pembagian dana tidak lagi sesuai total — minta petugas mengatur ulang pembagian dana');
+    // One payout account only: splitting the payout over two accounts was removed.
     const norek = String(b.norek ?? '').replace(/\D/g, '');
-    const norek2 = String(b.norek2 ?? '').replace(/\D/g, '');
     if (metode === 'transfer') {
-      if (!b.bank) throw bad(bagi ? 'Pilih bank rekening 1' : 'Pilih bank');
-      if (norek.length < 6 || norek.length > 20) throw bad(bagi ? 'Nomor rekening 1 tidak valid' : 'Nomor rekening tidak valid');
-    }
-    if (bagi) {
-      if (!b.bank2) throw bad('Pilih bank rekening 2');
-      if (norek2.length < 6 || norek2.length > 20) throw bad('Nomor rekening 2 tidak valid');
-      if (norek2 === norek && b.bank2 === b.bank) throw bad('Rekening 2 harus berbeda dari rekening 1');
+      if (!b.bank) throw bad('Pilih bank');
+      if (norek.length < 6 || norek.length > 20) throw bad('Nomor rekening tidak valid');
     }
     const m = /^data:image\/png;base64,(.+)$/.exec(b.signature ?? '');
     if (!m) throw bad('Tanda tangan wajib');
     // Transfer only to the seller's own account: the bank must confirm the holder matches the KTP name.
     // Service down / quota out → accepted unchecked (validasi.status = tidak_dicek), finance checks it.
-    // Rekening 2 boleh atas nama orang lain bila CS memotret KTP kedua (split.pihak2): dicocokkan dengan nama itu.
-    const pihak2 = bagi ? ((await one('SELECT split_pihak2 FROM transactions WHERE id = $1', [tx.id]))?.split_pihak2 as { nama: string; nik: string; hubungan: string } | null) : null;
-    const rekening = async (
-      cacheId: string,
-      bank: string,
-      bankCodeIn: string | undefined,
-      no: string,
-      label: string,
-      pemilik: { nama: string; hubungan: string } | null = null,
-    ): Promise<RekeningBayar> => {
-      const nama = pemilik?.nama ?? tx.customer.nama;
+    const rekening = async (cacheId: string, bank: string, bankCodeIn: string | undefined, no: string): Promise<RekeningBayar> => {
+      const nama = tx.customer.nama;
       let bankCode: string | undefined;
       let validasi: BankValidasi | undefined;
       if (bankValEnabled()) {
         bankCode = await resolveBankCode(bank, bankCodeIn);
         const c = await bankCheckFor(cacheId, bankCode, no, nama);
-        if (c.result && !c.result.valid) throw bad(pemilik ? MISMATCH2(nama) : label + MISMATCH(nama));
-        if (needsRecheck(c)) throw bad(label + NO_ANSWER);
-        if (c.err && !c.err.providerDown) throw bad(label + c.err.message);
+        if (c.result && !c.result.valid) throw bad(MISMATCH(nama));
+        if (needsRecheck(c)) throw bad(NO_ANSWER);
+        if (c.err && !c.err.providerDown) throw bad(c.err.message);
         validasi = c.result
           ? { status: 'cocok', score: c.result.score, namaBank: c.result.name, at: new Date(c.at).toISOString() }
           : { status: 'tidak_dicek', alasan: c.err?.message ?? null, at: new Date().toISOString() };
       } else validasi = { status: 'tidak_dicek', alasan: 'Cek rekening belum diaktifkan', at: new Date().toISOString() };
-      return { bank, norek: no, atasNama: nama, ...(bankCode ? { bankCode } : {}), validasi, ...(pemilik ? { hubungan: pemilik.hubungan } : {}) };
+      return { bank, norek: no, atasNama: nama, ...(bankCode ? { bankCode } : {}), validasi };
     };
-    const bankData: RekeningBayar | null = metode === 'transfer' ? await rekening(tx.id, b.bank, b.bankCode, norek, bagi ? 'Rekening 1: ' : '') : null;
-    const bank2Data: RekeningBayar | null = bagi ? await rekening(`${tx.id}:2`, b.bank2!, b.bankCode2, norek2, 'Rekening 2: ', pihak2) : null;
+    const bankData: RekeningBayar | null = metode === 'transfer' ? await rekening(tx.id, b.bank, b.bankCode, norek) : null;
     // The BAST signature signs the Surat Persetujuan Transaksi (frozen copy + hash).
     const skk = tx.documents.find((d) => d.kind === 'kepemilikan')?.no ?? null;
-    const doc = await createDocument(tx.id, persetujuanContent(tx, bankData, skk, bagi && bank2Data ? { bank2: bank2Data, jumlah: bagi, pihak2 } : null), Buffer.from(m[1], 'base64'), signer(req)).catch((e) => {
+    const doc = await createDocument(tx.id, persetujuanContent(tx, bankData, skk, null), Buffer.from(m[1], 'base64'), signer(req)).catch((e) => {
       throw bad(e.message);
     });
     const sig = doc.signaturePath;
@@ -544,8 +518,8 @@ export async function tabletRoutes(app: FastifyInstance) {
       await client.query('BEGIN');
       await client.query(
         `UPDATE transactions SET bank = $1, signature_path = $2, total = $3, step = 'headstore', pembayaran = $5,
-                bank2 = $6, split_jumlah1 = $7, split_pihak2 = CASE WHEN $7::bigint IS NULL THEN NULL ELSE split_pihak2 END, status = 'menunggu_validasi' WHERE id = $4 AND status = 'aktif'`,
-        [bankData && JSON.stringify(bankData), sig, total, tx.id, JSON.stringify({ metode }), bank2Data && JSON.stringify(bank2Data), bagi ? bagi[0] : null],
+                bank2 = NULL, split_jumlah1 = NULL, split_pihak2 = NULL, status = 'menunggu_validasi' WHERE id = $4 AND status = 'aktif'`,
+        [bankData && JSON.stringify(bankData), sig, total, tx.id, JSON.stringify({ metode })],
       );
       await client.query('COMMIT');
     } catch (e) {
@@ -555,12 +529,10 @@ export async function tabletRoutes(app: FastifyInstance) {
       client.release();
     }
     bankChecks.delete(tx.id);
-    bankChecks.delete(`${tx.id}:2`);
     await audit(tx.id, 'pelanggan', 'tx.finalize', {
       total,
       metode,
       rekening: bankData?.validasi ? { status: bankData.validasi.status, score: bankData.validasi.score ?? null } : undefined,
-      ...(bagi ? { split: bagi, rekening2: bank2Data?.validasi ? { status: bank2Data.validasi.status, score: bank2Data.validasi.score ?? null } : undefined } : {}),
       spt: doc.no,
       items: tx.items.map((it) => ({ no: it.no, ...finalPhase(it), xrf: undefined })),
     });

@@ -18,7 +18,6 @@ import {
   totalBersih,
   totalTx,
   jumlahSplit,
-  pernyataanPihak2,
   suratKepemilikan,
   pernyataanPersetujuan,
   umur,
@@ -661,21 +660,14 @@ function RekeningIsian({ r, aktif, onPilih, judul }: { r: Rekening; aktif?: bool
 
 function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unknown) => Promise<unknown> | void; token: string }) {
   const total = totalTx(tx, 'final');
-  // Set by CS ("Split pembayaran"): the payout goes to two accounts of the seller, always by transfer.
-  const bagi = jumlahSplit(total, tx.split);
-  const pihak2 = bagi ? (tx.split?.pihak2 ?? null) : null;
-  const [pilihan, setMetode] = useState<'transfer' | 'tunai'>('transfer');
-  const metode = bagi ? 'transfer' : pilihan;
+  const [metode, setMetode] = useState<'transfer' | 'tunai'>('transfer');
   const r1 = useRekening(token, post, 1);
-  const r2 = useRekening(token, post, 2);
-  const [aktif, setAktif] = useState<1 | 2>(1);
-  const rAktif = bagi && aktif === 2 ? r2 : r1;
-  const rekeningSiap = metode === 'tunai' || (r1.ready && r1.ok && (!bagi || (r2.ready && r2.ok)));
-  const rekeningBelumDicek = metode === 'transfer' && !rekeningSiap && r1.ready && (!bagi || r2.ready);
+  const rekeningSiap = metode === 'tunai' || (r1.ready && r1.ok);
+  const rekeningBelumDicek = metode === 'transfer' && !rekeningSiap && r1.ready;
   const [sig, setSig] = useState<string | null>(null);
   const [setuju, setSetuju] = useState(false);
   const [busy, setBusy] = useState(false);
-  const pernyataan = pernyataanPersetujuan(tx.documents.find((d) => d.kind === 'kepemilikan')?.no ?? null, metode, !!pihak2);
+  const pernyataan = pernyataanPersetujuan(tx.documents.find((d) => d.kind === 'kepemilikan')?.no ?? null, metode, false);
   return (
     <>
       <h1 className="tb-judul">Surat persetujuan transaksi</h1>
@@ -720,12 +712,6 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
             {pernyataan.map((t) => (
               <li key={t}>{t}</li>
             ))}
-            {bagi && (
-              <li>
-                Dana dikirim ke 2 rekening yang saya isi: {rupiah(bagi[0])} ke rekening 1 dan {rupiah(bagi[1])} ke rekening 2.
-              </li>
-            )}
-            {bagi && pihak2 && <li className="tb-pihak2">{pernyataanPihak2({ nama: pihak2.nama, nik: pihak2.nikSamar, hubungan: pihak2.hubungan })}</li>}
           </ol>
           <Centang checked={setuju} onChange={setSetuju}>
             Saya sudah membaca dan menyetujui isi surat ini
@@ -745,7 +731,6 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
                 bank: r1.bankName,
                 bankCode: r1.bankCode,
                 norek: r1.norek,
-                ...(bagi ? { bank2: r2.bankName, bankCode2: r2.bankCode, norek2: r2.norek } : {}),
                 signature: sig,
                 setuju,
               });
@@ -756,22 +741,20 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
           </button>
           {rekeningBelumDicek && (
             <p className="tb-catatan center">
-              Tekan “Cek rekening” dulu — {bagi ? (pihak2 ? `rekening 1 atas nama Anda, rekening 2 atas nama ${pihak2.nama}` : 'kedua rekening harus atas nama Anda sendiri') : 'rekening harus atas nama Anda sendiri'}.
+              Tekan “Cek rekening” dulu — rekening harus atas nama Anda sendiri.
             </p>
           )}
         </section>
         <section className="card tb-rekening">
           <h2>Cara menerima dana</h2>
-          {!bagi && (
-            <div className="tb-metode">
-              <button type="button" className={metode === 'transfer' ? 'on' : ''} onClick={() => setMetode('transfer')}>
-                <span className="ms" aria-hidden>account_balance</span> Transfer bank
-              </button>
-              <button type="button" className={metode === 'tunai' ? 'on' : ''} onClick={() => setMetode('tunai')}>
-                <span className="ms" aria-hidden>payments</span> Tunai
-              </button>
-            </div>
-          )}
+          <div className="tb-metode">
+            <button type="button" className={metode === 'transfer' ? 'on' : ''} onClick={() => setMetode('transfer')}>
+              <span className="ms" aria-hidden>account_balance</span> Transfer bank
+            </button>
+            <button type="button" className={metode === 'tunai' ? 'on' : ''} onClick={() => setMetode('tunai')}>
+              <span className="ms" aria-hidden>payments</span> Tunai
+            </button>
+          </div>
           {metode === 'tunai' ? (
             <p className="tb-info">
               <span className="ms" aria-hidden>info</span>
@@ -784,55 +767,17 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
               <p className="tb-info">
                 <span className="ms" aria-hidden>info</span>
                 <span>
-                  {bagi ? (
-                    pihak2 ? (
-                      <>
-                        Dana Anda dikirim ke 2 rekening: rekening 1 atas nama Anda (<b>{tx.customer.nama}</b>), rekening 2 atas nama{' '}
-                        <b>{pihak2.nama}</b> ({pihak2.hubungan.toLowerCase()} Anda) sesuai KTP yang diserahkan ke petugas.
-                      </>
-                    ) : (
-                      <>
-                        Dana Anda dikirim ke 2 rekening. Nama pemilik setiap rekening harus sama dengan nama di KTP: <b>{tx.customer.nama}</b>.
-                      </>
-                    )
-                  ) : (
-                    <>
-                      Nama pemilik rekening harus sama dengan nama Anda: <b>{tx.customer.nama}</b>.
-                    </>
-                  )}
+                  Nama pemilik rekening harus sama dengan nama Anda: <b>{tx.customer.nama}</b>.
                 </span>
               </p>
-              {bagi ? (
-                ([r1, r2] as const).map((r, i) => (
-                  <RekeningIsian
-                    key={r.ke}
-                    r={r}
-                    aktif={aktif === r.ke}
-                    onPilih={() => setAktif(r.ke)}
-                    judul={
-                      <>
-                        <div className="tb-rek-kepala">
-                          <b>Rekening {r.ke}</b>
-                          <b className="tb-rek-jumlah">{rupiah(bagi[i])}</b>
-                        </div>
-                        <small className="tb-rek-nama">
-                          Atas nama <b>{r.ke === 2 && pihak2 ? pihak2.nama : tx.customer.nama}</b>
-                          {r.ke === 2 && pihak2 && <> · {pihak2.hubungan}</>}
-                        </small>
-                      </>
-                    }
-                  />
-                ))
-              ) : (
-                <RekeningIsian r={r1} />
-              )}
+              <RekeningIsian r={r1} />
               <div className="tb-keypad">
                 {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clr', '0', 'del'].map((k) => (
                   <button
                     type="button"
                     key={k}
-                    onClick={() => rAktif.ketik(k)}
-                    aria-label={k === 'del' ? 'Hapus satu angka' : k === 'clr' ? 'Hapus semua' : bagi ? `${k} (rekening ${aktif})` : k}
+                    onClick={() => r1.ketik(k)}
+                    aria-label={k === 'del' ? 'Hapus satu angka' : k === 'clr' ? 'Hapus semua' : k}
                   >
                     {k === 'del' ? <span className="ms" aria-hidden>backspace</span> : k === 'clr' ? 'Hapus' : k}
                   </button>

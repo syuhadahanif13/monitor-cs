@@ -2,7 +2,8 @@
 // Prices come from the list frozen in the transaction, or are typed for a brand that is not on it; one row
 // per bar, each with its serial number (unique per brand across all sales). Payment: cash or bank transfer.
 import { useEffect, useRef, useState } from 'react';
-import { BRAND_LAIN, LM_RAJA_EMAS, METODE_BAYAR_LABEL, STATUS_LABEL, buktiRekeningKurang, gramasi, kurangSerial, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type ProdukLm, type RekeningBeli as Rek, type Transaction } from '@rajaemas/shared';
+import BuktiBagianList from '../../components/BuktiBagian';
+import { BRAND_LAIN, LM_RAJA_EMAS, METODE_BAYAR_LABEL, SPLIT_BILL_MAKS, SPLIT_BILL_MIN, bolehSplitBill, STATUS_LABEL, buktiRekeningKurang, gramasi, kurangSerial, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type ProdukLm, type RekeningBeli as Rek, type Transaction } from '@rajaemas/shared';
 import { api } from '../../api';
 import TidakJadi from '../../components/TidakJadi';
 import { TtdCs } from '../../components/TtdCs';
@@ -268,7 +269,24 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
   const harusTunai = metode === 'tunai' ? total : metode === 'campuran' ? bagianTunai : 0;
   const rinci = rincianBayar(tx.pembayaran, total);
   const kembalian = tx.pembayaran?.diterima && rinci.tunai > 0 && tx.pembayaran.diterima > rinci.tunai ? tx.pembayaran.diterima - rinci.tunai : 0;
-  const rincianTeks = tx.pembayaran?.metode === 'campuran' && tx.pembayaran.tunai != null ? ` (tunai ${rupiah(rinci.tunai)} + transfer ${rupiah(rinci.transfer)})` : '';
+  const rincianTeks =
+    tx.pembayaran?.metode === 'bagi' && tx.pembayaran.bagian?.length
+      ? ` (${tx.pembayaran.bagian.map((b) => `${b.cara} ${rupiah(b.jumlah)}`).join(' + ')})`
+      : tx.pembayaran?.metode === 'campuran' && tx.pembayaran.tunai != null
+        ? ` (tunai ${rupiah(rinci.tunai)} + transfer ${rupiah(rinci.transfer)})`
+        : '';
+  // Split bill (LM Non-REI only): several payments, each a transfer or cash with its own proof
+  const splitBill = bolehSplitBill(tx.beli);
+  const [bagian, setBagian] = useState<Bagian[]>([
+    { cara: 'transfer', jumlah: '', bukti: null },
+    { cara: 'transfer', jumlah: '', bukti: null },
+  ]);
+  const jumlahBagian = bagian.reduce((s, b) => s + (Number(b.jumlah) || 0), 0);
+  const tunaiBagianSplit = bagian.filter((b) => b.cara === 'tunai').reduce((s, b) => s + (Number(b.jumlah) || 0), 0);
+  const bagianLengkap =
+    bagian.length >= 2 &&
+    jumlahBagian === total &&
+    bagian.every((b) => (Number(b.jumlah) || 0) >= SPLIT_BILL_MIN && (b.bukti || (b.cara === 'tunai' && tx.demo)));
 
   return (
     <div className="row" style={{ flexWrap: 'wrap' }}>
@@ -314,7 +332,9 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                   {kembalian ? ` · kembalian ${rupiah(kembalian)}` : ''}.{' '}
                   <b>Jangan serahkan logam mulia dulu</b> — halaman ini dan tablet pembeli berlanjut ke serah terima begitu Head Store dan Finance memverifikasinya.
                 </p>
-                {tx.buktiRekening?.length ? (
+                {tx.buktiBagian?.length ? (
+                  <BuktiBagianList bagian={tx.buktiBagian} no={tx.no} />
+                ) : tx.buktiRekening?.length ? (
                   tx.buktiRekening.map((r, i) => (
                     <span key={r.untuk}>
                       {i > 0 && ' · '}
@@ -364,7 +384,7 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                 di sini. Finance memastikan uangnya sudah masuk; setelah itu serahkan emasnya — pembeli menandatangani serah terima di tablet.
               </p>
               <div className="chips">
-                {(Object.keys(METODE_BAYAR_LABEL) as MetodeBayar[]).map((m) => (
+                {(Object.keys(METODE_BAYAR_LABEL) as MetodeBayar[]).filter((m) => m !== 'bagi' || splitBill).map((m) => (
                   <button key={m} type="button" className={`chip ${metode === m ? 'on' : ''}`} onClick={() => setMetode(m)}>
                     {METODE_BAYAR_LABEL[m]}
                   </button>
@@ -392,7 +412,10 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                   )}
                 </>
               )}
-              {metode !== 'tunai' && (
+              {metode === 'bagi' && (
+                <SplitBill bagian={bagian} setBagian={setBagian} total={total} jumlah={jumlahBagian} tunai={tunaiBagianSplit} demo={!!tx.demo} rekening={tx.rekeningBeli} />
+              )}
+              {metode !== 'tunai' && metode !== 'bagi' && (
                 <>
                   <RekeningBeli rekening={tx.rekeningBeli} judul={metode === 'campuran' && transferBagian > 0 ? `Pembeli transfer ${rupiah(transferBagian)} ke` : 'Pembeli transfer ke'} />
                   {perRekening ? (
@@ -442,7 +465,7 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                   )}
                 </>
               )}
-              {metode !== 'transfer' && (
+              {metode !== 'transfer' && metode !== 'bagi' && (
                 <>
                   <label className="f">Uang tunai diterima (opsional, untuk kembalian)</label>
                   <input
@@ -497,6 +520,7 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                 className="btn gold"
                 style={{ marginTop: 12 }}
                 disabled={
+                  metode === 'bagi' ? !bagianLengkap :
                   (metode !== 'tunai' && (perRekening ? kurangRek.length > 0 : !bukti)) ||
                   (metode !== 'transfer' && ((uang > 0 && uang < harusTunai) || (!foto && !tx.demo))) ||
                   (metode === 'campuran' && (bagianTunai <= 0 || bagianTunai >= total))
@@ -505,7 +529,7 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                   run(
                     () =>
                       api(`/api/tx/${tx.id}/paid`, {
-                        body: {
+                        body: metode === 'bagi' ? { metode, bagian: bagian.map((b) => ({ cara: b.cara, jumlah: Number(b.jumlah), bukti: b.bukti ?? undefined })) } : {
                           metode,
                           // tunai: the cash photo; transfer and split: the transfer proof (split sends the cash photo as bukti2)
                           bukti: (metode === 'tunai' ? foto : perRekening ? null : bukti) ?? undefined,
@@ -519,7 +543,7 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                   )
                 }
               >
-                {metode === 'tunai' ? 'Uang tunai sudah diterima' : metode === 'campuran' ? 'Simpan tunai + bukti transfer' : 'Simpan bukti transfer'}
+                {metode === 'bagi' ? `Simpan ${bagian.length} pembayaran` : metode === 'tunai' ? 'Uang tunai sudah diterima' : metode === 'campuran' ? 'Simpan tunai + bukti transfer' : 'Simpan bukti transfer'}
               </button>
               <button className="btn ghost" style={{ marginTop: 12, marginLeft: 8 }} onClick={() => setBatal(true)}>
                 Pembeli tidak jadi
@@ -622,6 +646,92 @@ function UnggahBuktiRekening({ rek, value, onChange }: { rek: Rek; value: string
           e.target.value = '';
         }}
       />
+    </div>
+  );
+}
+
+type Bagian = { cara: 'tunai' | 'transfer'; jumlah: string; bukti: string | null };
+
+/** Split bill editor: every payment (transfer or cash), its amount and its proof; together they make the total. */
+function SplitBill({ bagian, setBagian, total, jumlah, tunai, demo, rekening }: {
+  bagian: Bagian[];
+  setBagian: (f: (b: Bagian[]) => Bagian[]) => void;
+  total: number;
+  jumlah: number;
+  tunai: number;
+  demo: boolean;
+  rekening: Transaction['rekeningBeli'];
+}) {
+  const ubah = (i: number, v: Partial<Bagian>) => setBagian((b) => b.map((x, j) => (j === i ? { ...x, ...v } : x)));
+  const sisa = total - jumlah;
+  return (
+    <div className="split-bill">
+      <p className="muted" style={{ margin: '8px 0' }}>
+        Pembeli membayar dalam beberapa kali pembayaran (mis. dua transfer dari bank berbeda, atau transfer + tunai). Catat setiap pembayaran dengan buktinya;
+        jumlah semuanya harus sama dengan total {rupiah(total)}.
+      </p>
+      {bagian.some((b) => b.cara === 'transfer') && <RekeningBeli rekening={rekening} judul="Transfer ke" />}
+      {bagian.map((b, i) => (
+        <div key={i} className="split-bill-baris">
+          <div className="split-bill-kepala">
+            <b>Pembayaran {i + 1}</b>
+            <div className="chips">
+              {(['transfer', 'tunai'] as const).map((c) => (
+                <button key={c} type="button" className={`chip ${b.cara === c ? 'on' : ''}`} onClick={() => ubah(i, { cara: c, bukti: null })}>
+                  {c === 'transfer' ? 'Transfer' : 'Tunai'}
+                </button>
+              ))}
+            </div>
+            {bagian.length > 2 && (
+              <button type="button" className="btn ghost sm" onClick={() => setBagian((x) => x.filter((_, j) => j !== i))}>
+                Hapus
+              </button>
+            )}
+          </div>
+          <input
+            className="in"
+            inputMode="numeric"
+            placeholder={sisa > 0 && !b.jumlah ? `mis. ${sisa.toLocaleString('id-ID')}` : 'Jumlah'}
+            value={b.jumlah ? Number(b.jumlah).toLocaleString('id-ID') : ''}
+            onChange={(e) => ubah(i, { jumlah: e.target.value.replace(/\D/g, '') })}
+          />
+          {b.jumlah && Number(b.jumlah) < SPLIT_BILL_MIN && <div className="pill bad" style={{ marginTop: 6 }}>Minimal {rupiah(SPLIT_BILL_MIN)}</div>}
+          <label className="split-bill-bukti">
+            {b.bukti ? (
+              b.bukti.startsWith('data:image') ? <img src={b.bukti} alt={`Bukti pembayaran ${i + 1}`} /> : <b>PDF bukti transfer dipilih</b>
+            ) : (
+              <span>
+                <span className="ms" aria-hidden>
+                  {b.cara === 'tunai' ? 'photo_camera' : 'upload'}
+                </span>{' '}
+                {b.cara === 'tunai' ? `Foto uang tunai${demo ? ' (opsional di demo)' : ''}` : 'Bukti transfer (JPG, PNG, PDF)'}
+              </span>
+            )}
+            <input
+              type="file"
+              hidden
+              accept={b.cara === 'tunai' ? 'image/jpeg,image/png' : 'image/jpeg,image/png,application/pdf'}
+              {...(b.cara === 'tunai' ? { capture: 'environment' as const } : {})}
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (f) ubah(i, { bukti: await fileToDataUrl(f) });
+                e.target.value = '';
+              }}
+            />
+          </label>
+        </div>
+      ))}
+      <div className="split-bill-kaki">
+        {bagian.length < SPLIT_BILL_MAKS && (
+          <button type="button" className="btn ghost sm" onClick={() => setBagian((x) => [...x, { cara: 'transfer', jumlah: sisa > 0 ? String(sisa) : '', bukti: null }])}>
+            + Tambah pembayaran
+          </button>
+        )}
+        <span className={`pill ${sisa === 0 ? 'ok' : 'bad'}`}>
+          {sisa === 0 ? `Pas ${rupiah(total)}` : sisa > 0 ? `Kurang ${rupiah(sisa)}` : `Lebih ${rupiah(-sisa)}`}
+        </span>
+        {tunai > BATAS_TUNAI && <span className="pill bad">Tunai melebihi batas {rupiah(BATAS_TUNAI)}</span>}
+      </div>
     </div>
   );
 }

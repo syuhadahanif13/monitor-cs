@@ -169,6 +169,7 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     ratingComment: t.rating_comment,
     paidProofUrl: fileUrl(t.paid_proof_path),
     paidProof2Url: fileUrl(t.paid_proof2_path),
+    buktiBagian: (t.bukti_bagian ?? []).map(({ path, ...b }: any) => ({ ...b, jumlah: Number(b.jumlah), url: fileUrl(path) })),
     buktiRekening: (t.bukti_rekening ?? []).map(({ path, ...r }: any) => ({ ...r, jumlah: Number(r.jumlah), url: fileUrl(path) })),
     receiptSignatureUrl: fileUrl(t.receipt_signature_path),
     receivedAt: t.received_at?.toISOString() ?? null,
@@ -212,6 +213,7 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     headStore: t.hs_validated_at ? { validatedAt: t.hs_validated_at.toISOString(), by: t.hs_validated_nama ?? null, catatan: t.hs_catatan ?? null, ttdUrl: fileUrl(t.hs_ttd_path) } : null,
     invalid: t.invalid_at ? { at: t.invalid_at.toISOString(), alasan: t.invalid_alasan ?? '', oleh: t.invalid_nama ?? null } : null,
     ttdPusat: t.pusat_ttd_path ? { url: fileUrl(t.pusat_ttd_path)!, nama: t.pusat_ttd_nama ?? null, at: t.pusat_ttd_at.toISOString() } : null,
+    ttdKtpCek: t.ttd_ktp_cek_at ? { at: t.ttd_ktp_cek_at.toISOString(), nama: t.ttd_ktp_cek_nama ?? null } : null,
     ttdCs: t.cs_ttd_path ? { url: fileUrl(t.cs_ttd_path)!, nama: t.cs_ttd_nama ?? null, at: t.cs_ttd_at.toISOString() } : null,
     revisi: t.revisi_at
       ? { ke: t.revisi_ke ?? null, dari: t.revisi_dari, alasan: t.revisi_alasan ?? '', oleh: t.revisi_oleh ?? null, at: t.revisi_at.toISOString(), n: t.revisi_n ?? 0, ubah: t.revisi_ubah ?? [] }
@@ -336,6 +338,8 @@ function buildTimeline(logs: any[], items: Item[], jenis: Transaction['jenis']):
             'info',
             d.metode === 'tunai'
               ? `Pembayaran tunai ${rupiah(Number(d.total))} diterima petugas${d.diterima > d.total ? ` · kembalian ${rupiah(d.diterima - d.total)}` : ''}`
+              : d.metode === 'bagi'
+                ? `Pembayaran diterima dalam ${d.bagian?.length ?? 0} pembayaran (split bill): ${(d.bagian ?? []).map((b: any) => `${b.cara} ${rupiah(Number(b.jumlah))}`).join(', ')} — bukti tersimpan`
               : d.metode === 'campuran'
                 ? `Pembayaran diterima: tunai ${rupiah(Number(d.tunai))}${d.diterima > d.tunai ? ` (kembalian ${rupiah(d.diterima - d.tunai)})` : ''} dan transfer ${rupiah(Number(d.transfer))} — bukti tersimpan`
                 : 'Pembayaran transfer Anda diterima — bukti transfer tersimpan',
@@ -347,7 +351,7 @@ function buildTimeline(logs: any[], items: Item[], jenis: Transaction['jenis']):
         push('info', d.metode === 'tunai' ? 'Dana dibayarkan tunai oleh petugas — transaksi selesai' : 'Dana telah ditransfer ke rekening Anda — transaksi selesai', fileUrl(d.bukti));
         break;
       case 'masuk.verif':
-        push('info', `Finance memastikan pembayaran ${d.metode === 'tunai' ? 'tunai' : d.metode === 'campuran' ? 'tunai dan transfer' : 'transfer'} sudah masuk — logam mulia siap diserahkan`);
+        push('info', `Finance memastikan pembayaran ${d.metode === 'tunai' ? 'tunai' : d.metode === 'campuran' ? 'tunai dan transfer' : d.metode === 'bagi' ? 'split bill' : 'transfer'} sudah masuk — logam mulia siap diserahkan`);
         break;
       case 'masuk.tolak':
         push('koreksi', `Pembayaran ${d.headStore ? 'dikembalikan Head Store' : 'belum diterima Finance'}${d.alasan ? ` — ${d.alasan}` : ''}; pembayaran dicatat ulang`);

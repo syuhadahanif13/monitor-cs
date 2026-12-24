@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { DOC_SHORT, laporanPdfUrl, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rincianBayar, nilaiEmasTx, potonganMeterai, rupiah, teksSni, terbilang, titikTampil, totalTx, jumlahSplit, type Ownership, type Transaction, identitas } from '@rajaemas/shared';
+import { DOC_SHORT, laporanPdfUrl, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rincianBayar, nilaiEmasTx, potonganMeterai, rupiah, teksSni, terbilang, totalTx, tahapXrf, itemSelesai, karatAcuan, type Item, type Phase, type PhaseData, jumlahSplit, type Ownership, type Transaction, identitas } from '@rajaemas/shared';
 import { api, fmtDate } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
 import { COMPANY } from '../../config';
@@ -284,6 +284,7 @@ function NotaJual({ tx }: { tx: NotaTx }) {
           <span>Halaman 1 dari 1</span>
         </div>
       </div>
+      {!tx.invalid && <FotoPengecekan tx={tx} />}
       <div className="noprint" style={{ textAlign: 'center', marginBottom: 30 }}>
         <button className="btn" onClick={() => print()}>
           Simpan / cetak PDF
@@ -335,6 +336,12 @@ function NotaBeli({ tx }: { tx: Transaction }) {
             No. <b>{tx.no}</b>
             <div>{fmtDate(tx.completedAt ?? tx.createdAt)}</div>
             <div>Pembayaran: {m ? METODE_BAYAR_LABEL[m] : '–'}</div>
+            {m === 'bagi' &&
+              tx.pembayaran?.bagian?.map((b, i) => (
+                <div key={i} className="muted">
+                  {i + 1}. {b.cara === 'tunai' ? 'Tunai' : 'Transfer'} {rupiah(b.jumlah)}
+                </div>
+              ))}
           </div>
           <div className="grow">
             <div className="eyebrow">Gerai</div>
@@ -450,34 +457,142 @@ function NotaBeli({ tx }: { tx: Transaction }) {
   );
 }
 
-/** XRF shot picture of each item (the test point shown on its report), small, under the items. */
+/** The phase whose results the customer sees, once CS settled the kadar or the item is done (null before that). */
+function fasePelanggan(it: Item): PhaseData | null {
+  const p = finalPhase(it);
+  const phase: Phase = p === it.validasi ? 'validasi' : 'awal';
+  return p.acuan != null || itemSelesai(p, phase, it.jenis) ? p : null;
+}
+
+/** Every XRF shot of each item and their average, inside the nota (printed with it). */
 function NotaXrf({ tx }: { tx: Transaction }) {
-  const foto = tx.items.flatMap((it) => {
-    const p = finalPhase(it);
-    const t = titikTampil(it);
-    return t?.fotoUrl ? [{ it, url: t.fotoUrl, k: kadarAcuan(p) }] : [];
+  const baris = tx.items.flatMap((it) => {
+    const p = fasePelanggan(it);
+    return p ? tahapXrf(p).map((t) => ({ it, t })) : [];
   });
-  if (!foto.length) return null;
+  if (!baris.length) return null;
+  const kolom = Math.max(...baris.map((b) => b.t.titik.length));
   return (
     <>
-      <div className="nota-xrf-judul">Gambar tembakan XRF</div>
-      <div className="nota-xrf">
-        {foto.map(({ it, url, k }) => (
-          <figure key={it.id}>
-            {it.reportUrl ? (
-              <a href={laporanPdfUrl(it.reportUrl)} target="_blank" rel="noreferrer" title="Buka laporan uji XRF">
-                <TitikTembak src={url} kecil />
-              </a>
-            ) : (
-              <TitikTembak src={url} kecil />
-            )}
-            <figcaption>
-              Item {it.no} · {it.nama} · {persen(k)}
-            </figcaption>
-          </figure>
-        ))}
-      </div>
+      <div className="nota-xrf-judul">Hasil uji XRF (kadar emas per tembakan)</div>
+      <table className="nota-xrf-tabel">
+        <thead>
+          <tr>
+            <th>Item</th>
+            {Array.from({ length: kolom }, (_, i) => (
+              <th key={i} className="num">
+                {i + 1}
+              </th>
+            ))}
+            <th className="num">Rata-rata</th>
+          </tr>
+        </thead>
+        <tbody>
+          {baris.map(({ it, t }) => (
+            <tr key={it.id + t.judul}>
+              <td>
+                {it.no}. {it.nama}
+                {t.judul !== 'Uji XRF' && <small> · {t.judul}</small>}
+              </td>
+              {Array.from({ length: kolom }, (_, i) => (
+                <td key={i} className="num">
+                  {t.titik[i] ? persen(t.titik[i].au) : ''}
+                </td>
+              ))}
+              <td className="num">
+                <b>{persen(t.rata)}</b>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </>
+  );
+}
+
+/**
+ * The pictures of the check, under the nota on the same page (one link for the customer): per item the tray photo,
+ * the scale, every XRF shot with its reading and the water scale. Printed on a page of its own.
+ */
+function FotoPengecekan({ tx }: { tx: Transaction }) {
+  const items = tx.items.flatMap((it) => {
+    const p = fasePelanggan(it);
+    return p ? [{ it, p }] : [];
+  });
+  if (!items.length) return null;
+  return (
+    <div className="doc foto-cek">
+      <h3>Hasil pengecekan · {tx.no}</h3>
+      {items.map(({ it, p }) => {
+        const tahap = tahapXrf(p);
+        const ka = kadarAcuan(p);
+        return (
+          <section key={it.id} className="foto-cek-item">
+            <div className="foto-cek-kepala">
+              <b>
+                Item {it.no} · {it.nama}
+              </b>
+              <span>
+                {gram(p.berat)} · kadar {persen(ka)}
+                {karatAcuan(p) != null ? ` (${karatAcuan(p)}K)` : ''}
+              </span>
+            </div>
+            <div className="foto-cek-grid">
+              {p.foto && <Foto src={p.foto} label="Foto barang" />}
+              {p.beratFoto && <Foto src={p.beratFoto} label={`Timbangan · ${gram(p.berat)}`} />}
+            </div>
+            {tahap.map((t) => (
+              <div key={t.judul}>
+                <div className="foto-cek-sub">
+                  {t.judul} · rata-rata <b>{persen(t.rata)}</b> dari {t.titik.length} tembakan
+                </div>
+                <div className="foto-cek-grid">
+                  {t.titik.map((x, i) =>
+                    x.fotoUrl ? (
+                      <figure key={x.id}>
+                        <TitikTembak src={x.fotoUrl} kecil />
+                        <figcaption>
+                          Tembakan {i + 1} · <b>{persen(x.au)}</b>
+                        </figcaption>
+                      </figure>
+                    ) : (
+                      <figure key={x.id} className="tanpa-foto">
+                        <div>{persen(x.au)}</div>
+                        <figcaption>Tembakan {i + 1}</figcaption>
+                      </figure>
+                    ),
+                  )}
+                </div>
+              </div>
+            ))}
+            {(p.airs ?? []).some((a) => a.foto) && (
+              <div className="foto-cek-grid">
+                {(p.airs ?? []).map((a, i) => a.foto && <Foto key={a.id} src={a.foto} label={`Timbangan air #${i + 1} · ${persen(a.kadar)}`} />)}
+              </div>
+            )}
+            {it.reportUrl && (
+              <a className="noprint foto-cek-laporan" href={laporanPdfUrl(it.reportUrl)} target="_blank" rel="noreferrer">
+                <span className="ms" aria-hidden>
+                  science
+                </span>{' '}
+                Laporan uji XRF item {it.no} (PDF)
+              </a>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function Foto({ src, label }: { src: string; label: string }) {
+  return (
+    <figure>
+      <a href={src} target="_blank" rel="noreferrer">
+        <img src={src} alt={label} loading="lazy" />
+      </a>
+      <figcaption>{label}</figcaption>
+    </figure>
   );
 }
 
