@@ -5,6 +5,7 @@ import AdminLinks from './AdminLinks';
 import BranchSwitch from '../../components/BranchSwitch';
 import MeteraiInfo from '../../components/Meterai';
 import {
+  labelSkalaSurvei,
   GOOGLE_REVIEW_LABEL,
   JENIS_OPTIONS,
   JENIS_TX_LABEL,
@@ -2865,6 +2866,13 @@ function DoneTx({
                   · penilaian {'★'.repeat(tx.rating)}
                   {tx.ratingComment ? ` — “${tx.ratingComment}”` : ''}
                 </>
+              )}
+              {tx.survei && (
+                <span className="muted" style={{ display: 'block', fontSize: 13 }}>
+                  Survei: disambut {tx.survei.disambut} · pelayanan {labelSkalaSurvei('pelayanan', tx.survei.pelayanan).toLowerCase()} · fasilitas{' '}
+                  {labelSkalaSurvei('fasilitas', tx.survei.fasilitas).toLowerCase()} · hasil di tablet {tx.survei.hasilDiTablet} · ditawari minum{' '}
+                  {tx.survei.ditawariMinum}
+                </span>
               )}
             </dd>
           </div>

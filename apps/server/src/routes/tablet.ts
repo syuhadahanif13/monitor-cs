@@ -17,6 +17,8 @@ import {
   siapTanyaBongkar,
   kadarAcuan,
   labelAcuan,
+  cekSurvei,
+  type SurveiLayanan,
 } from '@rajaemas/shared';
 import { audit, one, pool, q, urutCounter } from '../db.ts';
 import { randomToken, issueStaffToken, notaSlug, type StaffSession } from '../auth.ts';
@@ -545,12 +547,24 @@ export async function tabletRoutes(app: FastifyInstance) {
   app.post('/api/display/:token/rating', async (req) => {
     const { token } = req.params as { token: string };
     const { counter, tx } = await txForDisplay(token, ['dicek', 'menunggu_validasi', 'menunggu_pembayaran', 'dibayar', 'lunas']);
-    const b = req.body as { rating: number; comment?: string };
-    const rating = Math.round(Number(b.rating));
+    const b = req.body as { rating?: number; comment?: string; survei?: unknown };
+    // the survey (Google Form questions): the service answer is the CS rating, the criticism its comment
+    let survei: SurveiLayanan | null = null;
+    if (b.survei !== undefined) {
+      const c = cekSurvei(b.survei);
+      if ('galat' in c) throw bad(c.galat);
+      survei = c.survei;
+    }
+    const rating = survei ? survei.pelayanan : Math.round(Number(b.rating));
     if (!(rating >= 1 && rating <= 5)) throw bad('Pilih 1–5 bintang');
-    const comment = b.comment ? String(b.comment).trim().slice(0, 500) : null;
-    await q('UPDATE transactions SET rating = $1, rating_comment = $2, rated_at = now() WHERE id = $3', [rating, comment, tx.id]);
-    await audit(tx.id, 'pelanggan', 'tx.rating', { rating, comment });
+    const comment = survei ? survei.kritik : b.comment ? String(b.comment).trim().slice(0, 500) : null;
+    await q('UPDATE transactions SET rating = $1, rating_comment = $2, survei = $3, rated_at = now() WHERE id = $4', [
+      rating,
+      comment,
+      survei ? JSON.stringify(survei) : null,
+      tx.id,
+    ]);
+    await audit(tx.id, 'pelanggan', 'tx.rating', { rating, comment, ...(survei ? { survei } : {}) });
     await publishTx(counter.id);
     return { ok: true };
   });

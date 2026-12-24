@@ -140,6 +140,17 @@ test('Beli brand lain + alasan tidak jadi sampai ke API CRM', { skip: TEST_DATAB
   assert.ok((await call(hs, 'GET', `/api/headstore/tx/${a}`)).body.paidProofUrl, 'foto uang tunai tampil di Head Store');
   assert.match((await call(cs, 'POST', `/api/tx/${a}/cancel`, { alasanKode: 'berubah_pikiran' })).body.error, /diverifikasi Head Store \/ Finance/, 'menunggu verifikasi: tidak bisa dibatalkan');
 
+  // ---- survei layanan CS (pertanyaan Google Form) dari tablet ----
+  const survei = { disambut: 'ya', pelayanan: 4, fasilitas: 5, hasilDiTablet: 'ya', ditawariMinum: 'tidak', kritik: '  Ruang tunggu nyaman ' };
+  assert.match((await display('rating', { survei: { ...survei, fasilitas: 0 } })).body.error, /puas dengan fasilitas/, 'skala 1-5');
+  assert.match((await display('rating', { survei: { ...survei, disambut: undefined } })).body.error, /disambut/, 'semua pertanyaan wajib');
+  assert.match((await display('rating', { survei: { ...survei, kritik: ' ' } })).body.error, /kritik dan saran/, 'kritik dan saran wajib');
+  assert.equal((await display('rating', { survei })).status, 200);
+  tx = (await call(cs, 'GET', `/api/tx/${a}`)).body;
+  assert.equal(tx.rating, 4, 'rating CS dari jawaban pelayanan');
+  assert.equal(tx.ratingComment, 'Ruang tunggu nyaman');
+  assert.deepEqual(tx.survei, { ...survei, kritik: 'Ruang tunggu nyaman' });
+
   // ---- beli: Finance memastikan uang sudah masuk sebelum logam mulia diserahkan ----
   tx = (await call(cs, 'GET', `/api/tx/${a}`)).body;
   assert.equal(tx.status, 'menunggu_pembayaran', 'dicatat CS, belum dibayar');

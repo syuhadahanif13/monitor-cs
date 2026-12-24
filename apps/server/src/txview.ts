@@ -167,6 +167,7 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     idv: t.idv,
     rating: t.rating,
     ratingComment: t.rating_comment,
+    survei: t.survei ?? null,
     paidProofUrl: fileUrl(t.paid_proof_path),
     paidProof2Url: fileUrl(t.paid_proof2_path),
     buktiBagian: (t.bukti_bagian ?? []).map(({ path, ...b }: any) => ({ ...b, jumlah: Number(b.jumlah), url: fileUrl(path) })),

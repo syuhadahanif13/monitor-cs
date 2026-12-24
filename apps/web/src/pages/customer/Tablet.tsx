@@ -2,6 +2,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import {
+  SURVEI_KRITIK,
+  SURVEI_PERTANYAAN,
+  type SurveiLayanan,
   ASAL_EMAS_OPTIONS,
   BANK_OPTIONS,
   DOC_SHORT,
@@ -967,12 +970,18 @@ function Dana({ tx, post }: { tx: Transaction; post: (p: string, b: unknown) => 
   );
 }
 
-/** Rating of the CS (Figma: stars, optional comment, "Kirim penilaian"). */
+/**
+ * Rating of the CS: opens the service survey (the questions of the Google Form "Survey Layanan Customer Service";
+ * "Dilayani oleh" is not asked, the CS is known from the transaction).
+ */
 function RatingCard({ tx, post, sapa }: { tx: Transaction; post: (p: string, b: unknown) => Promise<unknown> | void; sapa?: boolean }) {
-  const [stars, setStars] = useState(tx.rating ?? 0);
-  const [comment, setComment] = useState(tx.ratingComment ?? '');
+  const [buka, setBuka] = useState(false);
   const depan = tx.customer.nama.split(' ')[0].toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
   const tanya = `Bagaimana pelayanan ${tx.staff.nama}?`;
+  const dinilai = tx.rating != null;
+  useEffect(() => {
+    if (dinilai) setBuka(false);
+  }, [dinilai]);
   return (
     <section className="card tb-nilai">
       {sapa ? (
@@ -983,29 +992,91 @@ function RatingCard({ tx, post, sapa }: { tx: Transaction; post: (p: string, b: 
       ) : (
         <h2>{tanya}</h2>
       )}
-      {tx.rating != null ? (
+      {dinilai ? (
         <p className="tb-ok">
           <span className="ms" aria-hidden>check_circle</span> Terima kasih atas penilaian Anda.
         </p>
       ) : (
         <>
-          <div className="tb-bintang">
-            {[1, 2, 3, 4, 5].map((n) => (
-              <button key={n} type="button" className={n <= stars ? 'on' : ''} onClick={() => setStars(n)} aria-label={`${n} bintang`}>
-                <span className="ms" aria-hidden>star</span>
-              </button>
-            ))}
-          </div>
-          <div className="sapa-isian">
-            <label>Komentar (opsional)</label>
-            <textarea className="in" rows={2} placeholder="Tulis komentar Anda" value={comment} onChange={(e) => setComment(e.target.value)} />
-          </div>
-          <button className="btn block" disabled={!stars} onClick={() => post('rating', { rating: stars, comment })}>
-            Kirim penilaian
+          <p className="tb-sub">Bantu kami menjadi lebih baik untuk melayani Anda. Survei ini hanya 6 pertanyaan.</p>
+          <button className="btn block" onClick={() => setBuka(true)}>
+            Isi survei layanan
           </button>
         </>
       )}
+      {buka && !dinilai && <SurveiLaman tx={tx} post={post} onTutup={() => setBuka(false)} />}
     </section>
+  );
+}
+
+type JawabanSurvei = Partial<Omit<SurveiLayanan, 'kritik'>> & { kritik: string };
+
+/** Full-screen survey page on the customer tablet. */
+function SurveiLaman({ tx, post, onTutup }: { tx: Transaction; post: (p: string, b: unknown) => Promise<unknown> | void; onTutup: () => void }) {
+  const [j, setJ] = useState<JawabanSurvei>({ kritik: '' });
+  const [kirim, setKirim] = useState(false);
+  const lengkap = SURVEI_PERTANYAAN.every((p) => j[p.key] != null) && !!j.kritik.trim();
+  const set = (k: keyof JawabanSurvei, v: unknown) => setJ((x) => ({ ...x, [k]: v }));
+  return createPortal(
+    <div className="survei" role="dialog" aria-label="Survei layanan">
+      <div className="survei-isi">
+        <header className="survei-kepala">
+          <div>
+            <h1>Survei layanan Customer Service</h1>
+            <p>
+              Raja Emas Indonesia cabang {namaCabang(tx.branch.nama)} · dilayani oleh <b>{tx.staff.nama}</b>
+            </p>
+          </div>
+          <button type="button" className="btn ghost" onClick={onTutup}>
+            Nanti saja
+          </button>
+        </header>
+        <ol className="survei-daftar">
+          <li>
+            <span className="survei-tanya">Nama lengkap</span>
+            <span className="survei-nama">{tx.customer.nama}</span>
+          </li>
+          {SURVEI_PERTANYAAN.map((p) => (
+            <li key={p.key}>
+              <span className="survei-tanya">
+                {p.tanya} <i aria-hidden>*</i>
+              </span>
+              <div className="survei-pilih" role="radiogroup" aria-label={p.tanya}>
+                {(p.jenis === 'yatidak'
+                  ? ([
+                      ['ya', 'Ya'],
+                      ['tidak', 'Tidak'],
+                    ] as [unknown, string][])
+                  : p.pilihan.map((l, n) => [5 - n, l] as [unknown, string])
+                ).map(([v, l]) => (
+                  <button key={l} type="button" role="radio" aria-checked={j[p.key] === v} className={j[p.key] === v ? 'on' : ''} onClick={() => set(p.key, v)}>
+                    {l}
+                  </button>
+                ))}
+              </div>
+            </li>
+          ))}
+          <li>
+            <label className="survei-tanya" htmlFor="survei-kritik">
+              {SURVEI_KRITIK} <i aria-hidden>*</i>
+            </label>
+            <textarea id="survei-kritik" className="in" rows={3} placeholder="Tulis kritik dan saran Anda" value={j.kritik} onChange={(e) => set('kritik', e.target.value)} />
+          </li>
+        </ol>
+        <button
+          className="btn block"
+          disabled={!lengkap || kirim}
+          onClick={async () => {
+            setKirim(true);
+            await post('rating', { survei: j });
+            setKirim(false);
+          }}
+        >
+          {kirim ? 'Mengirim…' : 'Kirim survei'}
+        </button>
+      </div>
+    </div>,
+    document.body,
   );
 }
 

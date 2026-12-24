@@ -550,6 +550,8 @@ export interface Transaction {
   hasKtp: boolean;                      // KTP photo itself is staff-only (GET /api/tx/:id/ktp)
   rating: number | null;
   ratingComment: string | null;
+  /** Survei layanan CS yang diisi pelanggan di tablet (null = belum, atau hanya rating bintang lama). */
+  survei?: SurveiLayanan | null;
   paidProofUrl: string | null;          // bukti transfer
   /** Bukti transfer ke rekening 2 (dana dibagi ke dua rekening). */
   paidProof2Url?: string | null;
@@ -1362,3 +1364,59 @@ export const MUTASI_STATUS_LABEL: Record<string, string> = {
   diterima_sebagian: 'Diterima sebagian',
   batal: 'Dibatalkan',
 };
+
+/**
+ * Survei layanan CS di tablet pelanggan, mengikuti Google Form "Survey Layanan Customer Service Raja Emas Indonesia"
+ * (tanpa "Dilayani oleh": CS-nya sudah diketahui dari transaksi; nama diambil dari data pelanggan).
+ */
+export interface SurveiLayanan {
+  disambut: 'ya' | 'tidak';
+  pelayanan: 1 | 2 | 3 | 4 | 5;
+  fasilitas: 1 | 2 | 3 | 4 | 5;
+  hasilDiTablet: 'ya' | 'tidak';
+  ditawariMinum: 'ya' | 'tidak';
+  kritik: string;
+}
+
+export type PertanyaanSurvei =
+  | { key: 'disambut' | 'hasilDiTablet' | 'ditawariMinum'; tanya: string; jenis: 'yatidak' }
+  | { key: 'pelayanan' | 'fasilitas'; tanya: string; jenis: 'skala'; pilihan: [string, string, string, string, string] };
+
+/** Urutan dan teks pertanyaan seperti di form; pilihan skala dari terbaik (nilai 5) ke terburuk (nilai 1). */
+export const SURVEI_PERTANYAAN: PertanyaanSurvei[] = [
+  { key: 'disambut', tanya: 'Apakah Anda disambut ketika datang?', jenis: 'yatidak' },
+  { key: 'pelayanan', tanya: 'Bagaimana pelayanan yang diberikan oleh staf kami?', jenis: 'skala', pilihan: ['Sangat baik', 'Baik', 'Cukup', 'Kurang baik', 'Sangat kurang baik'] },
+  { key: 'fasilitas', tanya: 'Apakah Anda puas dengan fasilitas yang kami berikan?', jenis: 'skala', pilihan: ['Sangat puas', 'Puas', 'Cukup', 'Kurang puas', 'Sangat kurang puas'] },
+  { key: 'hasilDiTablet', tanya: 'Apakah staf menunjukkan hasil pengecekan di tablet?', jenis: 'yatidak' },
+  { key: 'ditawariMinum', tanya: 'Apakah staf menawarkan makanan dan minuman?', jenis: 'yatidak' },
+];
+export const SURVEI_KRITIK = 'Kritik dan saran';
+
+/** Label jawaban skala (5 = pilihan pertama). */
+export const labelSkalaSurvei = (key: 'pelayanan' | 'fasilitas', nilai: number) => {
+  const p = SURVEI_PERTANYAAN.find((x) => x.key === key);
+  return p && p.jenis === 'skala' ? p.pilihan[5 - nilai] ?? '' : '';
+};
+
+/** Memeriksa survei dari tablet; mengembalikan survei yang rapi atau pesan galat. Semua pertanyaan wajib, seperti di form. */
+export function cekSurvei(x: unknown): { survei: SurveiLayanan } | { galat: string } {
+  const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+  const yt = (v: unknown) => v === 'ya' || v === 'tidak';
+  const sk = (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 5;
+  for (const p of SURVEI_PERTANYAAN) {
+    const v = o[p.key];
+    if (p.jenis === 'yatidak' ? !yt(v) : !sk(v)) return { galat: `Jawab pertanyaan: ${p.tanya}` };
+  }
+  const kritik = typeof o.kritik === 'string' ? o.kritik.trim().slice(0, 1000) : '';
+  if (!kritik) return { galat: `Isi ${SURVEI_KRITIK.toLowerCase()}` };
+  return {
+    survei: {
+      disambut: o.disambut as 'ya' | 'tidak',
+      pelayanan: o.pelayanan as SurveiLayanan['pelayanan'],
+      fasilitas: o.fasilitas as SurveiLayanan['fasilitas'],
+      hasilDiTablet: o.hasilDiTablet as 'ya' | 'tidak',
+      ditawariMinum: o.ditawariMinum as 'ya' | 'tidak',
+      kritik,
+    },
+  };
+}
