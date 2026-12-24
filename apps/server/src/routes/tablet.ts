@@ -380,21 +380,23 @@ export async function tabletRoutes(app: FastifyInstance) {
     if (tx.jenis === 'beli') {
       const total = totalTx(tx, 'final');
       if (setuju) {
-        if (!isMetodeBayar(metode)) throw bad('Pilih cara pembayaran');
-        if (metode === 'bagi' && !bolehSplitBill(tx.beli)) throw bad('Split bill hanya untuk logam mulia brand lain (bukan LM Raja Emas)');
+        // CS chose the method (and the split plan) at Persetujuan; the tablet only shows it. An older tablet that still
+        // sends its own choice is accepted only while CS has chosen nothing.
+        const dipilih = tx.pembayaran?.metode ? tx.pembayaran : isMetodeBayar(metode) && metode !== 'bagi' ? { metode } : null;
+        if (!dipilih) throw bad('Petugas belum memilih metode pembayaran');
         if (!pernyataan) throw bad('Centang pernyataan pembelian');
         if (!tx.beli.length || tx.beli.some(kurangSerial)) throw bad('Daftar logam mulia belum lengkap');
         const m = /^data:image\/png;base64,(.+)$/.exec(signature ?? '');
         if (!m) throw bad('Tanda tangan wajib');
-        const doc = await createDocument(tx.id, pembelianContent(tx, metode), Buffer.from(m[1], 'base64'), signer(req)).catch((e) => {
+        const doc = await createDocument(tx.id, pembelianContent(tx, dipilih.metode), Buffer.from(m[1], 'base64'), signer(req)).catch((e) => {
           throw bad(e.message);
         });
         await q(
           `UPDATE transactions SET approved_at = now(), signature_path = $1, total = $2, pembayaran = $3,
                   step = 'pembayaran', status = 'menunggu_pembayaran' WHERE id = $4 AND status = 'aktif'`,
-          [doc.signaturePath, total, JSON.stringify({ metode }), tx.id],
+          [doc.signaturePath, total, JSON.stringify(dipilih), tx.id],
         );
-        await audit(tx.id, 'pelanggan', 'tx.approve', { total, spb: doc.no, metode, keping: tx.beli.map((b) => ({ sku: b.sku, serial: b.serial, harga: b.harga })) });
+        await audit(tx.id, 'pelanggan', 'tx.approve', { total, spb: doc.no, metode: dipilih.metode, ...(dipilih.metode === 'bagi' ? { bagian: tx.pembayaran?.bagian } : {}), keping: tx.beli.map((b) => ({ sku: b.sku, serial: b.serial, harga: b.harga })) });
       } else {
         const b = await batalkan(tx, cleanAlasan(tx.jenis, req.body, false), 'pelanggan', null);
         await audit(tx.id, 'pelanggan', 'tx.decline', { ...b, alasan: teksPembatalan(b), total });

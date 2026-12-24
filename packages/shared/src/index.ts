@@ -126,23 +126,27 @@ export const teksPembatalan = (b: Pick<Pembatalan, 'kode' | 'alasan' | 'catatan'
   !b ? null : [b.kode === ALASAN_LAINNYA && b.catatan ? null : b.alasan, b.catatan].filter(Boolean).join(' — ') || null;
 
 /**
- * Beli: how the buyer pays. campuran = split: part cash at the counter, the rest by transfer. bagi = split bill: two or
- * more payments (each a transfer or cash, e.g. two transfers from different banks), each with its own proof; only
- * for bars of other brands (LM Non-REI), see bolehSplitBill.
+ * Beli: how the buyer pays, chosen by CS at Persetujuan. campuran = older split (part cash, the rest by transfer; no
+ * longer offered). bagi = Split: two or more payments planned per company account (each a transfer or cash, at most
+ * one cash per account), each with its own proof (see cekRencanaSplit).
  */
 export type MetodeBayar = 'tunai' | 'transfer' | 'campuran' | 'bagi';
-export const METODE_BAYAR_LABEL: Record<MetodeBayar, string> = { tunai: 'Tunai', transfer: 'Transfer bank', campuran: 'Transfer + tunai', bagi: 'Split bill' };
+export const METODE_BAYAR_LABEL: Record<MetodeBayar, string> = { tunai: 'Tunai', transfer: 'Transfer bank', campuran: 'Transfer + tunai', bagi: 'Split' };
 export const isMetodeBayar = (m: unknown): m is MetodeBayar => m === 'tunai' || m === 'transfer' || m === 'campuran' || m === 'bagi';
 /** Split bill: at least 2 payments, at most this many. */
 export const SPLIT_BILL_MAKS = 5;
 /** Smallest single payment of a split bill (Rp). */
 export const SPLIT_BILL_MIN = 10_000;
-/** Split bill is offered for LM Non-REI: every bar of the nota is another brand (no LM Raja Emas). */
-export const bolehSplitBill = (beli: { jenis: string }[]) => beli.length > 0 && beli.every((b) => (b.jenis ?? '').trim().toLowerCase() !== LM_RAJA_EMAS.toLowerCase());
+/** Split is offered for every order (each company account of the order is split on its own). */
+export const bolehSplitBill = (beli: { jenis: string }[]) => beli.length > 0;
+/** Methods CS can choose at Persetujuan (campuran stays readable for older transactions). */
+export const METODE_BELI_CS: MetodeBayar[] = ['transfer', 'tunai', 'bagi'];
 /** One payment of a split bill. */
 export interface BagianBayar {
   cara: 'tunai' | 'transfer';
   jumlah: number;
+  /** company account this payment belongs to (see rekeningBeli); absent on older split bills */
+  untuk?: 'lm_rei' | 'lain';
 }
 /** One payment of a split bill with its proof (transfer proof or cash photo), as screens get it. */
 export interface BuktiBagian extends BagianBayar {
@@ -159,6 +163,28 @@ export interface PembayaranBeli {
   transfer?: number | null;
   /** bagi: every payment, in the order recorded (tunai/transfer above are their sums). */
   bagian?: BagianBayar[] | null;
+}
+/**
+ * Split plan set by CS: SPLIT_BILL_MIN..; 2..SPLIT_BILL_MAKS payments in all; every payment belongs to an account of
+ * the order, the payments of an account add up to its amount, and an account has at most one cash payment.
+ * Returns the first problem, or null.
+ */
+export function cekRencanaSplit(bagian: BagianBayar[], rekening: { untuk: 'lm_rei' | 'lain'; jumlah: number }[]): string | null {
+  if (bagian.length < 2) return 'Split minimal 2 pembayaran';
+  if (bagian.length > SPLIT_BILL_MAKS) return `Split paling banyak ${SPLIT_BILL_MAKS} pembayaran`;
+  for (const [i, b] of bagian.entries()) {
+    if (b.cara !== 'tunai' && b.cara !== 'transfer') return `Pembayaran ${i + 1}: pilih tunai atau transfer`;
+    if (!Number.isInteger(b.jumlah) || b.jumlah < SPLIT_BILL_MIN) return `Pembayaran ${i + 1}: nominal minimal Rp${SPLIT_BILL_MIN.toLocaleString('id-ID')}`;
+    if (!rekening.some((r) => r.untuk === b.untuk)) return `Pembayaran ${i + 1}: rekening tidak dikenal`;
+  }
+  for (const r of rekening) {
+    const milik = bagian.filter((b) => b.untuk === r.untuk);
+    if (!milik.length) return 'Setiap rekening perlu minimal satu pembayaran';
+    if (milik.filter((b) => b.cara === 'tunai').length > 1) return 'Tunai paling banyak satu per rekening';
+    const n = milik.reduce((s, b) => s + b.jumlah, 0);
+    if (n !== r.jumlah) return `Jumlah pembayaran rekening ${r.untuk === 'lm_rei' ? 'LM Raja Emas' : 'LM brand lain'} ${n.toLocaleString('id-ID')} harus sama dengan ${r.jumlah.toLocaleString('id-ID')}`;
+  }
+  return null;
 }
 /** How much of `total` is cash and how much transfer (split payment, or all of it one way). */
 export function rincianBayar(p: PembayaranBeli | null | undefined, total: number): { tunai: number; transfer: number } {
@@ -1091,7 +1117,7 @@ export function pernyataanPembelian(metode: MetodeBayar): string[] {
         : metode === 'campuran'
           ? 'sebagian tunai di gerai dan sisanya transfer ke rekening resmi Raja Emas'
           : metode === 'bagi'
-            ? 'beberapa kali pembayaran (split bill), tunai di gerai dan/atau transfer ke rekening resmi Raja Emas, yang jumlahnya sama dengan harga total'
+            ? 'beberapa kali pembayaran (split), tunai di gerai dan/atau transfer ke rekening resmi Raja Emas, yang jumlahnya sama dengan harga total'
             : 'transfer ke rekening resmi Raja Emas'
     }; logam mulia diserahkan setelah pembayaran diterima.`,
     'Dana yang saya gunakan berasal dari sumber yang sah dan bukan hasil tindak pidana.',

@@ -339,7 +339,7 @@ function buildTimeline(logs: any[], items: Item[], jenis: Transaction['jenis']):
             d.metode === 'tunai'
               ? `Pembayaran tunai ${rupiah(Number(d.total))} diterima petugas${d.diterima > d.total ? ` · kembalian ${rupiah(d.diterima - d.total)}` : ''}`
               : d.metode === 'bagi'
-                ? `Pembayaran diterima dalam ${d.bagian?.length ?? 0} pembayaran (split bill): ${(d.bagian ?? []).map((b: any) => `${b.cara} ${rupiah(Number(b.jumlah))}`).join(', ')} — bukti tersimpan`
+                ? `Pembayaran diterima dalam ${d.bagian?.length ?? 0} pembayaran (split): ${(d.bagian ?? []).map((b: any) => `${b.cara} ${rupiah(Number(b.jumlah))}`).join(', ')} — bukti tersimpan`
               : d.metode === 'campuran'
                 ? `Pembayaran diterima: tunai ${rupiah(Number(d.tunai))}${d.diterima > d.tunai ? ` (kembalian ${rupiah(d.diterima - d.tunai)})` : ''} dan transfer ${rupiah(Number(d.transfer))} — bukti tersimpan`
                 : 'Pembayaran transfer Anda diterima — bukti transfer tersimpan',
@@ -351,7 +351,7 @@ function buildTimeline(logs: any[], items: Item[], jenis: Transaction['jenis']):
         push('info', d.metode === 'tunai' ? 'Dana dibayarkan tunai oleh petugas — transaksi selesai' : 'Dana telah ditransfer ke rekening Anda — transaksi selesai', fileUrl(d.bukti));
         break;
       case 'masuk.verif':
-        push('info', `Finance memastikan pembayaran ${d.metode === 'tunai' ? 'tunai' : d.metode === 'campuran' ? 'tunai dan transfer' : d.metode === 'bagi' ? 'split bill' : 'transfer'} sudah masuk — logam mulia siap diserahkan`);
+        push('info', `Finance memastikan pembayaran ${d.metode === 'tunai' ? 'tunai' : d.metode === 'campuran' ? 'tunai dan transfer' : d.metode === 'bagi' ? 'split' : 'transfer'} sudah masuk — logam mulia siap diserahkan`);
         break;
       case 'masuk.tolak':
         push('koreksi', `Pembayaran ${d.headStore ? 'dikembalikan Head Store' : 'belum diterima Finance'}${d.alasan ? ` — ${d.alasan}` : ''}; pembayaran dicatat ulang`);

@@ -167,7 +167,8 @@ export async function headStoreRoutes(app: FastifyInstance) {
     } else {
       const r = await q(
         `UPDATE transactions SET masuk_diajukan_at = NULL, masuk_diajukan_by = NULL, masuk_diajukan_nama = NULL, paid_proof_path = NULL, paid_proof2_path = NULL, bukti_rekening = '[]', bukti_bagian = '[]',
-                pembayaran = CASE WHEN pembayaran ? 'metode' THEN jsonb_build_object('metode', pembayaran->'metode') ELSE pembayaran END,
+                pembayaran = CASE WHEN pembayaran ? 'bagian' AND pembayaran->>'metode' = 'bagi' THEN jsonb_build_object('metode', pembayaran->'metode', 'bagian', pembayaran->'bagian', 'tunai', pembayaran->'tunai', 'transfer', pembayaran->'transfer')
+                                WHEN pembayaran ? 'metode' THEN jsonb_build_object('metode', pembayaran->'metode') ELSE pembayaran END,
                 hs_validated_at = NULL, hs_validated_by = NULL, hs_validated_nama = NULL, hs_catatan = NULL,
                 masuk_ditolak_at = now(), masuk_ditolak_nama = $2, masuk_ditolak_alasan = $3
           WHERE id = $1 AND status = 'menunggu_pembayaran' AND masuk_diajukan_at IS NOT NULL AND masuk_verif_at IS NULL RETURNING id`,

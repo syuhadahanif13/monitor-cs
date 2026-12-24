@@ -268,38 +268,57 @@ test('Beli brand lain + alasan tidak jadi sampai ke API CRM', { skip: TEST_DATAB
   assert.equal(campurDua.status, 200, JSON.stringify(campurDua.body));
   assert.deepEqual((await call(cs, 'GET', `/api/tx/${dua}`)).body.buktiRekening.map((r: any) => r.untuk), ['lain']);
 
-  // ---- beli: split bill, hanya LM Non-REI: beberapa pembayaran, masing-masing dengan buktinya ----
+  // ---- beli: Split dipilih CS di Persetujuan, direncanakan per rekening; bukti tiap pembayaran di Pembayaran ----
+  const { cekRencanaSplit } = await import('@rajaemas/shared');
+  const duaRek = [{ untuk: 'lm_rei' as const, jumlah: 11_569_000 }, { untuk: 'lain' as const, jumlah: 12_500_000 }];
+  assert.equal(
+    cekRencanaSplit([{ cara: 'tunai', jumlah: 5_000_000, untuk: 'lm_rei' }, { cara: 'transfer', jumlah: 6_569_000, untuk: 'lm_rei' }, { cara: 'tunai', jumlah: 12_500_000, untuk: 'lain' }], duaRek),
+    null,
+    'tiap rekening dibagi sendiri, satu tunai per rekening',
+  );
+  assert.match(cekRencanaSplit([{ cara: 'transfer', jumlah: 11_569_000, untuk: 'lm_rei' }, { cara: 'transfer', jumlah: 12_000_000, untuk: 'lain' }], duaRek) ?? '', /harus sama dengan 12\.500\.000/);
+  assert.match(cekRencanaSplit([{ cara: 'transfer', jumlah: 5_000_000, untuk: 'lm_rei' }, { cara: 'transfer', jumlah: 6_569_000, untuk: 'lm_rei' }], duaRek) ?? '', /minimal satu pembayaran/);
   const bagi2 = (id: string, bagian: unknown[]) => call(cs, 'POST', `/api/tx/${id}/paid`, { metode: 'bagi', bagian });
-  assert.match((await bagi2(dua, [{ cara: 'transfer', jumlah: 12_000_000, bukti: ttd }, { cara: 'transfer', jumlah: 12_069_000, bukti: ttd }])).body.error, /LM Raja Emas/, 'ada LM Raja Emas: tidak bisa split bill');
   const sb = await mulai('beli', 'produk');
   assert.equal((await add(sb, { jenis: 'LM Antam', berat: 10, harga: 25_000_000, jumlah: 1 })).status, 200);
   tx = (await call(cs, 'GET', `/api/tx/${sb}`)).body;
   assert.equal((await seri(0, `${SN}-SB`)).status, 200);
+  const rencanaSb = (bagian: unknown[]) => call(cs, 'POST', `/api/tx/${sb}/metode-beli`, { metode: 'bagi', bagian });
+  assert.equal((await rencanaSb([{ cara: 'transfer', jumlah: 25_000_000, untuk: 'lain' }])).status, 400, 'baru bisa di tahap Persetujuan');
   assert.equal((await call(cs, 'POST', `/api/tx/${sb}/step`, { step: 'persetujuan' })).status, 200);
-  assert.equal((await display('approve', { setuju: true, metode: 'bagi', pernyataan: true, signature: ttd })).status, 200, 'pembeli memilih split bill di tablet');
-  assert.match((await bagi2(sb, [{ cara: 'transfer', jumlah: 25_000_000, bukti: ttd }])).body.error, /minimal 2/);
-  assert.match((await bagi2(sb, [{ cara: 'transfer', jumlah: 15_000_000, bukti: ttd }, { cara: 'transfer', jumlah: 9_000_000, bukti: ttd }])).body.error, /harus sama dengan total/);
-  assert.match((await bagi2(sb, [{ cara: 'transfer', jumlah: 15_000_000, bukti: ttd }, { cara: 'tunai', jumlah: 10_000_000 }])).body.error, /Pembayaran 2: unggah foto uang tunai/);
-  const okSb = await bagi2(sb, [
-    { cara: 'transfer', jumlah: 12_000_000, bukti: ttd },
-    { cara: 'transfer', jumlah: 8_000_000, bukti: ttd },
-    { cara: 'tunai', jumlah: 5_000_000, bukti: ttd },
-  ]);
+  assert.match((await display('approve', { setuju: true, metode: 'bagi', pernyataan: true, signature: ttd })).body.error, /Petugas belum memilih/, 'split tidak dipilih pembeli di tablet');
+  assert.match((await rencanaSb([{ cara: 'transfer', jumlah: 25_000_000, untuk: 'lain' }])).body.error, /minimal 2/);
+  assert.match((await rencanaSb([{ cara: 'transfer', jumlah: 15_000_000, untuk: 'lain' }, { cara: 'transfer', jumlah: 9_000_000, untuk: 'lain' }])).body.error, /harus sama dengan/);
+  assert.match((await rencanaSb([{ cara: 'tunai', jumlah: 15_000_000, untuk: 'lain' }, { cara: 'tunai', jumlah: 10_000_000, untuk: 'lain' }])).body.error, /Tunai paling banyak satu/);
+  const rencana = [
+    { cara: 'transfer', jumlah: 12_000_000, untuk: 'lain' },
+    { cara: 'transfer', jumlah: 8_000_000, untuk: 'lain' },
+    { cara: 'tunai', jumlah: 5_000_000, untuk: 'lain' },
+  ];
+  assert.equal((await rencanaSb(rencana)).status, 200);
+  tx = (await call(cs, 'GET', `/api/tx/${sb}`)).body;
+  assert.deepEqual(tx.pembayaran, { metode: 'bagi', tunai: 5_000_000, transfer: 20_000_000, bagian: rencana });
+  // the tablet shows it read-only and signs; what it might still send is ignored
+  assert.equal((await display('approve', { setuju: true, metode: 'tunai', pernyataan: true, signature: ttd })).status, 200, 'pembeli menandatangani split dari CS');
+  tx = (await call(cs, 'GET', `/api/tx/${sb}`)).body;
+  assert.deepEqual(tx.pembayaran.bagian, rencana, 'rencana ikut ditandatangani');
+  assert.match((await bagi2(sb, [{ bukti: ttd }, { bukti: ttd }])).body.error, /3 pembayaran/);
+  assert.match((await bagi2(sb, [{ bukti: ttd }, { bukti: ttd }, {}])).body.error, /Pembayaran 3: unggah foto uang tunai/);
+  // amounts come from the plan, not from the upload
+  const okSb = await bagi2(sb, [{ cara: 'tunai', jumlah: 1, bukti: ttd }, { bukti: ttd }, { bukti: ttd }]);
   assert.equal(okSb.status, 200, JSON.stringify(okSb.body));
   tx = (await call(cs, 'GET', `/api/tx/${sb}`)).body;
   assert.equal(tx.pembayaran.metode, 'bagi');
   assert.deepEqual([tx.pembayaran.tunai, tx.pembayaran.transfer], [5_000_000, 20_000_000]);
-  assert.deepEqual(tx.buktiBagian.map((b: any) => [b.cara, b.jumlah, !!b.url]), [['transfer', 12_000_000, true], ['transfer', 8_000_000, true], ['tunai', 5_000_000, true]]);
+  assert.deepEqual(tx.buktiBagian.map((b: any) => [b.cara, b.jumlah, b.untuk, !!b.url]), [['transfer', 12_000_000, 'lain', true], ['transfer', 8_000_000, 'lain', true], ['tunai', 5_000_000, 'lain', true]]);
   assert.equal((await call(hs, 'POST', `/api/headstore/tx/${sb}/validasi`, {})).status, 200);
   const masukSb = (await call(admin, 'GET', `/api/finance/masuk?q=UJI/${suffix}/`)).body.rows.find((r: any) => r.id === sb);
   assert.equal(masukSb.buktiBagian.length, 3, 'Finance melihat bukti tiap pembayaran');
   assert.equal((await call(admin, 'POST', `/api/finance/masuk/${sb}/tolak`, { alasan: 'Transfer kedua belum masuk' })).status, 200);
-  assert.deepEqual((await call(cs, 'GET', `/api/tx/${sb}`)).body.buktiBagian, [], 'ditolak: bukti split bill dikosongkan');
-  const ulangSb = await bagi2(sb, [
-    { cara: 'transfer', jumlah: 12_000_000, bukti: ttd },
-    { cara: 'transfer', jumlah: 8_000_000, bukti: ttd },
-    { cara: 'tunai', jumlah: 5_000_000, bukti: ttd },
-  ]);
+  tx = (await call(cs, 'GET', `/api/tx/${sb}`)).body;
+  assert.deepEqual(tx.buktiBagian, [], 'ditolak: bukti split dikosongkan');
+  assert.deepEqual(tx.pembayaran.bagian, rencana, 'ditolak: rencana yang ditandatangani tetap');
+  const ulangSb = await bagi2(sb, [{ bukti: ttd }, { bukti: ttd }, { bukti: ttd }]);
   assert.equal(ulangSb.status, 200, 'dicatat ulang');
 
   // ---- jual: pelanggan menolak di tablet ----

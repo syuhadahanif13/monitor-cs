@@ -2,11 +2,12 @@
 // live while CS records the bars, the customer picks how to pay and signs the purchase agreement, waits for
 // CS to confirm the payment, then ticks every bar received and signs the handover.
 import { useState, type ReactNode } from 'react';
-import { METODE_BAYAR_LABEL, bolehSplitBill, gramasi, pernyataanPembelian, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type Transaction } from '@rajaemas/shared';
+import { METODE_BAYAR_LABEL, gramasi, pernyataanPembelian, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type Transaction } from '@rajaemas/shared';
 import { BatasTunai, Timeline } from '../../components/customer';
 import TidakJadi from '../../components/TidakJadi';
 import { Baris, Centang } from './TabletKit';
 import RekeningBeli from '../../components/RekeningBeli';
+import { DaftarPembayaran } from '../../components/BuktiBagian';
 
 type Post = (p: string, b: unknown) => Promise<unknown> | void;
 type Pad = (p: { onChange: (v: string | null) => void }) => ReactNode;
@@ -75,9 +76,54 @@ export function BeliProduk({ tx }: { tx: Transaction }) {
   );
 }
 
-/** Step "persetujuan": order + agreement on the left, payment method and signature on the right. */
+/** One row per payment, read-only (Figma "Surat persetujuan pembelian"): Tunai / Transfer bank, account, amount. */
+function MetodeBaca({ tx }: { tx: Transaction }) {
+  const p = tx.pembayaran!;
+  const total = totalTx(tx, 'final');
+  const rek = tx.rekeningBeli ?? [];
+  const label = (untuk?: string) => (untuk === 'lm_rei' ? 'LM Raja Emas' : untuk === 'lain' ? 'LM brand lain' : '');
+  const rows: { cara: 'tunai' | 'transfer'; jumlah: number; untuk?: 'lm_rei' | 'lain' }[] =
+    p.metode === 'bagi' && p.bagian?.length
+      ? p.bagian
+      : p.metode === 'tunai' || !rek.length
+        ? [{ cara: p.metode === 'tunai' ? 'tunai' : 'transfer', jumlah: total }]
+        : rek.map((r) => ({ cara: 'transfer' as const, jumlah: r.jumlah, untuk: r.untuk }));
+  const tunai = rows.filter((r) => r.cara === 'tunai').reduce((s, r) => s + r.jumlah, 0);
+  return (
+    <>
+      <ul className="tb-bayar-baca">
+        {rows.map((r, i) => {
+          const rk = r.cara === 'transfer' ? (rek.find((x) => x.untuk === r.untuk) ?? (rek.length === 1 ? rek[0] : null)) : null;
+          const sub = [rk && `${rk.bank} · ${rk.norek}`, rek.length > 1 && label(r.untuk)].filter(Boolean).join(' · ');
+          return (
+            <li key={i}>
+              <span className="ms" aria-hidden>
+                {r.cara === 'tunai' ? 'payments' : 'account_balance'}
+              </span>
+              <div>
+                <b>{r.cara === 'tunai' ? 'Tunai' : 'Transfer bank'}</b>
+                {sub && <small>{sub}</small>}
+              </div>
+              <span>{rupiah(r.jumlah)}</span>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="tb-info">
+        <span className="ms" aria-hidden>info</span>
+        <span>
+          {tunai > 0
+            ? `Serahkan uang tunai ${rupiah(tunai)} kepada petugas di counter.${tunai < total ? ' Transfer sisanya ke rekening di atas.' : ''}`
+            : 'Transfer ke rekening resmi Raja Emas di atas. Logam mulia diserahkan setelah dana diterima.'}
+        </span>
+      </p>
+    </>
+  );
+}
+
+/** Step "persetujuan": order + agreement on the left; the payment method set by CS (read-only) and signature on the right. */
 export function BeliApproval({ tx, post, SignaturePad }: { tx: Transaction; post: Post; SignaturePad: Pad }) {
-  const [metode, setMetode] = useState<MetodeBayar | null>(null);
+  const metode: MetodeBayar | null = tx.pembayaran?.metode ?? null;
   const [sig, setSig] = useState<string | null>(null);
   const [setuju, setSetuju] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -106,37 +152,19 @@ export function BeliApproval({ tx, post, SignaturePad }: { tx: Transaction; post
         </section>
         <section className="card tb-rekening">
           <label className="tb-label">Metode pembayaran</label>
-          <div className="tb-metode tumpuk">
-            <button type="button" className={metode === 'transfer' ? 'on' : ''} onClick={() => setMetode('transfer')}>
-              <span className="ms" aria-hidden>account_balance</span> Transfer bank
-            </button>
-            <button type="button" className={metode === 'tunai' ? 'on' : ''} onClick={() => setMetode('tunai')}>
-              <span className="ms" aria-hidden>payments</span> Tunai
-            </button>
-            <button type="button" className={metode === 'campuran' ? 'on' : ''} onClick={() => setMetode('campuran')}>
-              <span className="ms" aria-hidden>call_split</span> Transfer + tunai
-            </button>
-            {bolehSplitBill(tx.beli) && (
-              <button type="button" className={metode === 'bagi' ? 'on' : ''} onClick={() => setMetode('bagi')}>
-                <span className="ms" aria-hidden>receipt_long</span> Split bill (beberapa pembayaran)
-              </button>
-            )}
-          </div>
-          {metode && (
-            <p className="tb-info">
-              <span className="ms" aria-hidden>info</span>
-              <span>
-                {metode === 'transfer'
-                  ? 'Transfer ke rekening resmi Raja Emas yang ditunjukkan petugas. Logam mulia diserahkan setelah dana diterima.'
-                  : metode === 'campuran'
-                    ? 'Bayar sebagian tunai kepada petugas, sisanya transfer ke rekening resmi Raja Emas. Petugas mencatat jumlah masing-masing.'
-                    : metode === 'bagi'
-                      ? 'Bayar dalam beberapa kali pembayaran, misalnya dua transfer dari bank berbeda atau transfer dan tunai. Petugas mencatat setiap pembayaran dengan buktinya; jumlahnya harus sama dengan total.'
-                      : 'Bayar tunai kepada petugas di counter ini.'}
-              </span>
-            </p>
+          {metode ? (
+            <MetodeBaca tx={tx} />
+          ) : (
+            <div className="tb-menunggu">
+              <span className="tb-putar kecil" aria-hidden />
+              <div>
+                <b>Petugas sedang memilih metode pembayaran</b>
+                <span>Metode pembayaran tampil di sini sebentar lagi.</span>
+              </div>
+            </div>
           )}
-          <BatasTunai total={total} tunai={metode === 'tunai'} beli />
+          {/* CS already kept the cash within the limit when choosing the method */}
+          {!metode && <BatasTunai total={total} tunai={false} beli />}
           <hr />
           <div className="sapa-isian">
             <label>Tanda tangan Anda</label>
@@ -147,7 +175,7 @@ export function BeliApproval({ tx, post, SignaturePad }: { tx: Transaction; post
             disabled={busy || !metode || !sig || !setuju}
             onClick={async () => {
               setBusy(true);
-              await post('approve', { setuju: true, metode, signature: sig, pernyataan: setuju });
+              await post('approve', { setuju: true, signature: sig, pernyataan: setuju });
               setBusy(false);
             }}
           >
@@ -163,62 +191,84 @@ export function BeliApproval({ tx, post, SignaturePad }: { tx: Transaction; post
   );
 }
 
-/** Step "pembayaran": waiting for CS to record the payment, then for Finance to confirm the money came in. */
+/**
+ * Step "pembayaran" (Figma "Konfirmasi pembayaran"): the payment details on the left; on the right the status —
+ * CS still recording it, then Head Store and Finance validating it.
+ */
 export function BeliPayment({ tx, rating }: { tx: Transaction; rating: ReactNode }) {
   const m = tx.pembayaran?.metode ?? 'tunai';
   const total = totalTx(tx, 'final');
   const rinci = rincianBayar(tx.pembayaran, total);
+  const rek = tx.rekeningBeli ?? [];
+  const diajukan = !!tx.masuk?.diajukanAt;
+  // one row per payment: a split, cash + transfer, or a transfer to two company accounts
+  const bagian =
+    m === 'bagi' && tx.pembayaran?.bagian?.length
+      ? diajukan && tx.buktiBagian?.length
+        ? tx.buktiBagian
+        : tx.pembayaran.bagian
+      : m === 'campuran' && tx.pembayaran?.tunai != null
+        ? [
+            { cara: 'tunai' as const, jumlah: rinci.tunai },
+            { cara: 'transfer' as const, jumlah: rinci.transfer },
+          ]
+        : m === 'transfer' && rek.length > 1
+          ? rek.map((r) => ({ cara: 'transfer' as const, jumlah: r.jumlah, untuk: r.untuk }))
+          : null;
+  const satu = m === 'transfer' && rek.length === 1 ? rek[0] : null;
   return (
     <>
       <h1 className="tb-judul">Konfirmasi pembayaran</h1>
-      <div className="tb-tengah tb-kolom">
-        <section className="card">
+      <div className="tb-grid sama">
+        <section className="card tb-bayar-detail">
           <h2>Detail pembayaran</h2>
-          <div className="tb-dibayar">
+          <div className="tb-bayar-total">
             <span>Total yang dibayar</span>
-            <b>{rupiah(totalTx(tx, 'final'))}</b>
+            <b>{rupiah(total)}</b>
           </div>
-          <Baris
-            rows={[
-              ['Metode pembayaran', METODE_BAYAR_LABEL[m]],
-              ...(m === 'campuran' && tx.pembayaran?.tunai != null
-                ? ([
-                    ['Tunai', rupiah(rinci.tunai)],
-                    ['Transfer', rupiah(rinci.transfer)],
-                  ] as [string, string][])
-                : []),
-              ...(m === 'bagi' && tx.pembayaran?.bagian?.length
-                ? tx.pembayaran.bagian.map((b, i): [string, string] => [`Pembayaran ${i + 1} (${b.cara})`, rupiah(b.jumlah)])
-                : []),
-              ['Penerima', `${tx.staff.nama}, ${tx.counter.nama}`],
-            ]}
-          />
-          {m !== 'tunai' && <RekeningBeli rekening={tx.rekeningBeli} judul="Transfer ke rekening" />}
-          <div className="tb-menunggu">
-            <span className="tb-putar kecil" aria-hidden />
-            {tx.masuk?.diajukanAt ? (
-              <div>
-                <b>Pembayaran sedang diverifikasi</b>
-                <span>Finance Raja Emas sedang memastikan pembayaran Anda sudah masuk. Logam mulia diserahkan setelah terverifikasi — mohon tunggu sebentar.</span>
-              </div>
-            ) : (
-              <div>
-                <b>Menunggu konfirmasi petugas</b>
-                <span>
-                  {m === 'tunai'
-                    ? 'Petugas menghitung uang dan mencatat pembayaran Anda.'
-                    : m === 'campuran'
-                      ? 'Serahkan bagian tunai kepada petugas dan tunjukkan bukti transfer sisanya. Petugas sedang mencatat pembayaran Anda.'
-                      : m === 'bagi'
-                        ? 'Tunjukkan setiap bukti transfer dan serahkan bagian tunai (bila ada) kepada petugas. Petugas sedang mencatat setiap pembayaran Anda.'
-                      : 'Tunjukkan bukti transfer kepada petugas. Petugas sedang mengecek pembayaran Anda.'}
-                </span>
-              </div>
-            )}
-          </div>
+          {bagian ? (
+            <DaftarPembayaran tx={tx} bagian={bagian.map(({ cara, jumlah, untuk }: { cara: 'tunai' | 'transfer'; jumlah: number; untuk?: 'lm_rei' | 'lain' }) => ({ cara, jumlah, untuk }))} rencana={!diajukan} />
+          ) : (
+            <Baris
+              rows={[
+                ['Metode pembayaran', METODE_BAYAR_LABEL[m]],
+                ...(satu
+                  ? ([
+                      ['Bank tujuan', satu.bank],
+                      ['Nomor rekening', satu.norek],
+                      ['Rekening penerima', satu.atasNama],
+                    ] as [string, string][])
+                  : ([['Penerima', `${tx.staff.nama}, ${tx.counter.nama}`]] as [string, string][])),
+              ]}
+            />
+          )}
         </section>
-        {rating}
-        <Timeline entries={tx.timeline} limit={5} />
+        <div className="tb-kolom">
+          <section className="card tb-bayar-status">
+            <h2>Status pembayaran</h2>
+            <div className="tb-bayar-tunggu">
+              <span className="tb-putar" aria-hidden />
+              {diajukan ? (
+                <>
+                  <b>Menunggu validasi pembayaran</b>
+                  <span>Pembayaran sedang divalidasi oleh head store{m === 'tunai' ? '' : ' dan finance'}.</span>
+                </>
+              ) : (
+                <>
+                  <b>Menunggu konfirmasi petugas</b>
+                  <span>
+                    {m === 'tunai'
+                      ? 'Serahkan uang tunai kepada petugas. Petugas menghitung dan mencatat pembayaran Anda.'
+                      : m === 'transfer'
+                        ? 'Tunjukkan bukti transfer kepada petugas. Petugas sedang mengecek pembayaran Anda.'
+                        : 'Serahkan bagian tunai (bila ada) dan tunjukkan setiap bukti transfer kepada petugas. Petugas sedang mengunggah bukti setiap pembayaran Anda.'}
+                  </span>
+                </>
+              )}
+            </div>
+          </section>
+          {rating}
+        </div>
       </div>
     </>
   );

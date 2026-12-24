@@ -61,7 +61,7 @@ import { ELEMENT_NAMES } from '../../components/customer';
 import { CamPanel, FotoBesar, RunClock, ItemTable, Qr, RekeningBadge, ScaleBadge, TopBar, namaCabang, scaleSourceText, useToast } from '../../components/ui';
 import { bukaChat } from '../../components/Chat';
 import { DeviceVideo, ambilBingkai, captureJpeg, captureJpegTunggu, fotoBukti, kecilkanGambar, useVideoDevices } from '../../components/deviceCam';
-import { BeliDone, BeliItems } from './Beli';
+import { BeliDone, BeliItems, MetodeBeli } from './Beli';
 import { TtdCs } from '../../components/TtdCs';
 import { FotoProfil } from '../../components/FotoProfil';
 import TidakJadi from '../../components/TidakJadi';
@@ -96,7 +96,7 @@ function pageTitle(tx: Transaction | null): string {
   if (tx.status === 'batal') return 'Transaksi dibatalkan';
   if (tx.jenis === 'beli')
     return (
-      { welcome: 'Beli Emas', produk: 'Jenis emas, gramasi & nomor seri', persetujuan: 'Menunggu persetujuan pembeli', pembayaran: 'Pembayaran', tanda_terima: 'Serah terima', selesai: 'Transaksi selesai' } as Record<string, string>
+      { welcome: 'Beli Emas', produk: 'Jenis emas, gramasi & nomor seri', persetujuan: 'Persetujuan pesanan', pembayaran: 'Pembayaran', tanda_terima: 'Serah terima', selesai: 'Transaksi selesai' } as Record<string, string>
     )[tx.step] ?? 'Konsol';
   if (tx.jenis === 'cek') return ({ welcome: 'Cek Emas', cek: 'Cek Emas', selesai: 'Hasil Cek Emas' } as Record<string, string>)[tx.step] ?? 'Cek Emas';
   const t: Partial<Record<string, string>> = {
@@ -1737,7 +1737,7 @@ function ActiveTx({
       <StepHint tx={tx} />
 
       {beli ? (
-        <BeliItems tx={tx} run={run} />
+        tx.step === 'persetujuan' ? <MetodeBeli tx={tx} run={run} /> : <BeliItems tx={tx} run={run} />
       ) : (
         <>
           <div className="card cs-rincian">
@@ -2198,7 +2198,9 @@ function StepHint({ tx }: { tx: Transaction }) {
     const h: Record<string, string> = {
       welcome: 'Pembeli mengisi survei di tablet. Pilih jenis emas dan gramasinya.',
       produk: 'Tambah jenis emas & gramasi, lalu isi nomor seri tiap keping (bisa di-scan).',
-      persetujuan: 'Menunggu pembeli memilih cara bayar & menandatangani surat pembelian di tablet…',
+      persetujuan: tx.pembayaran?.metode
+        ? 'Menunggu pembeli menyetujui pesanan & menandatangani surat pembelian di tablet…'
+        : 'Pilih metode pembayaran: Transfer, Tunai, atau Split. Tablet pembeli menampilkannya untuk ditandatangani.',
     };
     teks = h[tx.step];
   } else if (tx.jenis === 'cek') {
