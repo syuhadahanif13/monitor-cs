@@ -4,7 +4,7 @@ Panduan untuk tim yang membuat mesin antrian. Sistem counter Raja Emas memberi t
 
 | | |
 |---|---|
-| **Versi** | 1.4 |
+| **Versi** | 1.5 |
 | **Alamat dasar** | `https://monitor-cs.rajaemas.cloud/api/antrian/v1` |
 | **Format** | JSON UTF-8, waktu ISO 8601 UTC (akhiran `Z`; WIB = UTC+7) |
 | **Sumber cabang, counter, dan CS** | Monitoring CS. Antrian tidak menyimpan daftar sendiri (lihat [bagian 5.2](#52-get-counters)). |
@@ -98,7 +98,7 @@ X-Event-Id: 1024
   "call_next": true,
   "branch": { "id": "d9026a01-9e16-4baa-aae6-2a81af75ec1c", "crm_outlet_id": 12, "code": "PST", "name": "RAJA EMAS - PUSAT" },
   "counter": { "id": "042d2f6c-2ba3-4e3c-9395-4fb39a75411d", "name": "Counter 1", "status": "available",
-    "staff": { "id": "0a9d3c1e-5b7f-4c1a-9a53-6f1c2f0b7d11", "crm_cs_id": 345, "nip": "ema.0223004", "name": "CS SATU" } },
+    "staff": { "id": "0a9d3c1e-5b7f-4c1a-9a53-6f1c2f0b7d11", "crm_cs_id": 345, "nip": "ema.0223004", "name": "CS SATU", "assigned_by": "headstore" } },
   "service": {
     "id": "c91274e3-0ffc-4332-9b51-f86f55e1d8ac",
     "no": "RE/2026/00012",
@@ -122,7 +122,7 @@ X-Event-Id: 1024
 | `call_next` | `true` = counter kosong, panggil nomor berikutnya. `false` = jangan memanggil. Selalu `false` di `service.started`. |
 | `branch` | Cabang. `code` adalah kode cabang, misalnya `PST` atau `OUTLET-LEMBANG-BANDUNG`. `crm_outlet_id` adalah ID outlet di CRM, `null` bila belum ditautkan. |
 | `counter.status` | `available` (kosong) atau `serving` (sedang melayani) |
-| `counter.staff` | CS di counter itu: yang sedang atau baru saja melayani, selain itu CS yang tablet pelanggannya terpasang di counter. `crm_cs_id` adalah ID CS di CRM (kosong untuk CS baru sejak 10 Desember 2026); `nip` adalah NIP di data karyawan REI, sumber akun CS sejak tanggal itu. `null` bila belum ada CS. |
+| `counter.staff` | CS di counter itu: yang sedang atau baru saja melayani; selain itu CS yang **ditugaskan** di counter (oleh Head Store atau dipilih CS sendiri); selain itu CS yang tablet pelanggannya terpasang di counter. `crm_cs_id` adalah ID CS di CRM (kosong untuk CS baru sejak 10 Desember 2026); `nip` adalah NIP di data karyawan REI, sumber akun CS sejak tanggal itu. `assigned_by` menjelaskan asal CS itu di counter (lihat [bagian 5.2](#52-get-counters)). `null` bila belum ada CS. |
 | `service.id`, `service.no` | ID dan nomor transaksi |
 | `service.type` | `jual` (pelanggan menjual emas), `beli` (pelanggan membeli emas), `cek` (cek emas) |
 | `service.started_at`, `service.finished_at` | Mulai dan selesai. `finished_at` bernilai `null` di `service.started`. |
@@ -239,14 +239,28 @@ Daftar cabang, counter, dan CS yang bertugas, beserta keadaannya saat ini. Pakai
 
 **Cabang, counter, dan CS mengikuti Monitoring CS.** Supaya antrian tidak pernah berbeda:
 
-1. Tarik `GET /counters` **setiap 1 menit** dan saat mesin menyala. Satu permintaan tanpa `branch` sudah memuat semua cabang.
-2. Simpan berdasarkan `branch.id`, `counter.id`, dan `staff.id`. Timpa nama dengan yang terbaru, karena nama bisa berubah.
-3. Jangan sediakan menu ubah cabang, counter, atau penugasan CS di antrian. Perubahan dilakukan di Monitoring CS.
+1. Tarik `GET /counters` **setiap 1 menit**, saat mesin menyala, dan saat petugas membuka panel antrian. Satu permintaan tanpa `branch` sudah memuat semua cabang.
+2. Simpan berdasarkan `branch.id`, `counter.id`, dan `staff.id`. **Timpa seluruh data counter dengan jawaban terbaru**, termasuk `staff` yang menjadi `null`, karena nama dan penugasan bisa berubah kapan saja.
+3. Jangan sediakan menu ubah cabang, counter, atau penugasan CS di antrian. Penugasan diatur di Monitoring CS: Head Store di *Head Store → Counter*, atau CS sendiri lewat pilihan counter di konsol dan pemasangan tablet.
 4. Counter yang tidak ada lagi di daftar berarti dihapus. Sembunyikan, tetapi simpan riwayat tiketnya.
+5. Tampilkan nama CS di loket dari `staff.name`. Jangan mencocokkan CS lewat nama; pakai `staff.id` (atau `nip` / `crm_cs_id` untuk sistem lain).
 
-`staff` berubah saat CS memasang tablet pelanggannya di counter lain, atau CS lain mengambil alih counter itu. CS dari cabang lain yang sedang membantu muncul di counter tempat ia bertugas. Satu CS hanya terpasang di satu counter.
+**Siapa yang tercantum di `staff`**, berurutan:
 
-> `staff` menunjukkan CS yang **terpasang** di counter, bukan yang sedang hadir. CS yang sudah pulang tetap tercantum sampai CS lain memasang tabletnya di sana. Jangan memakai `staff` untuk absensi atau untuk memutuskan pemanggilan.
+1. CS yang sedang melayani transaksi di counter itu (`service` terisi).
+2. CS yang **ditugaskan** di counter itu. Satu counter hanya punya satu CS dan satu CS hanya di satu counter.
+3. CS yang tablet pelanggannya terpasang di counter itu, bila counter belum ditugaskan.
+
+| `staff.assigned_by` | Arti |
+|---|---|
+| `headstore` | Ditugaskan Head Store |
+| `cs` | CS memilih counter ini sendiri, menimpa penugasan Head Store bila ada |
+| `tablet` | Belum ada penugasan; CS tercantum karena tablet pelanggannya terpasang di sini |
+| `null` | CS yang sedang melayani tidak sama dengan CS yang ditugaskan di counter (misalnya penugasan baru berubah di tengah layanan) |
+
+`staff` berubah saat Head Store menugaskan CS, saat CS memilih counter lain di konsol atau memasang tabletnya di counter lain, dan saat CS lain mengambil alih counter itu. Pindah penugasan tidak bisa dilakukan selama counter yang terlibat sedang melayani transaksi, jadi pelanggan yang sedang dilayani tidak berpindah CS. CS dari cabang lain yang sedang membantu muncul di counter tempat tabletnya terpasang.
+
+> `staff` menunjukkan CS yang **ditugaskan atau terpasang** di counter, bukan yang sedang hadir. CS yang sudah pulang tetap tercantum sampai penugasannya diubah atau dilepas. Jangan memakai `staff` untuk absensi atau untuk memutuskan pemanggilan.
 
 ```json
 {
@@ -257,7 +271,7 @@ Daftar cabang, counter, dan CS yang bertugas, beserta keadaannya saat ini. Pakai
       "name": "Counter 1",
       "branch": { "id": "d9026a01-9e16-4baa-aae6-2a81af75ec1c", "crm_outlet_id": 12, "code": "PST", "name": "RAJA EMAS - PUSAT" },
       "status": "available",
-      "staff": { "id": "0a9d3c1e-5b7f-4c1a-9a53-6f1c2f0b7d11", "crm_cs_id": 345, "nip": "ema.0223004", "name": "CS SATU" },
+      "staff": { "id": "0a9d3c1e-5b7f-4c1a-9a53-6f1c2f0b7d11", "crm_cs_id": 345, "nip": "ema.0223004", "name": "CS SATU", "assigned_by": "cs" },
       "service": null
     }
   ]
@@ -405,6 +419,7 @@ curl -s -X POST https://monitor-cs.rajaemas.cloud/api/antrian/v1/test \
 **Daftar uji sebelum dipakai di toko:**
 
 - [ ] `GET /counters` menampilkan semua counter cabang, dan setiap loket sudah dipetakan ke `counter.id`
+- [ ] Head Store menugaskan CS lain ke sebuah counter (atau CS memilih counter sendiri di konsol): dalam 1 menit nama CS di loket itu di mesin antrian ikut berganti, dan `staff.assigned_by` sesuai
 - [ ] `POST /test` diterima dan tidak memanggil nomor sungguhan
 - [ ] Permintaan dengan kunci salah ditolak penerima Anda
 - [ ] Event dengan `id` yang sama dikirim dua kali, dan hanya satu nomor yang dipanggil
@@ -443,6 +458,7 @@ curl -s -X POST https://monitor-cs.rajaemas.cloud/api/antrian/v1/test \
 
 | Versi | Tanggal | Perubahan |
 |---|---|---|
+| 1.5 | 2026-12-25 | `staff` di `GET /counters` dan event mengikuti penugasan counter (Head Store atau dipilih CS sendiri) sebelum tablet; `staff.assigned_by`; aturan sinkron counter di bagian 5.2 |
 | 1.4 | 2026-12-08 | `POST /staff/verify`: petugas login di mesin antrian dengan username dan PIN Monitoring CS |
 | 1.3 | 2026-12-08 | `POST /calls/{id}/start` (Mulai layanan) mengunci formulir KTP sampai pelanggan di counter; `service_type` dan `started` di `POST /calls` |
 | 1.2 | 2026-12-06 | `POST /calls` dan `DELETE /calls/{id}`: nomor yang dipanggil tampil di konsol CS; `service.ticket` |

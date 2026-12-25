@@ -19,6 +19,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 
 | Fitur | Ringkas | Bagian |
 |---|---|---|
+| Penugasan counter & antrian sinkron | Head Store menugaskan CS ke counter (*Head Store → Counter*); CS juga bisa memilih counter sendiri di konsol atau dengan memasang tablet, dan pilihannya menimpa penugasan Head Store. Satu counter satu CS. `GET /counters` di API antrian mengikuti penugasan ini (`staff.assigned_by`), jadi CS di layar antrian sama dengan Monitoring CS | [Tablet pelanggan](#tablet-pelanggan) · [12](#12-referensi-api) · [panduan antrian](docs/ANTRIAN-API.md#52-get-counters) |
 | Split pembayaran ke dua rekening | CS membagi dana Jual ke dua rekening di tahap Surat persetujuan; rekening 2 boleh atas nama orang lain (suami/istri, anak, …) dengan KTP kedua dan pernyataan hubungan dari penjual; tablet meminta dan mengecek kedua rekening; Finance wajib mengunggah bukti untuk tiap transfer | [5.6](#56-persetujuan-validasi-bast) · [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | Finance v2 & tampilan HP | Tab Proses / Selesai / Semua, saringan grup · cabang · petugas · periode di panel *Filter*, tombol *Revisi* / *Konfirmasi*; di HP daftar saja, detail layar penuh dengan tombol tetap di bawah, *Pesan* di menu bawah | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | Konsol CS & tablet Jual V2 | Rincian barang dengan kolom XRF 1, XRF 2, Kadar harga, Kelas, Estimasi; Validasi sebagai tabel awal → validasi dengan *Cek ulang* per barang; layar Pembayaran CS dengan detail transfer, status 5 tahap, dan *Chat finance* | [6](#6-alur-kerja-di-counter-8-tahap) |
@@ -1107,9 +1108,23 @@ membuka kamera pemindai; setelah QR dipindai, tablet langsung terpasang ke CS it
 4. Tablet menjadi **tablet milik akun itu** dan langsung membuka layar pelanggan. Sesi petugas tidak
    disimpan di tablet. Setiap pemasangan dicatat di audit log (`tablet.pair`).
 
-**Konsol mengikuti tablet.** Saat CS login di laptop mana pun, konsol otomatis memakai counter tablet
-milik akunnya. Pilihan counter dikunci, dan tampil penanda *Tablet Anda: Counter N*. Transaksi CS itu
-pun selalu muncul di tablet miliknya. CS yang belum punya tablet tetap bisa memilih counter sendiri.
+**Konsol mengikuti tablet dan penugasan.** Saat CS login di laptop mana pun, konsol otomatis memakai
+counter tablet milik akunnya, atau counter tempat ia ditugaskan bila belum ada tablet. Transaksi CS itu
+pun selalu muncul di tablet miliknya.
+
+**Penugasan counter** (`counter_tugas`): satu CS per counter, satu counter per CS.
+- **Head Store** menugaskan CS cabangnya di *Head Store → Counter* (`/headstore/counter`).
+- **CS memilih sendiri** lewat pilihan counter di bar atas konsol, atau dengan memasang tablet di counter
+  mana pun (login maupun QR). Pilihan CS **menimpa** penugasan Head Store: penugasan lama CS itu dan
+  penugasan CS lain di counter tersebut dilepas. Konsol meminta konfirmasi bila penugasan lama atau tablet
+  di counter lain ikut terlepas. Di halaman Head Store tampil *dipilih sendiri oleh CS*.
+- Pindah counter melepas tablet CS itu di counter lama dan tablet CS lain di counter baru (kembali ke layar
+  masuk). **Counter yang sedang melayani transaksi tidak bisa diambil**, oleh Head Store maupun CS.
+- Akun Head Store / admin yang memasang tablet tetap ditolak di counter milik CS lain.
+- Tercatat di audit: `hs.tugas_counter`, `hs.tugas_lepas`, `cs.tugas_counter`, `cs.tugas_lepas` (dengan
+  siapa yang menugaskan sebelumnya).
+- **Mesin antrian ikut sinkron:** `GET /api/antrian/v1/counters` memakai penugasan ini sebagai `staff`
+  ([docs/ANTRIAN-API.md](docs/ANTRIAN-API.md#52-get-counters)).
 
 **Aturan:**
 - **Satu tablet per akun, satu tablet per counter.** Bila akun memasang tablet baru, tablet lamanya
@@ -1253,9 +1268,12 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | POST | `/api/edge/:cid/config` | Admin: `{cameras:{baki,timbangan,xrf}, fps, width, xrf:{mode,host}}` → dikirim ke edge |
 | POST | `/api/edge/:cid/test` · `/restart` · `/preview` | Admin: `{on}` Uji kamera · jalankan ulang · pratinjau ±90 dtk |
 | GET | `/api/tablet/branches` | Pemasangan tablet: semua cabang `{id, kode, nama}` + `home` (cabang akun) |
-| GET | `/api/tablet/counters?branchId=` | Counter cabang itu `{id, nama, melayani, tablet: {cs, milikSaya}}` (default cabang akun) |
-| POST | `/api/tablet/pair` | `{counterId}` (cabang mana pun) → `{displayToken, counter, branch}`; tablet jadi milik akun, tablet lama akun / tablet lain di counter itu dilepas; dicatat `tablet.pair` |
-| GET | `/api/staff/tablet` | Tablet milik akun `{tablet: {counterId, counter, branchId, branch}, diLuarCabang, token?}`. `token` = sesi baru bila cabang tablet ≠ cabang sesi (hak CS di luar cabang akun) |
+| GET | `/api/tablet/counters?branchId=` | Counter cabang itu `{id, nama, melayani, tablet: {cs, milikSaya}, tugas: {cs, untukSaya}}` (default cabang akun) |
+| POST | `/api/tablet/pair` | `{counterId}` (cabang mana pun) → `{displayToken, counter, branch}`; tablet jadi milik akun, tablet lama akun / tablet lain di counter itu dilepas; dicatat `tablet.pair`. Akun CS sekaligus mengambil counter itu bila penugasannya berbeda (`cs.tugas_counter`); akun lain ditolak di counter milik CS lain |
+| GET | `/api/staff/tablet` | Tablet milik akun `{tablet: {counterId, counter, branchId, branch}, tugas: {counterId, counter, branchId}, diLuarCabang, token?}`. `token` = sesi baru bila cabang tablet ≠ cabang sesi (hak CS di luar cabang akun) |
+| PUT | `/api/staff/counter` | Akun CS saja: `{counterId}` memilih counter sendiri di cabang sesi (menimpa penugasan Head Store; tablet yang menghalangi dilepas; 409 bila counter yang terlibat sedang melayani) → `{ok, tabletDilepas}`; `{counterId: null}` melepas penugasan |
+| GET | `/api/headstore/penugasan` | Head Store: counter cabang `{id, nama, melayani, tugas: {staffId, nama, oleh, at}, tablet}` dan CS aktif `{id, nama, username, demo, counterId, tablet}` |
+| PUT | `/api/headstore/penugasan` | Head Store: `{staffId, counterId}` menugaskan CS (aturan sama seperti di atas); `{staffId, counterId: null}` melepas |
 | GET | `/api/transactions` | 100 transaksi terakhir cabang |
 | POST | `/api/counters/:cid/transactions` | Mulai transaksi `{customer:{nama,nik,hp,tglLahir}, ktpRef, idvRef?, jenis}` (`jenis`: `jual`/`beli`; *tukar tambah* tidak lagi tersedia; akun demo tanpa `ktpRef`) |
 | POST | `/api/tx/:id/jenis` | `{jenis}` ubah jenis (dari/ke `beli` hanya di tahap sambutan tanpa item) |

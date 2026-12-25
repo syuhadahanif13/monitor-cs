@@ -101,7 +101,7 @@ test('mesin antrian: webhook, urutan, coba lagi, dan API tarik', { skip: TEST_DA
   assert.equal(f.body.test, false);
   assert.deepEqual(masuk.map((m) => m.body.call_next), [false, true]);
   assert.deepEqual(f.body.branch, { id: branch.id, crm_outlet_id: outlet, code: kode, name: 'Cabang Antrian' });
-  assert.deepEqual(f.body.counter, { id: counter.id, name: 'Counter 1', status: 'available', staff: { id: staff.id, crm_cs_id: null, nip: null, name: 'CS UJI' } });
+  assert.deepEqual(f.body.counter, { id: counter.id, name: 'Counter 1', status: 'available', staff: { id: staff.id, crm_cs_id: null, nip: null, name: 'CS UJI', assigned_by: null } });
   assert.equal(f.body.service.result, 'completed');
   assert.ok(f.body.service.finished_at);
   assert.doesNotMatch(JSON.stringify(masuk), /RAHASIA|3201010101010009|081234567890/, 'tanpa data pelanggan');
@@ -121,9 +121,9 @@ test('mesin antrian: webhook, urutan, coba lagi, dan API tarik', { skip: TEST_DA
     return p.json().displayToken as string;
   };
   await jaga(`cs-${suffix}`);
-  assert.deepEqual(await petugas(), { id: staff.id, crm_cs_id: null, nip: null, name: 'CS UJI' });
+  assert.deepEqual(await petugas(), { id: staff.id, crm_cs_id: null, nip: null, name: 'CS UJI', assigned_by: 'tablet' });
   await jaga(`cs2-${suffix}`);
-  assert.deepEqual(await petugas(), { id: cs2.id, crm_cs_id: crmId, nip: null, name: 'CS DUA' });
+  assert.deepEqual(await petugas(), { id: cs2.id, crm_cs_id: crmId, nip: null, name: 'CS DUA', assigned_by: 'tablet' });
   await q('UPDATE staff SET active = false WHERE id = $1', [cs2.id]);
   assert.equal(await petugas(), null, 'akun nonaktif');
   await q('UPDATE staff SET active = true WHERE id = $1', [cs2.id]);
@@ -141,6 +141,16 @@ test('mesin antrian: webhook, urutan, coba lagi, dan API tarik', { skip: TEST_DA
   assert.equal((await app.inject({ method: 'GET', url: `/api/display/${tabletCs2}/info` })).statusCode, 404);
   assert.equal((await keluar()).statusCode, 404);
   await jaga(`cs2-${suffix}`);
+
+  // ---- counter assignment comes first: by the Head Store, or picked by the CS itself in its console ----
+  await q(`INSERT INTO counter_tugas (staff_id, counter_id, oleh) VALUES ($1,$2,'HEAD STORE UJI (Head Store)')`, [staff.id, counter.id]);
+  assert.deepEqual(await petugas(), { id: staff.id, crm_cs_id: null, nip: null, name: 'CS UJI', assigned_by: 'headstore' }, 'penugasan di atas tablet CS lain');
+  const tokCs2 = (await app.inject({ method: 'POST', url: '/api/login', payload: { username: `cs2-${suffix}`, pin: PIN } })).json().token;
+  const pilih = await app.inject({ method: 'PUT', url: '/api/staff/counter', headers: { authorization: `Bearer ${tokCs2}` }, payload: { counterId: counter.id } });
+  assert.equal(pilih.statusCode, 200, pilih.body);
+  assert.deepEqual(await petugas(), { id: cs2.id, crm_cs_id: crmId, nip: null, name: 'CS DUA', assigned_by: 'cs' }, 'CS memilih counter sendiri');
+  await q('DELETE FROM counter_tugas WHERE counter_id = $1', [counter.id]);
+  assert.equal((await petugas()).assigned_by, 'tablet');
 
   // ---- demo account: the real queue does not move ----
   await mulai('batal', true);

@@ -43,13 +43,18 @@ const layanan = (t: any, selesai: Date | null) => ({
 
 const cabangOut = (c: any) => ({ id: c.branch_id, crm_outlet_id: c.crm_outlet_id, code: c.branch_kode, name: c.branch_nama });
 
-/** CS at the counter: who serves (or just served) the customer, else whose customer tablet stands there. crm_cs_id = id in the CRM,
- *  nip = employee number in the REI employee data (CS accounts follow it; new CS have no crm_cs_id). */
+/** How the CS got to the counter: assigned by the Head Store, picked by the CS itself, or only its tablet stands there. */
+const asalJaga = (c: any): 'headstore' | 'cs' | 'tablet' | null =>
+  !c.jaga_id ? null : !c.tugas_oleh ? 'tablet' : / \(CS\)$/.test(c.tugas_oleh) ? 'cs' : 'headstore';
+
+/** CS at the counter: who serves (or just served) the customer, else the CS assigned there (counter assignment by the Head
+ *  Store or picked by the CS itself), else whose customer tablet stands there. crm_cs_id = id in the CRM, nip = employee
+ *  number in the REI employee data (CS accounts follow it; new CS have no crm_cs_id). */
 const petugasOut = (c: any, t?: any) =>
   t?.cs_id
-    ? { id: t.cs_id, crm_cs_id: t.cs_crm, nip: t.cs_nip ?? null, name: t.cs_nama }
+    ? { id: t.cs_id, crm_cs_id: t.cs_crm, nip: t.cs_nip ?? null, name: t.cs_nama, assigned_by: t.cs_id === c.jaga_id ? asalJaga(c) : null }
     : c.jaga_id
-      ? { id: c.jaga_id, crm_cs_id: c.jaga_crm, nip: c.jaga_nip ?? null, name: c.jaga_nama }
+      ? { id: c.jaga_id, crm_cs_id: c.jaga_crm, nip: c.jaga_nip ?? null, name: c.jaga_nama, assigned_by: asalJaga(c) }
       : null;
 
 /** diganti = finished because the next customer is already being served at this counter: nobody may be called. */
@@ -63,11 +68,17 @@ const isi = (event: EventLayanan, c: any, staff: ReturnType<typeof petugasOut>, 
   service,
 });
 
+// The counter's CS: its assignment (counter_tugas) first, else the CS whose tablet stands there.
 const COUNTER = `SELECT c.id, c.nama, c.branch_id, c.active_tx_id, b.kode AS branch_kode, b.nama AS branch_nama, b.crm_outlet_id,
-                        j.id AS jaga_id, j.nama AS jaga_nama, j.crm_cs_id AS jaga_crm, j.nip AS jaga_nip
+                        j.id AS jaga_id, j.nama AS jaga_nama, j.crm_cs_id AS jaga_crm, j.nip AS jaga_nip,
+                        CASE WHEN j.id = tj.id THEN tg.oleh END AS tugas_oleh
                    FROM counters c JOIN branches b ON b.id = c.branch_id
+                   LEFT JOIN counter_tugas tg ON tg.counter_id = c.id
+                   LEFT JOIN staff tj ON tj.id = tg.staff_id AND tj.active AND NOT tj.demo
                    LEFT JOIN tablets tb ON tb.counter_id = c.id
-                   LEFT JOIN staff j ON j.id = tb.staff_id AND j.active AND NOT j.demo`;
+                   LEFT JOIN staff tbs ON tbs.id = tb.staff_id AND tbs.active AND NOT tbs.demo
+                   LEFT JOIN LATERAL (SELECT COALESCE(tj.id, tbs.id) AS id) jj ON true
+                   LEFT JOIN staff j ON j.id = jj.id`;
 
 /** Records the event and sends it in the background. Never makes the counter itself fail. */
 export async function catatLayanan(event: EventLayanan, txId: string, { diganti = false } = {}) {
