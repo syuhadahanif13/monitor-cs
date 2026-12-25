@@ -7,7 +7,7 @@ import { type StaffSession } from '../auth.ts';
 import { loadTx } from '../txview.ts';
 import { saveFile } from '../storage.ts';
 import { publishTx } from '../realtime.ts';
-import { HttpError, autoWhatsApp, bad, batalkan, decodeUpload, isAdmin, reconnectEdges, staffOf } from './bersama.ts';
+import { HttpError, autoWhatsApp, bad, batalkan, decodeUpload, isAdmin, reconnectEdges, staffOf, tugaskanCounter } from './bersama.ts';
 
 export async function headStoreRoutes(app: FastifyInstance) {
   // ---------- Head Store: validates each sell transaction of its branch before Finance pays ----------
@@ -246,65 +246,7 @@ export async function headStoreRoutes(app: FastifyInstance) {
       return { ok: true };
     }
     if (!uuid(b.counterId)) throw bad('Pilih counter');
-
-    const client = await pool.connect();
-    const lepasTablet: string[] = [];
-    let c: any;
-    let sebelumnya: { counterId: string; counter: string } | null = null;
-    let menggantikan: { staffId: string; nama: string } | null = null;
-    try {
-      await client.query('BEGIN');
-      c = (await client.query('SELECT id, nama, active_tx_id FROM counters WHERE id = $1 AND branch_id = $2 FOR UPDATE', [b.counterId, s.branchId])).rows[0];
-      if (!c) throw new HttpError(404, 'Counter tidak ditemukan di cabang ini');
-      const lama = (await client.query('SELECT tg.counter_id, c.nama FROM counter_tugas tg JOIN counters c ON c.id = tg.counter_id WHERE tg.staff_id = $1', [cs.id])).rows[0];
-      if (lama?.counter_id === c.id) {
-        await client.query('ROLLBACK');
-        return { ok: true };
-      }
-      sebelumnya = lama ? { counterId: lama.counter_id, counter: lama.nama } : null;
-      const lain = (await client.query('SELECT tg.staff_id, st.nama FROM counter_tugas tg JOIN staff st ON st.id = tg.staff_id WHERE tg.counter_id = $1', [c.id])).rows[0];
-      menggantikan = lain ? { staffId: lain.staff_id, nama: lain.nama } : null;
-
-      // Tablets in the way: this CS's tablet at another counter, another CS's tablet at this counter.
-      const tabs = (
-        await client.query(
-          `SELECT t.staff_id, t.counter_id, c.nama AS counter, c.active_tx_id, st.nama AS cs
-             FROM tablets t JOIN counters c ON c.id = t.counter_id JOIN staff st ON st.id = t.staff_id
-            WHERE (t.staff_id = $1 AND t.counter_id <> $2) OR (t.counter_id = $2 AND t.staff_id <> $1)`,
-          [cs.id, c.id],
-        )
-      ).rows;
-      for (const t of tabs) {
-        if (t.active_tx_id)
-          throw new HttpError(
-            409,
-            t.staff_id === cs.id
-              ? `${t.counter} (tablet ${t.cs}) masih melayani transaksi — selesaikan dulu sebelum memindahkan ${cs.nama}`
-              : `${t.counter} masih melayani transaksi ${t.cs} — selesaikan dulu sebelum menugaskan ${cs.nama}`,
-          );
-        lepasTablet.push(t.staff_id);
-      }
-      if (lepasTablet.length) await client.query('DELETE FROM tablets WHERE staff_id = ANY($1::uuid[])', [lepasTablet]);
-      await client.query('DELETE FROM counter_tugas WHERE staff_id = $1 OR counter_id = $2', [cs.id, c.id]);
-      await client.query('INSERT INTO counter_tugas (staff_id, counter_id, oleh) VALUES ($1,$2,$3)', [cs.id, c.id, oleh]);
-      await client.query('COMMIT');
-    } catch (e) {
-      await client.query('ROLLBACK').catch(() => {});
-      throw e;
-    } finally {
-      client.release();
-    }
-    await audit(null, oleh, 'hs.tugas_counter', {
-      staffId: cs.id,
-      cs: cs.nama,
-      counterId: c.id,
-      counter: c.nama,
-      dariCounter: sebelumnya?.counter ?? null,
-      menggantikan: menggantikan?.nama ?? null,
-      tabletDilepas: lepasTablet,
-    });
-    // Edges signed in with these accounts follow their (now released) tablet.
-    for (const id of lepasTablet) reconnectEdges(id, 'penugasan counter diubah');
-    return { ok: true, tabletDilepas: lepasTablet.length };
+    return tugaskanCounter({ cs, counterId: b.counterId as string, branchId: s.branchId, oleh, aksi: 'hs.tugas_counter' });
   });
 }
+

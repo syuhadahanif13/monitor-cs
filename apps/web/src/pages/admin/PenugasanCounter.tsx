@@ -134,7 +134,7 @@ export default function PenugasanCounter() {
                       </select>
                       {c.tugas && (
                         <div className="muted pgc-oleh">
-                          oleh {c.tugas.oleh.replace(/ \(Head Store\)$/, '')} · {tgl(c.tugas.at)}
+                          {/ \(CS\)$/.test(c.tugas.oleh) ? 'dipilih sendiri oleh CS' : `oleh ${c.tugas.oleh.replace(/ \(Head Store\)$/, '')}`} · {tgl(c.tugas.at)}
                         </div>
                       )}
                     </td>

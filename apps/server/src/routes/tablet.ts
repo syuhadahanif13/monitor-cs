@@ -46,6 +46,7 @@ import {
   signer,
   staffOf,
   txForDisplay,
+  tugaskanCounter,
 } from './bersama.ts';
 
 export async function tabletRoutes(app: FastifyInstance) {
@@ -66,18 +67,21 @@ export async function tabletRoutes(app: FastifyInstance) {
     return { staff: { nama: me.nama }, home: me.branch_id, branches };
   });
 
-  /** Head Store's counter assignment (counter_tugas): an assigned CS pairs only at its counter, and only it pairs there. */
-  async function cekTugas(staffId: string, counterId: string) {
+  /**
+   * Counter assignment (counter_tugas): a CS pairing a tablet at a counter takes that counter, replacing the Head
+   * Store's assignment (its own at another counter, or another CS's at this one).
+   */
+  async function ambilTugas(me: { id: string; nama: string; role?: string }, c: { id: string; nama: string; branch_id: string }) {
     const r = await q(
-      `SELECT tg.staff_id, tg.counter_id, c.nama AS counter, st.nama AS cs FROM counter_tugas tg
-         JOIN counters c ON c.id = tg.counter_id JOIN staff st ON st.id = tg.staff_id
-        WHERE st.active AND (tg.staff_id = $1 OR tg.counter_id = $2)`,
-      [staffId, counterId],
+      'SELECT tg.staff_id, tg.counter_id, st.nama AS cs FROM counter_tugas tg JOIN staff st ON st.id = tg.staff_id WHERE st.active AND (tg.staff_id = $1 OR tg.counter_id = $2)',
+      [me.id, c.id],
     );
-    const saya = r.find((x) => x.staff_id === staffId);
-    if (saya && saya.counter_id !== counterId) throw bad(`Anda ditugaskan Head Store di ${saya.counter} — pilih counter itu`);
-    const lain = r.find((x) => x.staff_id !== staffId);
-    if (lain) throw bad(`${lain.counter} ditugaskan Head Store untuk ${lain.cs} — minta Head Store mengubah penugasan`);
+    if (!r.length || (r.length === 1 && r[0].staff_id === me.id && r[0].counter_id === c.id)) return;
+    // only CS accounts take a counter; others (Head Store, admin) still leave another CS's counter alone
+    const lain = r.find((x) => x.staff_id !== me.id);
+    if (me.role !== 'cs' && lain) throw bad(`${c.nama} ditugaskan untuk ${lain.cs} — minta Head Store mengubah penugasan`);
+    if (me.role !== 'cs') return;
+    await tugaskanCounter({ cs: me, counterId: c.id, branchId: c.branch_id, oleh: `${me.nama} (CS)`, aksi: 'cs.tugas_counter' });
   }
 
   app.get('/api/tablet/counters', async (req) => {
@@ -108,12 +112,12 @@ export async function tabletRoutes(app: FastifyInstance) {
   });
 
   /** Ties a tablet to a CS account and a counter (the account's old tablet and the counter's tablet are released). */
-  async function pairTablet(me: { id: string; nama: string }, counterId: string, via: 'login' | 'qr') {
+  async function pairTablet(me: { id: string; nama: string; role?: string }, counterId: string, via: 'login' | 'qr') {
     const c = await one('SELECT c.id, c.nama, b.id AS branch_id, b.nama AS branch_nama FROM counters c JOIN branches b ON b.id = c.branch_id WHERE c.id = $1', [
       String(counterId ?? ''),
     ]);
     if (!c) throw new HttpError(404, 'Counter tidak ditemukan');
-    await cekTugas(me.id, c.id);
+    await ambilTugas(me, c);
     const token = randomToken();
     const client = await pool.connect();
     let replaced: string | null = null;
@@ -153,7 +157,6 @@ export async function tabletRoutes(app: FastifyInstance) {
     const me = await staffRow(s);
     const { counterId } = (req.body ?? {}) as { counterId?: string };
     const c = await counterForStaff(s, String(counterId ?? ''));
-    await cekTugas(me.id, c.id);
     await q('DELETE FROM tablet_pair_codes WHERE staff_id = $1 OR expires_at < now() - interval \'1 day\'', [me.id]);
     const code = Array.from(crypto.randomBytes(10), (b) => PAIR_ALPHABET[b % PAIR_ALPHABET.length]).join('');
     const expires = new Date(Date.now() + PAIR_TTL_MS);
@@ -181,9 +184,24 @@ export async function tabletRoutes(app: FastifyInstance) {
       [code],
     );
     if (!row) throw bad('QR sudah kedaluwarsa atau sudah dipakai — buat QR baru di aplikasi CS');
-    const me = await one('SELECT id, nama, active FROM staff WHERE id = $1', [row.staff_id]);
+    const me = await one('SELECT id, nama, role, active FROM staff WHERE id = $1', [row.staff_id]);
     if (!me?.active) throw new HttpError(401, 'Akun CS nonaktif');
     return pairTablet(me, row.counter_id, 'qr');
+  });
+
+  // CS picks its own counter in the console (replacing the Head Store's assignment); null releases it.
+  app.put('/api/staff/counter', async (req) => {
+    const s = staffOf(req);
+    if (s.role !== 'cs') throw new HttpError(403, 'Hanya akun CS yang memilih counter sendiri');
+    const me = await staffRow(s);
+    const { counterId } = (req.body ?? {}) as { counterId?: string | null };
+    if (counterId == null || counterId === '') {
+      const r = await one('DELETE FROM counter_tugas tg USING counters c WHERE tg.staff_id = $1 AND c.id = tg.counter_id RETURNING c.id, c.nama, tg.oleh', [me.id]);
+      if (r) await audit(null, `${me.nama} (CS)`, 'cs.tugas_lepas', { staffId: me.id, cs: me.nama, counterId: r.id, counter: r.nama, tugasSebelumnyaOleh: r.oleh });
+      return { ok: true };
+    }
+    const c = await counterForStaff(s, String(counterId));
+    return tugaskanCounter({ cs: me, counterId: c.id, branchId: s.branchId, oleh: `${me.nama} (CS)`, aksi: 'cs.tugas_counter' });
   });
 
   // Konsol: tablet milik akun ini. Bila sesi belum sesuai cabang tablet, server memberi sesi baru:

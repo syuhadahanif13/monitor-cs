@@ -497,3 +497,85 @@ export const dipegangLain = (t: any, sid: string) =>
     : null;
 
 export const phaseOpen = (step: string, phase: Phase) => (phase === 'awal' ? step === 'welcome' || step === 'cek' : step === 'validasi');
+
+/**
+ * Puts a CS at one counter of its branch (counter_tugas): by the Head Store, or by the CS itself, which then replaces
+ * the Head Store's assignment. One CS per counter and one counter per CS, like the tablets. Moving the CS releases its
+ * tablet at another counter, and another CS's tablet at this counter is released too (both back to the sign-in
+ * screen); refused while either counter is serving a transaction, so no customer is left mid-way.
+ */
+export async function tugaskanCounter(o: {
+  cs: { id: string; nama: string };
+  counterId: string;
+  branchId: string;
+  oleh: string;
+  aksi: 'hs.tugas_counter' | 'cs.tugas_counter';
+}) {
+  const { cs, oleh } = o;
+  const client = await pool.connect();
+  const lepasTablet: string[] = [];
+  let c: any;
+  let sebelumnya: { counterId: string; counter: string; oleh: string } | null = null;
+  let menggantikan: { staffId: string; nama: string; oleh: string } | null = null;
+  try {
+    await client.query('BEGIN');
+    c = (await client.query('SELECT id, nama, active_tx_id FROM counters WHERE id = $1 AND branch_id = $2 FOR UPDATE', [o.counterId, o.branchId])).rows[0];
+    if (!c) throw new HttpError(404, 'Counter tidak ditemukan di cabang ini');
+    const lama = (
+      await client.query('SELECT tg.counter_id, tg.oleh, c.nama FROM counter_tugas tg JOIN counters c ON c.id = tg.counter_id WHERE tg.staff_id = $1', [cs.id])
+    ).rows[0];
+    if (lama?.counter_id === c.id) {
+      await client.query('ROLLBACK');
+      return { ok: true, tabletDilepas: 0 };
+    }
+    sebelumnya = lama ? { counterId: lama.counter_id, counter: lama.nama, oleh: lama.oleh } : null;
+    const lain = (
+      await client.query('SELECT tg.staff_id, tg.oleh, st.nama FROM counter_tugas tg JOIN staff st ON st.id = tg.staff_id WHERE tg.counter_id = $1', [c.id])
+    ).rows[0];
+    menggantikan = lain ? { staffId: lain.staff_id, nama: lain.nama, oleh: lain.oleh } : null;
+
+    // Tablets in the way: this CS's tablet at another counter, another CS's tablet at this counter.
+    const tabs = (
+      await client.query(
+        `SELECT t.staff_id, t.counter_id, c.nama AS counter, c.active_tx_id, st.nama AS cs
+           FROM tablets t JOIN counters c ON c.id = t.counter_id JOIN staff st ON st.id = t.staff_id
+          WHERE (t.staff_id = $1 AND t.counter_id <> $2) OR (t.counter_id = $2 AND t.staff_id <> $1)`,
+        [cs.id, c.id],
+      )
+    ).rows;
+    for (const t of tabs) {
+      if (t.active_tx_id)
+        throw new HttpError(
+          409,
+          t.staff_id === cs.id
+            ? `${t.counter} (tablet ${t.cs}) masih melayani transaksi — selesaikan dulu sebelum memindahkan ${cs.nama}`
+            : `${t.counter} masih melayani transaksi ${t.cs} — selesaikan dulu sebelum menugaskan ${cs.nama}`,
+        );
+      lepasTablet.push(t.staff_id);
+    }
+    if (lepasTablet.length) await client.query('DELETE FROM tablets WHERE staff_id = ANY($1::uuid[])', [lepasTablet]);
+    await client.query('DELETE FROM counter_tugas WHERE staff_id = $1 OR counter_id = $2', [cs.id, c.id]);
+    await client.query('INSERT INTO counter_tugas (staff_id, counter_id, oleh) VALUES ($1,$2,$3)', [cs.id, c.id, oleh]);
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+  await audit(null, oleh, o.aksi, {
+    staffId: cs.id,
+    cs: cs.nama,
+    counterId: c.id,
+    counter: c.nama,
+    dariCounter: sebelumnya?.counter ?? null,
+    // whose assignment was replaced (e.g. the Head Store's, when the CS picks a counter itself)
+    tugasSebelumnyaOleh: sebelumnya?.oleh ?? null,
+    menggantikan: menggantikan?.nama ?? null,
+    menggantikanTugasOleh: menggantikan?.oleh ?? null,
+    tabletDilepas: lepasTablet,
+  });
+  // Edges signed in with these accounts follow their (now released) tablet.
+  for (const id of lepasTablet) reconnectEdges(id, 'penugasan counter diubah');
+  return { ok: true, tabletDilepas: lepasTablet.length };
+}

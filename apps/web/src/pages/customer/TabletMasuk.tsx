@@ -319,7 +319,7 @@ export default function TabletMasuk() {
               )}
               <div className="tm-list">
                 {counters.map((c) => (
-                  <button key={c.id} className="tm-counter" disabled={busy || (!!c.tugas && !c.tugas.untukSaya)} onClick={() => pilihCounter(c)}>
+                  <button key={c.id} className="tm-counter" disabled={busy} onClick={() => pilihCounter(c)}>
                     <span className="material-symbols-rounded" aria-hidden>
                       point_of_sale
                     </span>

@@ -173,6 +173,29 @@ export default function Console() {
     }
   }
 
+  // CS picks its own counter: it becomes the CS's assignment (replacing the Head Store's), and a tablet paired at
+  // another counter goes back to its sign-in screen.
+  async function pilihCounter(id: string) {
+    if (me?.staff.role !== 'cs') {
+      setCounterId(id);
+      return;
+    }
+    const tujuan = me.counters.find((c) => c.id === id)?.nama ?? 'counter ini';
+    const peringatan = [
+      myTablet?.tugas && myTablet.tugas.counterId !== id ? `Penugasan Anda di ${myTablet.tugas.counter} diganti.` : '',
+      myTablet?.tablet && myTablet.tablet.counterId !== id ? `Tablet pelanggan di ${myTablet.tablet.counter} dilepas; pasang tablet lagi di ${tujuan}.` : '',
+    ].filter(Boolean);
+    if (peringatan.length && !confirm(`Bertugas di ${tujuan}?\n\n${peringatan.join('\n')}`)) return;
+    try {
+      await api('/api/staff/counter', { method: 'PUT', body: { counterId: id } });
+      setCounterId(id);
+      showToast(`Anda bertugas di ${tujuan}`);
+      await load();
+    } catch (e: any) {
+      showToast(e.message);
+    }
+  }
+
   if (!me) return <TopBar />;
 
   return (
@@ -187,14 +210,16 @@ export default function Console() {
             <select
               className="where-counter"
               value={counterId ?? ''}
-              onChange={(e) => setCounterId(e.target.value)}
-              disabled={!!myTablet?.tablet || !!myTablet?.tugas}
+              onChange={(e) => pilihCounter(e.target.value)}
+              disabled={me.staff.role !== 'cs' && (!!myTablet?.tablet || !!myTablet?.tugas)}
               title={
-                myTablet?.tablet
-                  ? 'Mengikuti tablet pelanggan Anda. Pindahkan tablet untuk ganti counter.'
-                  : myTablet?.tugas
-                    ? `Head Store menugaskan Anda di ${myTablet.tugas.counter}.`
-                    : undefined
+                me.staff.role === 'cs'
+                  ? 'Pilih counter tempat Anda bertugas. Penugasan dari Head Store ikut berganti.'
+                  : myTablet?.tablet
+                    ? 'Mengikuti tablet pelanggan Anda. Pindahkan tablet untuk ganti counter.'
+                    : myTablet?.tugas
+                      ? `Head Store menugaskan Anda di ${myTablet.tugas.counter}.`
+                      : undefined
               }
             >
               {me.counters.map((c) => (
