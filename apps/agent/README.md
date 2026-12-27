@@ -16,7 +16,9 @@ Versi Linux dari tablet edge Android. Satu edge per counter:
   (README utama 5.4b). Butuh edge **1.2.0+**.
 - **Alat XRF TrueX** → server: tarik database hasil ukur alat lewat **ADB** (kabel USB atau
   Wi-Fi), buka (SQLCipher v3), kirim setiap pembacaan baru + fotonya ke
-  `POST /api/agent/xrf-readings`. Server hanya menerima data alat dari edge.
+  `POST /api/agent/xrf-readings`. Server hanya menerima data alat dari edge. Foto diambil dari
+  `iconPath` pembacaan (cadangan `sample_data/pic/#N.png`); foto yang belum ditulis alat dicoba lagi
+  selama 15 menit menurut jam edge, bukan jam alat (edge **1.7.6+**).
 - **Aplikasi Raja Emas Edge** (seperti aplikasi edge Android): jendela aplikasi di desktop Orange Pi
   dengan pratinjau kamera langsung, status server / standby / melayani, alat XRF, **Uji kamera**, dan
   **Pengaturan** (masuk dengan akun petugas, atau pasang dengan link / token; sumber tiap kamera, alat XRF).

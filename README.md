@@ -500,10 +500,17 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
 2. **Cara kerja tablet** (`apps/edge-android/.../xrf/`): klien ADB kecil (USB + TCP) → `STAT`
    `<TrueX>/basedata/sample.dat` tiap ±4 detik → bila berubah, `RECV` file itu → buka dengan
    SQLCipher v3 (kunci dari aplikasi TrueX) → pembacaan yang lebih baru dari yang terakhir dikirim
-   → tarik foto `<TrueX>/sample_data/pic/#N.png` → `POST /api/agent/xrf-readings` (header
+   → tarik foto kamera alat → `POST /api/agent/xrf-readings` (header
    `x-agent-token`, satu pembacaan + foto JPEG per kiriman). Folder TrueX default
    `/mnt/media_rw/extsd/TrueX` (bisa diubah). Pertama kali tersambung ke sebuah alat, hanya
    pembacaan 24 jam terakhir yang dikirim (bukan seluruh riwayat alat).
+   - **Foto titik uji.** Lokasinya dibaca dari kolom `iconPath` tabel `sample` (relatif ke folder
+     TrueX); bila kosong, `sample_data/pic/#N.png`. Alat menulis foto sesaat setelah hasil, jadi
+     hasil boleh terkirim lebih dulu tanpa foto: edge mencoba lagi tiap siklus selama **15 menit
+     dihitung dari jam edge** (bukan jam alat, yang sering selisih berjam-jam), dan server hanya
+     menambahkan foto ke pembacaan yang sudah ada. Foto yang tetap tidak ada setelah 15 menit
+     dicatat di log edge. Butuh edge Linux **1.7.6+** ([rilis `edge-v1.7.6`](https://github.com/syuhadahanif13/monitor-cs/releases/tag/edge-v1.7.6)) atau edge
+     Android versi terbaru; versi lama kehilangan foto bila jam alat terlambat.
 3. **Server** (`apps/server/src/xrfdevice.ts`): validasi, simpan ke **`xrf_device_readings`**
    dengan `counter_id` = counter pemilik token, `source_file = 'tablet-edge'`; pemetaan Au → `au`,
    seluruh unsur → `elements` `{Au:…, Ag:…}` (%), `timestamp` → `measured_at`, plus `best_match`,
