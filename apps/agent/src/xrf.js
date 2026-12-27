@@ -248,7 +248,11 @@ export class XrfPuller {
     // local copy of the analyzer's results DB, kept across restarts so only changed chunks are fetched again
     // (next to state.json: /var/lib/rajaemas-edge on the .deb, not /tmp which is often RAM)
     this.cacheDir = path.join(path.dirname(statePath), 'xrf');
-    /** Readings sent without their camera picture (the analyzer was still writing it): readingNo → reading. */
+    /**
+     * Readings sent without their camera picture (the analyzer was still writing it): readingNo → { r, sejak }.
+     * `sejak` is this edge's clock when the reading was sent, not the analyzer's timestamp: the analyzer's clock is often
+     * off by hours, which would drop the retry at once and lose the picture.
+     */
     this.tanpaFoto = new Map();
   }
 
@@ -382,6 +386,11 @@ export class XrfPuller {
     }
 
     const all = readDb(local, 0);
+    // a picture path the analyzer filled in after the reading was sent
+    for (const [no, t] of this.tanpaFoto) {
+      const baru = all.find((r) => r.readingNo === no);
+      if (baru?.iconPath && baru.iconPath !== t.r.iconPath) t.r = baru;
+    }
     const sn = all.at(-1)?.serialNumber ?? 'unknown';
     const state = this.loadState();
     const key = `xrf_last_${sn}`;
@@ -400,7 +409,7 @@ export class XrfPuller {
     for (const r of fresh) {
       const photo = await this.pullFoto(serial, base, r);
       await this.upload(r, photo);
-      if (!photo) this.tanpaFoto.set(r.readingNo, r);
+      if (!photo) this.tanpaFoto.set(r.readingNo, { r, sejak: Date.now() });
       state[key] = r.readingNo;
       this.saveState(state);
       this.status.sent++;
@@ -509,9 +518,10 @@ export class XrfPuller {
    * 15 minutes. The server keeps the reading it has and only adds the picture.
    */
   async ulangFoto(serial, base) {
-    for (const [no, r] of this.tanpaFoto) {
-      if (Date.now() - r.timestamp > 15 * 60_000) {
+    for (const [no, { r, sejak }] of this.tanpaFoto) {
+      if (Date.now() - sejak > 15 * 60_000) {
         this.tanpaFoto.delete(no);
+        this.log.warn(`[xrf] foto hasil #${no} tidak ada di alat setelah 15 menit — hasil tetap terkirim tanpa foto`);
         continue;
       }
       const photo = await this.pullFoto(serial, base, r);

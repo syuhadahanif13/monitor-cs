@@ -44,8 +44,12 @@ class XrfPuller(
     private var job: Job? = null
     private var status = XrfStatus()
     private var lastStat: Pair<Long, Long>? = null
-    /** Readings sent without their camera picture (the analyzer was still writing it): readingNo → reading. */
-    private val tanpaFoto = mutableMapOf<Int, JSONObject>()
+    /**
+     * Readings sent without their camera picture (the analyzer was still writing it): readingNo → (reading, since).
+     * `since` is this tablet's clock when the reading was sent, not the analyzer's timestamp: the analyzer's clock is
+     * often off by hours, which would drop the retry at once and lose the picture.
+     */
+    private val tanpaFoto = mutableMapOf<Int, Pair<JSONObject, Long>>()
 
     fun start(scope: CoroutineScope, cfg: EdgeConfig) {
         stop()
@@ -120,9 +124,10 @@ class XrfPuller(
                 // one, for up to 15 minutes. The server keeps the reading it has and only adds the picture.
                 val iter = tanpaFoto.entries.iterator()
                 while (iter.hasNext()) {
-                    val (no, r) = iter.next()
-                    if (System.currentTimeMillis() - r.optLong("timestamp") > 15 * 60_000L) { iter.remove(); continue }
-                    val photo = pullFoto(sync, base, no) ?: continue
+                    val (no, t) = iter.next()
+                    val (r, since) = t
+                    if (System.currentTimeMillis() - since > 15 * 60_000L) { iter.remove(); continue }
+                    val photo = pullFoto(sync, base, r) ?: continue
                     upload(cfg, r, photo)
                     iter.remove()
                 }
@@ -133,6 +138,11 @@ class XrfPuller(
                 val local = File(ctx.cacheDir, "truex_sample.dat")
                 sync.pull(dbPath, local)
                 val all = TruexDb.readings(local, 0)
+                // a picture path the analyzer filled in after the reading was sent
+                for ((no, t) in tanpaFoto.entries.toList()) {
+                    val baru = all.firstOrNull { it.optInt("readingNo") == no } ?: continue
+                    if (baru.optString("iconPath").isNotEmpty()) tanpaFoto[no] = baru to t.second
+                }
                 val serial = all.lastOrNull()?.optString("serialNumber").orEmpty()
                 var last = prefs.getInt("last_$serial", -1)
                 val maxNo = all.maxOfOrNull { it.optInt("readingNo") } ?: 0
@@ -147,9 +157,9 @@ class XrfPuller(
                 var sent = status.sent
                 for (r in fresh) {
                     val no = r.optInt("readingNo")
-                    val photo = pullFoto(sync, base, no)
+                    val photo = pullFoto(sync, base, r)
                     upload(cfg, r, photo)
-                    if (photo == null) tanpaFoto[no] = r
+                    if (photo == null) tanpaFoto[no] = r to System.currentTimeMillis()
                     prefs.edit().putInt("last_$serial", no).apply()
                     sent++
                     set(XrfStatus(ok = true, state = "Terhubung", serial = serial, lastReading = no, sent = sent))
@@ -161,11 +171,15 @@ class XrfPuller(
         }
     }
 
-    /** The camera picture of one reading (pic/#N.png) as base64 JPEG, or null when the analyzer has none (yet). */
-    private fun pullFoto(sync: AdbConnection.Sync, base: String, no: Int): String? = runCatching {
+    /**
+     * The camera picture of one reading as base64 JPEG, or null when the analyzer has none (yet). The path comes from
+     * the reading's iconPath (relative to the TrueX folder), else the usual sample_data/pic/#N.png.
+     */
+    private fun pullFoto(sync: AdbConnection.Sync, base: String, r: JSONObject): String? = runCatching {
         val f = File(ctx.cacheDir, "truex_pic.png")
         f.delete()
-        sync.pull("$base/sample_data/pic/#$no.png", f)
+        val rel = r.optString("iconPath").ifEmpty { "sample_data/pic/#${r.optInt("readingNo")}.png" }
+        sync.pull(if (rel.startsWith("/")) rel else "$base/${rel.removePrefix("./").trimStart('/')}", f)
         toJpeg(f)
     }.getOrNull()
 
@@ -178,7 +192,7 @@ class XrfPuller(
     }
 
     private fun upload(cfg: EdgeConfig, reading: JSONObject, photo: String?) {
-        val body = JSONObject().put("reading", reading)
+        val body = JSONObject().put("reading", JSONObject(reading.toString()).apply { remove("iconPath") })
         if (photo != null) body.put("photo", photo)
         val req = Request.Builder()
             .url(cfg.serverUrl.trimEnd('/') + "/api/agent/xrf-readings")

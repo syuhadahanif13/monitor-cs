@@ -32,10 +32,11 @@ object TruexDb {
             val cols = mutableSetOf<String>()
             db.rawQuery("PRAGMA table_info(sample)", arrayOf<String>()).use { c -> while (c.moveToNext()) cols += c.getString(1) }
             val meta = META.filter { it in cols }
+            val icon = "iconPath" in cols
             if ("readingNo" !in cols || "elemContent" !in cols) return emptyList()
             val out = mutableListOf<JSONObject>()
             db.rawQuery(
-                "SELECT ${meta.joinToString(",")}, elemContent FROM sample WHERE readingNo > ? ORDER BY readingNo",
+                "SELECT ${meta.joinToString(",")}, elemContent${if (icon) ", iconPath" else ""} FROM sample WHERE readingNo > ? ORDER BY readingNo",
                 arrayOf(afterReadingNo.toString()),
             ).use { c ->
                 while (c.moveToNext()) {
@@ -64,6 +65,8 @@ object TruexDb {
                         }
                     }.onFailure { rec.put("_parse_error", it.message) }
                     rec.put("elements", els)
+                    // where the analyzer saved this reading's picture, relative to the TrueX folder (taken off before upload)
+                    if (icon && !c.isNull(meta.size + 1)) rec.put("iconPath", c.getString(meta.size + 1))
                     out += rec
                 }
             }
