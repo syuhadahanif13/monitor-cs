@@ -1,8 +1,9 @@
 import fs from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { AwsClient } from 'aws4fetch';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import sharp from 'sharp';
 import { env } from './env.ts';
 
@@ -124,8 +125,89 @@ export async function readStored(rel: string): Promise<Buffer> {
 
 export const fileUrl = (rel: string | null | undefined) => (rel ? `/files/${rel}` : null);
 
+/** Present in STORAGE_DIR on this pod (no S3, waiting for its upload, or from before S3)? */
+const adaLokal = (rel: string) =>
+  fs.access(abs(rel)).then(
+    () => true,
+    () => false,
+  );
+
+/**
+ * Presigned S3 GET, valid ttlSec seconds. The signing time is rounded down to a window of ttlSec/2, so the same file
+ * gets the same URL for a while and the browser can cache the image instead of fetching it again on every page;
+ * the URL still stays valid at least ttlSec/2 after it was handed out.
+ */
+async function presignS3(rel: string, ttlSec: number): Promise<string> {
+  const jendela = Math.max(1, Math.floor(ttlSec / 2)) * 1000;
+  const datetime = new Date(Math.floor(Date.now() / jendela) * jendela).toISOString().replace(/[:-]|\.\d{3}/g, '');
+  const url = new URL(`${env.s3!.endpoint}/${env.s3!.bucket}/${rel}`);
+  url.searchParams.set('X-Amz-Expires', String(ttlSec));
+  const signed = await s3!.sign(url.toString(), { method: 'GET', aws: { signQuery: true, datetime } });
+  return signed.url;
+}
+
+const tandaLokal = (rel: string, exp: number) => crypto.createHmac('sha256', env.secret).update(`berkas\n${rel}\n${exp}`).digest('base64url');
+
+/**
+ * A short-lived link to a stored file that works without the login header (an <img src>, a new tab), handed out
+ * only after the route has checked who may see the file. With S3 it is a presigned bucket URL, so the bytes go
+ * from the bucket to the browser without passing through (and being buffered in) this pod. A file that only
+ * exists in STORAGE_DIR gets a signed /api/berkas link to this server instead, streamed from disk.
+ */
+export async function signedFileUrl(rel: string, ttlSec: number): Promise<string> {
+  if (s3 && !(await adaLokal(rel))) return presignS3(rel, ttlSec);
+  const exp = Math.floor(Date.now() / 1000) + ttlSec;
+  return `/api/berkas/${rel}?e=${exp}&t=${tandaLokal(rel, exp)}`;
+}
+
+/** Validity of links to private files (KTP, raw photos, tablet photos) after the access check, in seconds. */
+export const PRIBADI_TTL = 120;
+
+/**
+ * Answers a guarded file route once access is checked (and audited): ?url=1 gets JSON { url, expiresIn } for an
+ * <img src> or a new tab; otherwise a redirect to the same short-lived link. Either way the file is not read
+ * through this pod.
+ */
+export async function kirimFilePribadi(req: FastifyRequest, reply: FastifyReply, rel: string) {
+  const url = await signedFileUrl(rel, PRIBADI_TTL);
+  reply.header('cache-control', 'private, no-store');
+  if ((req.query as { url?: string }).url === '1') return { url, expiresIn: PRIBADI_TTL };
+  return reply.code(302).header('location', url).send();
+}
+
+/** Streams a file in STORAGE_DIR (no full read into memory); null when it is not there. */
+async function kirimLokal(reply: FastifyReply, rel: string, cache: string) {
+  if (!(await adaLokal(rel))) return null;
+  return reply.type(typeOf(rel)).header('cache-control', cache).send(createReadStream(abs(rel)));
+}
+
+/** Validity of the presigned URL behind GET /files/<rel> (evidence photos, proofs, signatures), in seconds. */
+const FILE_TTL = 10 * 60;
+
 /** GET /files/<rel>. ID cards and stamped letters have their own guarded routes. */
 export async function fileRoutes(app: FastifyInstance) {
+  // Signed links from signedFileUrl() for files kept on this server's disk (KTP and other private photos included):
+  // the route that made the link already checked access, the signature and expiry are checked here.
+  app.get('/api/berkas/*', async (req, reply) => {
+    const rel = (req.params as { '*': string })['*'];
+    const { e, t } = req.query as { e?: string; t?: string };
+    const exp = Number(e);
+    const ok =
+      REL.test(rel) &&
+      Number.isInteger(exp) &&
+      exp >= Date.now() / 1000 &&
+      typeof t === 'string' &&
+      t.length === 43 &&
+      crypto.timingSafeEqual(Buffer.from(t), Buffer.from(tandaLokal(rel, exp)));
+    if (!ok) return reply.code(403).send({ error: 'Tautan file tidak sah atau sudah kedaluwarsa' });
+    const lokal = await kirimLokal(reply, rel, 'private, no-store');
+    if (lokal) return lokal;
+    try {
+      return reply.type(typeOf(rel)).header('cache-control', 'private, no-store').send(await readStored(rel));
+    } catch {
+      return reply.code(404).send({ error: 'Not found' });
+    }
+  });
   app.get('/files/*', async (req, reply) => {
     const rel = (req.params as { '*': string })['*'];
     const brand = BRAND.exec(rel);
@@ -144,9 +226,17 @@ export async function fileRoutes(app: FastifyInstance) {
     }
     if (!REL.test(rel) || /^(ktp|meterai|mentah|tablet)\//.test(rel)) return reply.code(404).send({ error: 'Not found' });
     try {
-      const buf = await readStored(rel);
       // Names are unique and files never change.
-      return reply.type(typeOf(rel)).header('cache-control', 'private, max-age=86400, immutable').send(buf);
+      const lokal = await kirimLokal(reply, rel, 'private, max-age=86400, immutable');
+      if (lokal) return lokal;
+      if (s3) {
+        // From the bucket straight to the browser: a short presigned URL instead of reading the file through this pod.
+        // The redirect itself is cached a little shorter than the URL's guaranteed remaining validity.
+        const url = await presignS3(rel, FILE_TTL);
+        return reply.code(302).header('location', url).header('cache-control', `private, max-age=${Math.floor(FILE_TTL / 2) - 30}`).send();
+      }
+      const err = Object.assign(new Error('not found'), { code: 'ENOENT' });
+      throw err;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return reply.code(404).send({ error: 'Not found' });
       req.log.error({ err }, 'file tidak terbaca');

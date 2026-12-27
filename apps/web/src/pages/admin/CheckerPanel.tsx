@@ -29,6 +29,7 @@ import {
 } from '@rajaemas/shared';
 import { api, fmtDate } from '../../api';
 import { SuratMutasiIsi, type MutasiDoc } from '../customer/SuratMutasi';
+import { pollSaatTerlihat } from '../../poll';
 
 const tgl = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short' });
 const jam = (iso: string) => new Date(iso).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
@@ -73,8 +74,7 @@ export function CheckerDashboard({ toast, keMutasi }: { toast: (m: string) => vo
   useEffect(() => {
     const load = () => api<Dash>(`/api/checker/dashboard?hari=${hari}`).then(setD, (e) => toast(e.message));
     load();
-    const t = setInterval(load, 20_000); // the queue moves with the counters
-    return () => clearInterval(t);
+    return pollSaatTerlihat(load, 20_000); // the queue moves with the counters
   }, [hari]);
   if (!d) return <div className="card"><div className="body muted">Memuat…</div></div>;
   const pos = (k: PosisiEmas) => d.posisi.find((p) => p.posisi === k);
@@ -322,7 +322,10 @@ const sumberBerat: Record<string, string> = { rs232: 'kabel timbangan', kamera: 
 const acuanTeks = (p: PhaseData) => {
   const a = p.acuan;
   if (!a || a.sumber === 'rata') return p.xrf.length ? (p.xrf.some((x) => x.setelahBongkar) ? 'rata-rata XRF 2' : 'rata-rata XRF') : null;
-  if (a.sumber === 'xrf') return `titik XRF ${p.xrf.find((x) => x.id === a.id)?.pointNo ?? ''}`.trim();
+  if (a.sumber === 'xrf') {
+    const x = p.xrf.find((t) => t.id === a.id);
+    return `titik XRF${x?.setelahBongkar ? ' 2' : ''} ${x?.pointNo ?? ''}`.trim();
+  }
   if (a.sumber === 'ketik') return `diketik petugas${a.alasan ? ` (${a.alasan})` : ''}`;
   return 'timbangan air';
 };
@@ -430,7 +433,7 @@ function DetailItem({ tx, it, lacak }: { tx: DTx; it: DItem; lacak: () => void }
   const foto = [
     p.foto && { url: p.foto, ket: 'Foto barang' },
     p.beratFoto && { url: p.beratFoto, ket: 'Layar timbangan' },
-    ...p.xrf.filter((x) => x.fotoUrl).map((x) => ({ url: x.fotoUrl!, ket: `XRF titik ${x.pointNo}` })),
+    ...p.xrf.filter((x) => x.fotoUrl).map((x) => ({ url: x.fotoUrl!, ket: `XRF${x.setelahBongkar ? ' 2' : ''} titik ${x.pointNo}` })),
   ].filter(Boolean) as { url: string; ket: string }[];
   return (
     <section className="chk-item">
@@ -500,9 +503,9 @@ function DetailItem({ tx, it, lacak }: { tx: DTx; it: DItem; lacak: () => void }
           <span className="muted">
             XRF ({p.xrf.length} titik, rata-rata{p.xrf.some((x) => x.setelahBongkar) ? ' XRF 2' : ''} {persen(kadar(p))}):
           </span>{' '}
-          {p.xrf.map((x) => (
+          {p.xrf.map((x, i) => (
             <span key={x.id} className="chk-titik">
-              #{x.pointNo} {persen(x.au)}
+              {x.setelahBongkar && !p.xrf[i - 1]?.setelahBongkar && <b>XRF 2: </b>}#{x.pointNo} {persen(x.au)}
               {x.pdfUrl && (
                 <a href={x.pdfUrl} target="_blank" rel="noreferrer" title="PDF TrueX">
                   {' '}

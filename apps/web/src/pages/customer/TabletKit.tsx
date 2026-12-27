@@ -282,7 +282,7 @@ export function TahapanPemeriksaan({
             <AirReveal cek={tx.jenis === 'cek'} item={item} phase={phase} live={live.airLive} feed={live.frames.air ? live.feed : undefined} running={airJalan} since={live.airRun?.startedAt} />
           )}
           {aktif === 'bongkar' && <TanyaBongkar tx={tx} item={item} siap={xrfSelesai} onJawab={onBongkar} />}
-          {(aktif === 'xrf' || aktif === 'xrf2') && <XrfReveal cek={tx.jenis === 'cek'} item={item} phase={phase} processing={!!proc && proc.itemId === item.id} since={proc?.itemId === item.id ? proc.startedAt : undefined} />}
+          {(aktif === 'xrf' || aktif === 'xrf2') && <XrfReveal cek={tx.jenis === 'cek'} item={item} phase={phase} tahap={aktif === 'xrf2' ? 2 : 1} processing={!!proc && proc.itemId === item.id} since={proc?.itemId === item.id ? proc.startedAt : undefined} />}
         </div>
       </section>
     </div>

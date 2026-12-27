@@ -3,7 +3,6 @@
 // and leaves an empty box for the e-meterai directly left of the signature.
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import PDFDocument from 'pdfkit';
 import { gram, persen } from '@rajaemas/shared';
 import type { kepemilikanContent } from './documents.ts';
 
@@ -42,6 +41,8 @@ export async function suratKepemilikanPdf(
   /** The officer's signature from the nota ("Disaksikan petugas"); without it the officer's slot stays empty. */
   saksi?: { ttd: Buffer; nama: string | null } | null,
 ): Promise<{ pdf: Buffer; box: MeteraiBox }> {
+  // Lazy: pdfkit loads on the first letter, not at startup.
+  const { default: PDFDocument } = await import('pdfkit');
   const doc = new PDFDocument({
     size: 'A4',
     margins: { top: M, left: M, right: M, bottom: M },

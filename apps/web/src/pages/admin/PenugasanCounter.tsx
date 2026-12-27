@@ -7,6 +7,7 @@ import { api, getToken } from '../../api';
 import { TopBar, namaCabang, useJudul, useToast } from '../../components/ui';
 import BranchSwitch from '../../components/BranchSwitch';
 import AdminLinks from './AdminLinks';
+import { pollSaatTerlihat } from '../../poll';
 
 interface CounterRow {
   id: string;
@@ -46,8 +47,7 @@ export default function PenugasanCounter() {
     }
     api('/api/me').then(setMe, () => nav('/admin/login?next=/headstore/counter'));
     load();
-    const t = setInterval(load, 20_000); // tablets are paired and released while the page is open
-    return () => clearInterval(t);
+    return pollSaatTerlihat(load, 20_000); // tablets are paired and released while the page is open
   }, []);
 
   async function ubah(c: CounterRow, staffId: string) {

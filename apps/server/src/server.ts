@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import Fastify from 'fastify';
+import Fastify, { LogController } from 'fastify';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
@@ -22,7 +22,16 @@ import { startCustomerVerifiedPublisher } from './customerverified.ts';
 import { startBackplane } from './backplane.ts';
 import { isLeader, onLeadership, startLeaderElection, withSchemaLock } from './leader.ts';
 
-const app = Fastify({ logger: { level: 'info' }, bodyLimit: 2 * 1024 * 1024 });
+// Logging: Fastify's own request logging printed two info lines per request (incoming + completed), which in
+// production was most of the log volume. Now one compact line per request from the onResponse hook below, and in
+// production only from LOG_LEVEL (default warn): errors (5xx) and slow requests. LOG_LEVEL=info shows every request.
+const app = Fastify({ logger: { level: env.logLevel }, logController: new LogController({ disableRequestLogging: true }), bodyLimit: 2 * 1024 * 1024 });
+app.addHook('onResponse', async (req, reply) => {
+  const ms = Math.round(reply.elapsedTime);
+  const lvl = reply.statusCode >= 500 ? 'error' : ms >= 3000 ? 'warn' : 'info';
+  // Path only: query strings can carry tokens (/ws?token=, signed file links).
+  req.log[lvl](`${req.method} ${req.url.split('?')[0]} ${reply.statusCode} ${ms}ms`);
+});
 
 // The database may still be starting (docker compose) or briefly unreachable: retry for ~2 minutes
 // with a clear message instead of crashing on the first attempt.
@@ -160,7 +169,7 @@ if (hasWeb) {
       return reply.code(404).send({ error: { code: 'not_found', message: 'Endpoint tidak ada — lihat /api/crm/v1/openapi.yaml' } });
     // Public document links end in "<id>.<signature>": the dot is not a file extension, so these pages
     // always get the app (otherwise nota/laporan/dokumen links shared on WhatsApp would 404).
-    const page = /^\/(nota|hasil|laporan|dokumen|tablet|tampilan)\//.test(p);
+    const page = /^\/(nota|hasil|laporan|dokumen|berkas|tablet|tampilan)\//.test(p);
     // A missing file is never cached: during a rolling deploy a new page can ask an old instance for a new chunk,
     // and a cached 404 (Cloudflare gives responses without cache-control 4 hours) would keep the app blank afterwards.
     if (/^\/(api|ws|files)(\/|$)/.test(p) || (path.extname(p) && !page)) return reply.code(404).header('cache-control', 'no-store').send({ error: 'Not found' });

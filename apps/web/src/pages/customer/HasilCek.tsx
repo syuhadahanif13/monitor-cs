@@ -14,8 +14,9 @@ interface Data {
 }
 
 /** Public result of a Cek Emas (link in the WhatsApp message): weight and kadar of every item, no price. */
-export default function HasilCek() {
-  const { slug = '' } = useParams();
+export default function HasilCek({ slug: slugProp }: { slug?: string }) {
+  const params = useParams();
+  const slug = slugProp ?? params.slug ?? '';
   const [d, setD] = useState<Data | null>(null);
   const [err, setErr] = useState('');
   useEffect(() => {
@@ -99,7 +100,7 @@ export default function HasilCek() {
           );
         })}
         <div className="row" style={{ marginTop: 24, alignItems: 'center', borderTop: '1px solid var(--line)', paddingTop: 16 }}>
-          <Qr value={location.href.split('?')[0]} size={90} />
+          <Qr value={`${location.origin}/hasil/${slug}`} size={90} />
           <p className="muted grow" style={{ fontSize: 12 }}>
             Pindai QR untuk memeriksa keaslian hasil ini. Dokumen ini berisi hasil pemeriksaan berat dan kadar, bukan nota atau penawaran harga.
           </p>

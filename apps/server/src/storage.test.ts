@@ -14,8 +14,11 @@ const fake = http.createServer(async (req, res) => {
   const parts: Buffer[] = [];
   for await (const c of req) parts.push(c as Buffer);
   if (mati) return void res.writeHead(403).end('<Error><Code>AccessDenied</Code></Error>');
-  if (!/^AWS4-HMAC-SHA256 Credential=kunci-uji\/\d{8}\/us-east-1\/s3\//.test(req.headers.authorization ?? '')) return void res.writeHead(403).end();
-  const k = req.url!;
+  // Signed in the header (the server's own requests) or in the query (presigned GET handed to the browser).
+  const u = new URL(req.url!, 'http://s3');
+  const kredensial = /^AWS4-HMAC-SHA256 Credential=([^,]+)/.exec(req.headers.authorization ?? '')?.[1] ?? (u.searchParams.get('X-Amz-Signature') ? u.searchParams.get('X-Amz-Credential') : null);
+  if (!/^kunci-uji\/\d{8}\/us-east-1\/s3\//.test(kredensial ?? '')) return void res.writeHead(403).end();
+  const k = u.pathname;
   if (req.method === 'PUT') {
     isi.set(k, { buf: Buffer.concat(parts), type: String(req.headers['content-type']) });
     return void res.writeHead(200).end();
@@ -55,10 +58,18 @@ test('foto masuk bucket, lebih kecil, dan terbaca lewat /files', async () => {
   const m = await sharp(o.buf).metadata();
   assert.deepEqual([m.width, m.height], [1280, 853]);
   await assert.rejects(fs.access(path.join(dir, rel)));
+  // Not read through the server: a redirect to a short presigned URL, the browser fetches it from the bucket.
   const r = await app.inject(`/files/${rel}`);
-  assert.equal(r.statusCode, 200);
-  assert.equal(r.headers['content-type'], 'image/jpeg');
-  assert.deepEqual(r.rawPayload, o.buf);
+  assert.equal(r.statusCode, 302);
+  const lokasi = new URL(String(r.headers.location));
+  assert.equal(lokasi.pathname, `/ember/${rel}`);
+  assert.equal(lokasi.searchParams.get('X-Amz-Expires'), '600');
+  assert.ok(lokasi.searchParams.get('X-Amz-Signature'));
+  assert.equal((await app.inject(`/files/${rel}`)).headers.location, r.headers.location, 'same URL within the window: the browser can cache it');
+  const dariBucket = await fetch(lokasi);
+  assert.equal(dariBucket.status, 200);
+  assert.equal(dariBucket.headers.get('content-type'), 'image/jpeg');
+  assert.deepEqual(Buffer.from(await dariBucket.arrayBuffer()), o.buf);
 });
 
 test('KTP PNG menjadi JPG 2000 px; tanda tangan, PDF, bahan latih dan gambar rusak tidak diubah', async () => {
@@ -81,8 +92,15 @@ test('KTP, surat bermeterai dan path aneh tidak terbuka lewat /files', async () 
   const ktp = await saveFile('ktp', Buffer.from('x'));
   const pdf = await saveFile('meterai', Buffer.from('x'), 'pdf');
   const ok = await saveFile('air', Buffer.from('x'));
-  for (const u of [ktp, pdf, '/' + ktp, ktp.replace('ktp', '%6btp'), ktp.replace('ktp', '%256btp'), ktp.replace('ktp', 'KTP'), ok.replace('air/', 'air/../ktp/'), 'air/%2e%2e/' + ktp, '..%2f..%2fetc%2fpasswd', 'air/2026-01-01/tidak-ada.jpg'])
+  for (const u of [ktp, pdf, '/' + ktp, ktp.replace('ktp', '%6btp'), ktp.replace('ktp', '%256btp'), ktp.replace('ktp', 'KTP'), ok.replace('air/', 'air/../ktp/'), 'air/%2e%2e/' + ktp, '..%2f..%2fetc%2fpasswd'])
     assert.equal((await app.inject(`/files/${u}`)).statusCode, 404, u);
+  // A file the bucket does not have: the presigned URL answers 404 itself.
+  const tidakAda = await app.inject('/files/air/2026-01-01/tidak-ada.jpg');
+  assert.equal(tidakAda.statusCode, 302);
+  assert.equal((await fetch(String(tidakAda.headers.location))).status, 404);
+  // Private files only through a link signed after the access check.
+  assert.equal((await app.inject(`/api/berkas/${ktp}`)).statusCode, 403);
+  assert.equal((await app.inject(`/api/berkas/${ktp}?e=9999999999&t=${'A'.repeat(43)}`)).statusCode, 403);
 });
 
 test('S3 putus: foto tetap tersimpan di server, lalu diunggah; file lama ikut pindah', async () => {
@@ -95,7 +113,9 @@ test('S3 putus: foto tetap tersimpan di server, lalu diunggah; file lama ikut pi
   const rel = await saveFile('air', Buffer.from('saat putus'));
   assert.equal(isi.has(`/ember/${rel}`), false);
   assert.equal((await readStored(rel)).toString(), 'saat putus');
-  assert.equal((await app.inject(`/files/${jauh}`)).statusCode, 502);
+  // The local copy is served from this server's disk; a file only in the (unreachable) bucket is the bucket's error.
+  assert.equal((await app.inject(`/files/${rel}`)).body, 'saat putus');
+  assert.equal((await fetch(String((await app.inject(`/files/${jauh}`)).headers.location))).status, 403);
   assert.equal((await unggahTertunda()).unggah, 0);
   mati = false;
   assert.deepEqual(await unggahTertunda(), { unggah: 2, gagal: 0 });

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { XRF_POINTS, tahapXrf, itemSelesai, kadarAcuan, karat, karatAcuan, persen, rupiah, type Item, type Phase, type TimelineEntry } from '@rajaemas/shared';
+import { XRF_POINTS, XRF_SETELAH_BONGKAR, xrfSebelumBongkar, xrfSetelahBongkar, tahapXrf, itemSelesai, kadarAcuan, karat, karatAcuan, persen, rupiah, type Item, type Phase, type TimelineEntry } from '@rajaemas/shared';
 import { fmtTime, type FrameFeed } from '../api';
 import { SedangDiperiksa, UjiProgress } from './ui';
 
@@ -10,9 +10,10 @@ export const ELEMENT_COLORS: Record<string, string> = { Au: '#D4AF37', Ag: '#a9b
  * Customer view of the XRF test. The customer sees the machine at work and how many points are done; once CS settled
  * the result, every shot's reading and their average, then the final result (the average, or the one CS chose).
  */
-export function XrfReveal({ item, phase, processing, since, cek }: { item: Item | null; phase: Phase; processing: boolean; /** when CS pressed Mulai uji XRF */ since?: string; cek?: boolean }) {
-  const points = item?.[phase].xrf ?? [];
-  const need = XRF_POINTS[phase];
+export function XrfReveal({ item, phase, processing, since, cek, tahap = 1 }: { item: Item | null; phase: Phase; processing: boolean; /** when CS pressed Mulai uji XRF */ since?: string; cek?: boolean; /** jewellery: XRF 2 (after taking the piece apart) counts its own shots from 1 */ tahap?: 1 | 2 }) {
+  // Each stage counts its own shots: XRF 2 starts again at point 1 (not 6), with its own average.
+  const points = item ? (tahap === 2 ? xrfSetelahBongkar(item[phase]) : xrfSebelumBongkar(item[phase])) : [];
+  const need = tahap === 2 ? XRF_SETELAH_BONGKAR : XRF_POINTS[phase];
   // Count new points up one by one so the result feels like it comes off the machine.
   const [shown, setShown] = useState(points.length);
   const itemRef = useRef(item?.id);
@@ -51,7 +52,7 @@ export function XrfReveal({ item, phase, processing, since, cek }: { item: Item 
       {processing ? (
         <UjiProgress
           tema="xrf"
-          judul={`Uji XRF titik ${points.length + 1}`}
+          judul={`Uji XRF${tahap === 2 ? ' 2' : ''} titik ${points.length + 1}`}
           since={since}
           durasi={25}
           tahap={['Menyiapkan sinar-X', 'Menembak titik uji', 'Membaca spektrum logam', 'Menghitung kadar']}

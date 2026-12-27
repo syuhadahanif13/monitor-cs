@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import AdminLinks from './AdminLinks';
 import { GOOGLE_REVIEW_LABEL, JENIS_TX_LABEL, STATUS_LABEL, STATUS_MANUAL, hasNota, persen, rupiah, stepLabel, teksPembatalan, type GoogleReview, type TxJenis, type TxStatus } from '@rajaemas/shared';
-import { api, getToken } from '../../api';
+import { api, getToken, tautanFile } from '../../api';
 import BranchSwitch from '../../components/BranchSwitch';
 import { FotoBesar, TopBar } from '../../components/ui';
 import { fotoBukti } from '../../components/deviceCam';
@@ -23,6 +23,8 @@ interface Row {
   staff: string;
   notaUrl: string;
   hasilUrl: string | null;
+  /** All documents of the transaction in one page (/berkas/…); null while it has no nota or result yet. */
+  berkasUrl: string | null;
   jenis: TxJenis;
   batal_kode: string | null;
   batal_alasan: string | null;
@@ -211,16 +213,16 @@ interface FotoMentah {
   url: string;
 }
 
-/** Raw device-camera photos of a transaction: private, so opened with the login (fetch → blob). */
+/** Raw device-camera photos of a transaction: private, opened through a short-lived link given after the access check. */
 function FotoAsli({ txId, n, cls = 'btn ghost sm' }: { txId: string; n: number; cls?: string }) {
   const [list, setList] = useState<FotoMentah[] | null>(null);
   const [err, setErr] = useState('');
   const buka = async (f: FotoMentah) => {
     const w = window.open('', '_blank');
     try {
-      const r = await fetch(f.url, { headers: { authorization: `Bearer ${getToken()}` } });
-      if (!r.ok) throw new Error('Foto tidak bisa dibuka');
-      const url = URL.createObjectURL(await r.blob());
+      const url = await tautanFile(f.url).catch(() => {
+        throw new Error('Foto tidak bisa dibuka');
+      });
       if (w) w.location.href = url;
       else window.location.href = url;
     } catch (e: any) {
@@ -246,15 +248,15 @@ function FotoAsli({ txId, n, cls = 'btn ghost sm' }: { txId: string; n: number; 
   );
 }
 
-/** The ID photo kept with the transaction: private, so opened with the login (fetch → blob). */
+/** The ID photo kept with the transaction: private, opened through a short-lived link given after the access check. */
 function LihatKtp({ txId, cls = 'btn ghost sm' }: { txId: string; cls?: string }) {
   const [err, setErr] = useState('');
   const buka = async () => {
     const w = window.open('', '_blank');
     try {
-      const r = await fetch(`/api/tx/${txId}/ktp`, { headers: { authorization: `Bearer ${getToken()}` } });
-      if (!r.ok) throw new Error('Foto identitas tidak bisa dibuka');
-      const url = URL.createObjectURL(await r.blob());
+      const url = await tautanFile(`/api/tx/${txId}/ktp`).catch(() => {
+        throw new Error('Foto identitas tidak bisa dibuka');
+      });
       if (w) w.location.href = url;
       else window.location.href = url;
     } catch (e: any) {
@@ -276,20 +278,18 @@ interface FotoTabletRow {
   url: string;
 }
 
-/** Front-camera photos from the customer tablet, one per step (admin only; private, fetched with the login). */
+/** Front-camera photos from the customer tablet, one per step (admin only; private, short-lived links after the access check). */
 function FotoTablet({ txId, n, jenis, cls = 'btn ghost sm' }: { txId: string; n: number; jenis: TxJenis; cls?: string }) {
   const [list, setList] = useState<(FotoTabletRow & { blob?: string })[] | null>(null);
   const [besar, setBesar] = useState<string | null>(null);
   const tutupBesar = useCallback(() => setBesar(null), []);
   const [err, setErr] = useState('');
-  useEffect(() => () => list?.forEach((f) => f.blob && URL.revokeObjectURL(f.blob)), [list]);
   const muat = async () => {
     try {
       const rows = await api<FotoTabletRow[]>(`/api/tx/${txId}/foto-tablet`);
       const isi = await Promise.all(
         rows.map(async (f) => {
-          const r = await fetch(f.url, { headers: { authorization: `Bearer ${getToken()}` } });
-          return { ...f, blob: r.ok ? URL.createObjectURL(await r.blob()) : undefined };
+          return { ...f, blob: await tautanFile(f.url).catch(() => undefined) };
         }),
       );
       setList(isi);
@@ -574,6 +574,14 @@ export default function Riwayat() {
                     <td data-label="Dokumen">
                       <div className="rw-dok">
                         <LihatMenu r={r} admin={role === 'admin' || role === 'superadmin'} />
+                        {r.berkasUrl && (
+                          <a className="btn ghost sm rw-berdampingan" href={`${r.berkasUrl}?tampil=berdampingan`} target="_blank" rel="noreferrer" title="Nota, laporan XRF, dan surat berdampingan dalam satu layar">
+                            <span className="ms" aria-hidden>
+                              view_column
+                            </span>
+                            Semua dokumen
+                          </a>
+                        )}
                         {counter && (r.status === 'lunas' || r.status === 'dicek' || (r.jenis === 'beli' && r.status === 'dibayar')) && !r.invalid_at && (
                           <KirimWa r={r} bebas={role === 'admin' || role === 'superadmin'} />
                         )}
@@ -761,6 +769,11 @@ function LihatMenu({ r, admin }: { r: Row; admin: boolean }) {
       r.hasilUrl && (
         <a key="hasil" className={L} href={r.hasilUrl} target="_blank" rel="noreferrer">
           Hasil cek
+        </a>
+      ),
+      r.berkasUrl && (
+        <a key="berkas" className={L} href={r.berkasUrl} target="_blank" rel="noreferrer" title="Semua dokumen dalam satu file, satu dokumen per halaman">
+          Semua dokumen (satu file)
         </a>
       ),
       r.ada_ktp && <LihatKtp key="ktp" txId={r.id} cls={L} />,

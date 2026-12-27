@@ -1208,10 +1208,14 @@ File `apps/server/.env` (tidak ikut git). Contoh di `apps/server/.env.example`.
 |---|---|---|
 | `PORT` | – | Port API (default `8787`) |
 | `DATABASE_URL` | ✓ | Connection string PostgreSQL; untuk Layerbase pakai `sslmode=verify-full` |
+| `DB_POOL_MAX` | `4` | Koneksi Postgres maksimal **per proses**. Total = `DB_POOL_MAX` × `CLUSTER_WORKERS` × jumlah pod; jaga di bawah `max_connections` database (200). Dengan 3 worker × 8 pod: 4 → 96 koneksi. Bawaan pg (10) dulu menjadi ±240 dan memicu "too many clients" (21 Des) |
+| `DB_POOL_MIN` | `1` | Koneksi yang tetap dibuka per proses (database jauh: membuka koneksi baru butuh beberapa round trip) |
+| `CLUSTER_WORKERS` | `1` | Jumlah proses server dalam satu pod/container (berbagi port; satu pemimpin menjalankan loop latar) |
+| `LOG_LEVEL` | `warn` di production, `info` di luar itu | Satu baris log per request (`GET /api/… 200 12ms`, tanpa query string). Pada `warn` hanya error 5xx dan request lambat (≥ 3 detik) yang tercetak; `info` mencetak semua request |
 | `APP_SECRET` | ✓ | String acak panjang; menandatangani sesi petugas & link nota/laporan. **Jangan diganti** setelah produksi (link lama jadi tidak berlaku) |
 | `STORAGE_DIR` | – | Folder foto/PDF/tanda tangan bila S3 tidak dipakai, dan tempat menunggu saat S3 putus (default `./storage`) |
 | `S3_BUCKET` | – | Nama bucket S3 untuk semua file bukti. Kosong = disimpan di `STORAGE_DIR`. Bila diisi, tiga variabel di bawah wajib diisi; kalau tidak, server menolak jalan |
-| `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | – | Alamat dan kunci S3, mis. `https://is3.cloudhost.id` (IDCloudHost) |
+| `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | – | Alamat dan kunci S3, mis. `https://is3.cloudhost.id` (IDCloudHost). File diberikan ke browser lewat **presigned URL** langsung dari endpoint ini, jadi `S3_ENDPOINT` harus bisa dibuka dari browser petugas (bukan hanya dari server) |
 | `S3_REGION` | – | Default `us-east-1` (berlaku untuk IDCloudHost) |
 | `AI_API_KEY` | – | Kunci AI. Kosong = timbangan diketik manual & PDF hanya dibaca dari teks |
 | `AI_BASE_URL` | – | Endpoint kompatibel Anthropic, mis. `https://router.classai.id`; kosong = Anthropic langsung |
@@ -1713,9 +1717,14 @@ git clone https://github.com/syuhadahanif13/monitor-cs.git && cd monitor-cs
 
 ```bash
 npm ci
-npm run build     # build web ke apps/web/dist
-npm start         # server menyajikan web + API di PORT (default 8787)
+npm run build                   # build web ke apps/web/dist
+npm -w apps/server run build    # server TypeScript → apps/server/dist (esbuild)
+npm start                       # node apps/server/dist/index.js: web + API di PORT (default 8787)
 ```
+
+Produksi menjalankan JavaScript hasil build (`apps/server/build.mjs`), bukan `tsx` yang menerjemahkan
+TypeScript saat start. Modul berat (`exceljs`, `pdfkit`, `unpdf`, `qrcode`) baru dimuat saat pertama dipakai.
+Image Docker melakukan build ini sendiri. `npm -w apps/server run start:ts` tetap ada untuk menjalankan sumber TS langsung.
 
 Kalau halaman `/admin` atau `/tablet` memberi **404**, web belum dibuild atau server tidak menemukan
 `apps/web/dist` (atur `WEB_DIST`). Jangan menyajikan folder `dist` lewat hosting statis biasa tanpa
@@ -1730,6 +1739,8 @@ fallback ke `index.html` — rute halaman bukan file sungguhan.
    - Foto dikecilkan lebih dulu: emas, timbangan, dan alat XRF maksimal 1280 px, KTP 2000 px, bukti transfer 2400 px. Tanda tangan dan PDF tidak diubah.
    - Bila S3 putus, file disimpan dulu di `STORAGE_DIR` dan diunggah otomatis (dicoba tiap 5 menit). Tanpa volume, file yang sedang menunggu hilang bila server dideploy saat itu.
    - File lama: salin isi folder `storage` lama ke `STORAGE_DIR`. Semua yang belum ada di bucket diunggah otomatis; salinan di server tidak dihapus.
+   - File tidak lagi dibaca lewat pod. `GET /files/<path>` (foto bukti, tanda tangan) dialihkan (302) ke presigned URL bucket yang berlaku 10 menit. KTP, foto asli, dan foto tablet tetap lewat rutenya sendiri (`/api/tx/:id/ktp`, `/api/foto-mentah/:id`, `/api/foto-tablet/:id`): hak akses dicek dan dicatat di audit, lalu diberi tautan yang berlaku 2 menit (`?url=1` → JSON `{ url, expiresIn }`, tanpa itu redirect). File yang hanya ada di `STORAGE_DIR` pod itu diberi tautan `/api/berkas/…` bertanda tangan `APP_SECRET` dengan masa berlaku yang sama.
+   - Karena itu endpoint S3 harus bisa dibuka dari browser petugas. Bucket tetap privat: tanpa tanda tangan, file tidak bisa dibuka.
 4. Isi `apps/web/src/config.ts`: alamat perusahaan, model/no. seri/kalibrasi XRF, dan salin logo
    ke `apps/web/public/`.
 5. Kirim beberapa PDF asli PEDX untuk menyetel parser `apps/server/src/xrfpdf.ts`.

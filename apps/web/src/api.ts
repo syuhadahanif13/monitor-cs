@@ -44,6 +44,12 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   return data as T;
 }
 
+/**
+ * A private file (KTP, raw / tablet photos): the server checks access, then answers with a short-lived link
+ * (presigned bucket URL) that works in an <img src> or a new tab without the login header.
+ */
+export const tautanFile = (path: string) => api<{ url: string; expiresIn: number }>(`${path}${path.includes('?') ? '&' : '?'}url=1`).then((r) => r.url);
+
 /** Download a file from a signed-in endpoint (Excel, PDF): fetched with the session, saved under the server's file name. */
 export async function unduh(path: string, cadangan: string) {
   const tok = getToken();

@@ -2,8 +2,7 @@
 // as an Excel workbook (sheets Transaksi, Per cabang, Per petugas) or an A4 landscape PDF in the monitor-cs look.
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import ExcelJS from 'exceljs';
-import PDFDocument from 'pdfkit';
+import type ExcelJS from 'exceljs';
 import { STATUS_LABEL, type TxStatus } from '@rajaemas/shared';
 
 const require = createRequire(import.meta.url);
@@ -99,7 +98,9 @@ export function ringkas(rows: BarisEkspor[]) {
 }
 
 export async function financeXlsx(d: DataEkspor): Promise<Buffer> {
-  const wb = new ExcelJS.Workbook();
+  // Lazy: exceljs loads on the first export, not at startup.
+  const { default: Excel } = await import('exceljs');
+  const wb = new Excel.Workbook();
   wb.creator = 'Raja Emas Indonesia';
   wb.created = d.dibuatPada;
   const RP = '"Rp" #,##0';
@@ -242,6 +243,8 @@ export async function financeXlsx(d: DataEkspor): Promise<Buffer> {
 }
 
 export async function financePdf(d: DataEkspor): Promise<Buffer> {
+  // Lazy: pdfkit loads on the first PDF, not at startup.
+  const { default: PDFDocument } = await import('pdfkit');
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 0, bufferPages: true, info: { Title: `Pembayaran ke penjual · ${d.wilayah}`, Author: 'Raja Emas Indonesia' } });
   const chunks: Buffer[] = [];
   const done = new Promise<Buffer>((ok, fail) => {

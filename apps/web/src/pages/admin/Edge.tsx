@@ -4,6 +4,7 @@ import { api, getToken, useCounterLive } from '../../api';
 import BranchSwitch from '../../components/BranchSwitch';
 import { LiveImg, Qr, TopBar, useToast } from '../../components/ui';
 import AdminLinks from './AdminLinks';
+import { pollSaatTerlihat } from '../../poll';
 
 const ROLES = [
   { key: 'baki', label: 'Baki' },
@@ -102,8 +103,7 @@ export default function Edge() {
     }
     api<Me>('/api/me').then(setMe).catch(() => {});
     load();
-    const t = window.setInterval(load, 5000);
-    return () => clearInterval(t);
+    return pollSaatTerlihat(load, 5000);
   }, []);
 
   const run = async (fn: () => Promise<unknown>, ok?: string) => {

@@ -8,7 +8,7 @@ import { DaftarPembayaran } from '../../components/BuktiBagian';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { finalPhase, identitas, jumlahSplit, rincianBayar, rupiah, totalTx, type MetodeBayar, type Transaction, type TxStatus } from '@rajaemas/shared';
-import { api, getToken } from '../../api';
+import { api, getToken, tautanFile } from '../../api';
 import { ItemTable, RekeningBadge, TopBar, namaCabang, useJudul, useToast } from '../../components/ui';
 import BranchSwitch from '../../components/BranchSwitch';
 import MeteraiInfo from '../../components/Meterai';
@@ -16,6 +16,7 @@ import { SignaturePad } from '../../components/SignaturePad';
 import AdminLinks from './AdminLinks';
 import { ChatTombol } from '../../components/Chat';
 import RevisiInfo from '../../components/RevisiInfo';
+import { pollSaatTerlihat } from '../../poll';
 
 const tgl = (iso: string) =>
   new Date(iso).toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -79,8 +80,8 @@ export default function HeadStore() {
   }, []);
   useEffect(() => {
     load();
-    const t = setInterval(load, 15_000); // new signatures and payments arrive while the page is open
-    return () => clearInterval(t);
+    // new signatures and payments arrive while the page is open: once a minute, only while the tab is visible
+    return pollSaatTerlihat(load, 60_000);
   }, [tab, query, demo]);
   useEffect(() => {
     // keep a selection only while it is still in the list; else open the first one
@@ -238,9 +239,15 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
     }
   };
   const openKtp = async (ke?: 2) => {
-    const res = await fetch(`/api/tx/${tx.id}/ktp${ke ? '?ke=2' : ''}`, { headers: { authorization: `Bearer ${getToken()}` } });
-    if (!res.ok) return onError('Foto identitas tidak bisa dibuka');
-    window.open(URL.createObjectURL(await res.blob()), '_blank');
+    const w = window.open('', '_blank');
+    try {
+      const url = await tautanFile(`/api/tx/${tx.id}/ktp${ke ? '?ke=2' : ''}`);
+      if (w) w.location.href = url;
+      else window.location.href = url;
+    } catch {
+      w?.close();
+      onError('Foto identitas tidak bisa dibuka');
+    }
   };
 
   const docs: { label: string; url: string }[] = [

@@ -6,12 +6,19 @@ import { migrate } from './migrate.ts';
 pg.types.setTypeParser(1700, (v) => Number(v));
 pg.types.setTypeParser(20, (v) => Number(v));
 
+const poolMax = env.dbPoolMax;
+
 export const pool = new pg.Pool({
   connectionString: env.databaseUrl,
+  // Connections per process. Every pod runs CLUSTER_WORKERS processes and the HPA scales pods (3 × 8 = 24
+  // processes): pg's default of 10 each came to ~240 connections against max_connections 200 ("too many clients",
+  // 21 Dec). 4 each keeps 24 processes under 100; the leader holds one of its 4 for the advisory lock.
+  // Queries beyond that wait in the pool's queue for a free connection.
+  max: poolMax,
   // Remote database (Layerbase, another continent): opening a connection costs several round trips (TCP, TLS,
-  // login), so keep a few open between CS actions instead of closing them after 30 s idle. TCP keep-alive probes
+  // login), so keep one or two open between CS actions instead of closing them after 30 s idle. TCP keep-alive probes
   // every 10 s stop routers from silently dropping them; a dropped one is reported to pool.on('error') and replaced.
-  min: 4,
+  min: Math.min(poolMax, env.dbPoolMin),
   idleTimeoutMillis: 10 * 60_000,
   keepAlive: true,
   keepAliveInitialDelayMillis: 10_000,

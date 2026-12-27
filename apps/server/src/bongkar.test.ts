@@ -109,6 +109,8 @@ test('bongkar perhiasan: persetujuan di tablet, XRF 2, timbangan air, tolak = ti
   const p = tx.items[0].awal;
   assert.equal(p.bongkar.status, 'setuju');
   assert.deepEqual(p.xrf.map((x: any) => !!x.setelahBongkar), [false, false, false, false, false, true]);
+  // each stage numbered from 1: XRF 2 starts again at point 1, not 6
+  assert.deepEqual(p.xrf.map((x: any) => x.pointNo), [1, 2, 3, 4, 5, 1]);
   assert.equal(p.airs[0].setelahBongkar, true);
   assert.equal(tx.status, 'aktif');
 

@@ -218,29 +218,47 @@ export async function enqueueVerifiedCustomerByNik(
   return enqueueCustomerVerified(q, inputFromRow(rows[0], { verifiedBy: opts.verifiedBy }));
 }
 
+/** Nama watermark backfill di tabel job_watermark (migrasi 0031). */
+export const BACKFILL_WATERMARK = 'customer_verified_backfill';
+// Transaksi yang lama berjalan bisa commit dengan updated_at sedikit di belakang watermark: baca ulang
+// 5 menit ke belakang. Yang sudah ada ditolak dedupe_key, jadi tumpang-tindih ini tidak menggandakan event.
+const TUMPANG_TINDIH = "interval '5 minutes'";
+
 /**
- * Backfill startup: semua customer verified lama (verified_at terisi,
- * referensi bukan IDV-UJI, NIK 16 digit) di-enqueue. Idempoten lewat
- * dedupe_key — jalan tiap start/berkala tidak menggandakan event.
- * Mengembalikan jumlah baris outbox baru.
+ * Backfill customer verified (verified_at terisi, referensi bukan IDV-UJI, NIK 16 digit) ke outbox.
+ * Pakai watermark: hanya customer yang baru atau berubah (customers.updated_at, yang juga bergeser setiap
+ * transaksinya berubah) sejak putaran sebelumnya. Putaran pertama (belum ada watermark) atau full=true
+ * membaca semua. Idempoten lewat dedupe_key. Mengembalikan jumlah baris outbox baru.
  */
-export async function backfillCustomerVerified(log: (m: string) => void = () => {}): Promise<number> {
+export async function backfillCustomerVerified(log: (m: string) => void = () => {}, opts: { full?: boolean } = {}): Promise<number> {
+  const wm = opts.full ? null : ((await q<{ value: Date }>('SELECT value FROM job_watermark WHERE name = $1', [BACKFILL_WATERMARK]))[0]?.value ?? null);
   const rows = await q<CustomerRow>(
     `${CUSTOMER_SELECT}
       WHERE c.verified_at IS NOT NULL
         AND COALESCE(c.idv_reference, '') NOT LIKE 'IDV-UJI%'
         AND c.nik ~ '^[0-9]{16}$'
-      ORDER BY c.verified_at`,
+        ${wm ? `AND c.updated_at > $1::timestamptz - ${TUMPANG_TINDIH}` : ''}
+      ORDER BY c.updated_at`,
+    wm ? [wm] : [],
   );
   let baru = 0;
   let tanpaHp = 0;
+  let tertinggi = 0;
   for (const r of rows) {
     const hasil = await enqueueCustomerVerified(q, inputFromRow(r));
     if (!hasil) tanpaHp++;
     else if (hasil.outboxId) baru++;
+    tertinggi = Math.max(tertinggi, ms(r.updated_at));
   }
+  // Maju hanya sesudah semua baris putaran ini masuk outbox; gagal di tengah = putaran berikutnya mengulang.
+  if (tertinggi)
+    await q(
+      `INSERT INTO job_watermark (name, value) VALUES ($1, $2)
+       ON CONFLICT (name) DO UPDATE SET value = GREATEST(job_watermark.value, EXCLUDED.value), updated_at = now()`,
+      [BACKFILL_WATERMARK, new Date(tertinggi)],
+    );
   if (baru || tanpaHp)
-    log(`[customer-verified] backfill: ${rows.length} customer verified, ${baru} event baru, ${tanpaHp} tanpa HP valid (dilewati)`);
+    log(`[customer-verified] backfill${wm ? '' : ' penuh'}: ${rows.length} customer verified, ${baru} event baru, ${tanpaHp} tanpa HP valid (dilewati)`);
   return baru;
 }
 
@@ -299,7 +317,7 @@ export async function drainCustomerVerifiedOutbox(
 }
 
 /**
- * Publisher leader: backfill saat start (lalu berkala 15 menit) + drain
+ * Publisher leader: backfill saat start (lalu berkala 15 menit, hanya yang berubah sejak watermark) + drain
  * outbox tiap 5 detik. Tanpa RAPIG_SYSTEM_* event tetap terkumpul di outbox
  * dan terkirim begitu env terisi; tidak ada yang hilang.
  */

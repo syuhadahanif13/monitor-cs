@@ -131,9 +131,16 @@ test(
        VALUES ($1,$2,'081298765432',now(),'IDV-UJI-XXXX') RETURNING public_id`,
       [`320101120390${String(Math.floor(1000 + Math.random() * 9000))}`, `UJI DUMMY ${x}`],
     );
+    // Customer lama: updated_at jauh sebelum watermark, jadi hanya terbaca backfill penuh.
+    const lama = await one(
+      `INSERT INTO customers (nik, nama, hp, verified_at, idv_reference, updated_at)
+       VALUES ($1,$2,'081211112222',now() - interval '3 hours','REF-UJI-LAMA',now() - interval '3 hours') RETURNING public_id`,
+      [`320101120391${String(Math.floor(1000 + Math.random() * 9000))}`, `UJI LAMA ${x}`],
+    );
+    const semua = [cust.public_id, dummy.public_id, lama.public_id];
     t.after(async () => {
-      await q('DELETE FROM customer_verified_outbox WHERE monitor_customer_id = ANY($1)', [[cust.public_id, dummy.public_id]]);
-      await q('DELETE FROM customers WHERE public_id = ANY($1)', [[cust.public_id, dummy.public_id]]);
+      await q('DELETE FROM customer_verified_outbox WHERE monitor_customer_id = ANY($1)', [semua]);
+      await q('DELETE FROM customers WHERE public_id = ANY($1)', [semua]);
       await pool.end();
     });
 
@@ -146,6 +153,8 @@ test(
     assert.equal(rows.length, 1);
     assert.equal(rows[0].payload.phone_mask, '0812****7890');
     assert.ok(!JSON.stringify(rows[0].payload).includes(nik));
+    // Putaran pertama (tanpa watermark) juga membaca customer lama: buang event-nya, diuji lagi di bawah.
+    await q('DELETE FROM customer_verified_outbox WHERE monitor_customer_id = $1', [lama.public_id]);
 
     // Enqueue payload sama persis -> dedupe, tidak ada baris baru.
     const lagi = await enqueueCustomerVerified(q, {
@@ -179,5 +188,22 @@ test(
     assert.equal(kedua.sent, 1);
     row = await one('SELECT * FROM customer_verified_outbox WHERE id = $1', [rows[0].id]);
     assert.ok(row.published_at);
+
+    // Watermark: putaran biasa tidak memindai ulang customer yang tidak berubah sejak putaran sebelumnya.
+    const { BACKFILL_WATERMARK } = await import('./customerverified.ts');
+    // Putaran pertama (tanpa watermark) sudah membaca semua dan menyimpan watermark.
+    assert.ok((await q('SELECT 1 FROM job_watermark WHERE name = $1', [BACKFILL_WATERMARK])).length, 'watermark tersimpan');
+    await q(`UPDATE job_watermark SET value = now() WHERE name = $1`, [BACKFILL_WATERMARK]);
+    const outboxLama = () => q('SELECT payload FROM customer_verified_outbox WHERE monitor_customer_id = $1 ORDER BY created_at', [lama.public_id]);
+    await backfillCustomerVerified();
+    assert.equal((await outboxLama()).length, 0, 'customer di belakang watermark tidak dibaca putaran biasa');
+    await backfillCustomerVerified(() => {}, { full: true });
+    assert.equal((await outboxLama()).length, 1, 'backfill penuh tetap membaca semua');
+    // Berubah (trigger menggeser updated_at) -> terbaca lagi di putaran biasa, dengan versi baru.
+    await q(`UPDATE customers SET hp = '081233334444' WHERE public_id = $1`, [lama.public_id]);
+    await backfillCustomerVerified();
+    const dua = await outboxLama();
+    assert.equal(dua.length, 2);
+    assert.equal(dua[1].payload.phone_mask, '0812****4444');
   },
 );

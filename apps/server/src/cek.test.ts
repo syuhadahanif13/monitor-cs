@@ -173,6 +173,18 @@ test('Cek Emas: hasil tanpa harga, tidak masuk Finance/Head Store, tercatat "che
   assert.equal(body.items[0].awal.berat, tx.items[0].awal.berat);
   for (const key of ['total', 'hargaMurni', 'hargaTabel']) assert.equal(key in body, false, `hasil tidak memuat ${key}`);
 
+  // All documents in one page: same slug, the parts the transaction has (a check: the result, no nota).
+  const berkas = await app.inject({ method: 'GET', url: `/api/public/berkas/${slug}` });
+  assert.equal(berkas.statusCode, 200, berkas.body);
+  const isi = berkas.json();
+  assert.equal(isi.no, tx.no);
+  assert.equal(isi.nota, null);
+  assert.equal(isi.hasil, slug);
+  assert.equal(isi.laporan.length, tx.items.filter((it: any) => it.awal.xrf.length || it.validasi.xrf.length).length);
+  assert.deepEqual(isi.dokumen.map((d: any) => d.no), tx.documents.map((d: any) => d.no));
+  for (const key of ['customer', 'items', 'total']) assert.equal(key in isi, false, `berkas tidak memuat ${key}`);
+  assert.equal((await app.inject({ method: 'GET', url: `/api/public/berkas/${txId}.palsu` })).statusCode, 404);
+
   // Finance only lists transactions waiting for / after a payout.
   const fin = await call(finance, 'GET', '/api/finance/tx');
   assert.equal(fin.statusCode, 200, fin.body);

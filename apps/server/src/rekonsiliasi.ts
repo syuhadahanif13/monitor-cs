@@ -1,7 +1,6 @@
 // Rekonsiliasi bank: read a bank statement exported from internet banking (CSV or Excel; BCA, BRI, Mandiri, BNI and
 // others name their columns differently, so the columns are recognised by name), and match each movement to a payment
 // in the system: money out ↔ transfer to a seller (jual), money in ↔ transfer from a buyer of logam mulia (beli).
-import ExcelJS from 'exceljs';
 import { q } from './db.ts';
 
 export interface MutasiFile {
@@ -93,6 +92,8 @@ function bacaCsv(teks: string): string[][] {
 }
 
 async function bacaXlsx(buf: Buffer): Promise<unknown[][]> {
+  // Lazy: exceljs loads on the first bank statement upload, not at startup.
+  const { default: ExcelJS } = await import('exceljs');
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buf as unknown as ArrayBuffer);
   const ws = wb.worksheets[0];

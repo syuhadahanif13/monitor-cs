@@ -73,7 +73,9 @@ test('foto tablet per tahap', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE
   assert.equal((await lihat(csA, `/api/tx/${tx}/foto-tablet`)).statusCode, 403, 'CS tidak bisa');
   assert.equal((await lihat(adminB, `/api/tx/${tx}/foto-tablet`)).statusCode, 404, 'admin cabang lain');
   assert.equal((await lihat(pusat, `/api/tx/${tx}/foto-tablet`)).statusCode, 200, 'admin pusat');
-  const foto = await lihat(adminA, daftar.json()[0].url);
+  const alih = await lihat(adminA, daftar.json()[0].url);
+  assert.equal(alih.statusCode, 302);
+  const foto = await app.inject({ url: String(alih.headers.location) });
   assert.equal(foto.statusCode, 200);
   assert.match(String(foto.headers['content-type']), /^image\//);
   assert.equal((await lihat(adminB, daftar.json()[0].url)).statusCode, 404);

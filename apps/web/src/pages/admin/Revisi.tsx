@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { BANK_CODES, identitas, rupiah, totalTx, type Phase, type Transaction } from '@rajaemas/shared';
-import { api, getToken } from '../../api';
+import { api, getToken, tautanFile } from '../../api';
 import { RekeningBadge, TopBar, useToast } from '../../components/ui';
 import { ChatTombol } from '../../components/Chat';
 import RevisiInfo from '../../components/RevisiInfo';
@@ -97,9 +97,15 @@ export default function Revisi() {
     }
   };
   const lihatKtp = async () => {
-    const res = await fetch(`/api/tx/${id}/ktp`, { headers: { authorization: `Bearer ${getToken()}` } });
-    if (!res.ok) return showToast('Foto identitas tidak bisa dibuka');
-    window.open(URL.createObjectURL(await res.blob()), '_blank');
+    const w = window.open('', '_blank');
+    try {
+      const url = await tautanFile(`/api/tx/${id}/ktp`);
+      if (w) w.location.href = url;
+      else window.location.href = url;
+    } catch {
+      w?.close();
+      showToast('Foto identitas tidak bisa dibuka');
+    }
   };
 
   const peran = me?.staff.role ?? '';

@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import { STATUS_LABEL, rupiah, type TxStatus } from '@rajaemas/shared';
 import { api } from '../api';
+import { pollSaatTerlihat } from '../poll';
 
 type Pihak = 'cs' | 'hs';
 interface Kartu {
@@ -128,8 +129,8 @@ export default function ChatWidget({ role }: { role: string }) {
     }, () => {});
   useEffect(() => {
     void muatBelum();
-    const t = setInterval(muatBelum, buka ? 8_000 : 15_000);
-    return () => clearInterval(t);
+    // Chat has no push channel: poll, slower than before and only while the tab is visible.
+    return pollSaatTerlihat(muatBelum, buka ? 20_000 : 60_000);
   }, [buka]);
   useEffect(() => {
     if (!toast) return;
@@ -241,11 +242,11 @@ function DaftarRuang({ role, belum, pilih, baru, tutup }: { role: string; belum:
         () => !batal && setRows([]),
       );
     const t0 = setTimeout(muat, cari ? 300 : 0);
-    const t = setInterval(muat, 10_000);
+    const henti = pollSaatTerlihat(muat, 30_000);
     return () => {
       batal = true;
       clearTimeout(t0);
-      clearInterval(t);
+      henti();
     };
   }, [cari, belum.total]);
   const diTab = (rows ?? []).filter((r) => !tab || r.pihak === tab);
@@ -381,10 +382,10 @@ function RuangChat({ kunci, role, kembali, tutup, dibaca }: { kunci: string; rol
       }
     };
     void muat();
-    const t = setInterval(muat, 4_000);
+    const henti = pollSaatTerlihat(muat, 10_000);
     return () => {
       batal = true;
-      clearInterval(t);
+      henti();
     };
   }, [kunci]);
   const n = isi?.pesan.length ?? 0;
@@ -765,10 +766,10 @@ export function ChatTxMenu({ txId, cabang, cs, hs }: { txId: string; cabang: str
     let batal = false;
     const muat = () => api<Ruang[]>(`/api/chat/ruang?tx=${txId}`).then((r) => !batal && setRows(r), () => {});
     void muat();
-    const t = setInterval(muat, 15_000);
+    const henti = pollSaatTerlihat(muat, 60_000);
     return () => {
       batal = true;
-      clearInterval(t);
+      henti();
     };
   }, [txId]);
   useEffect(() => {

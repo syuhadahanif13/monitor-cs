@@ -8,6 +8,7 @@ import BuktiBagianList from '../../components/BuktiBagian';
 import { api, getToken } from '../../api';
 import { TopBar, useJudul, useToast } from '../../components/ui';
 import AdminLinks from './AdminLinks';
+import { pollSaatTerlihat } from '../../poll';
 
 interface Baris {
   id: string;
@@ -70,8 +71,7 @@ export default function UangMasuk() {
   }, []);
   useEffect(() => {
     void load();
-    const t = setInterval(load, 15_000);
-    return () => clearInterval(t);
+    return pollSaatTerlihat(load, 60_000);
   }, [url]);
 
   const act = async (id: string, fn: () => Promise<unknown>, msg: string) => {

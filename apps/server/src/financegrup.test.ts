@@ -18,6 +18,7 @@ test('grup finance & promo tablet', { skip: TEST_DATABASE_URL ? false : 'TEST_DA
   const { applySchema, one, pool, q } = await import('./db.ts');
   const { hashPin } = await import('./auth.ts');
   const { routes } = await import('./routes.ts');
+  const { fileRoutes } = await import('./storage.ts');
   const Fastify = (await import('fastify')).default;
   const websocket = (await import('@fastify/websocket')).default;
   await applySchema();
@@ -28,6 +29,7 @@ test('grup finance & promo tablet', { skip: TEST_DATABASE_URL ? false : 'TEST_DA
   });
   await app.register(websocket);
   await app.register(routes);
+  await app.register(fileRoutes);
   await app.ready();
 
   const x = randomUUID().slice(0, 8);
@@ -170,7 +172,10 @@ test('grup finance & promo tablet', { skip: TEST_DATABASE_URL ? false : 'TEST_DA
   assert.equal((await call(pusat, 'POST', `/api/items/${item.id}/photo`, { phase: 'awal', image: PNG })).status, 200);
   const mentah = (await call(pusat, 'GET', `/api/tx/${aktif.id}/foto-mentah`)).body;
   assert.deepEqual(mentah.map((f: any) => [f.jenis, f.item_no, f.bytes]), [['emas', 1, Buffer.from(PNG.split(',')[1], 'base64').length]]);
-  const asli = await app.inject({ url: mentah[0].url, headers: { authorization: `Bearer ${pusat}` } });
+  // Access checked and audited, then a redirect to a short-lived signed link (no bytes through the route).
+  const alih = await app.inject({ url: mentah[0].url, headers: { authorization: `Bearer ${pusat}` } });
+  assert.equal(alih.statusCode, 302);
+  const asli = await app.inject({ url: String(alih.headers.location) });
   assert.equal(asli.statusCode, 200);
   assert.deepEqual(asli.rawPayload, Buffer.from(PNG.split(',')[1], 'base64'), 'tiny image: compressing would not save space, kept as it came');
   assert.equal((await app.inject({ url: mentah[0].url })).statusCode, 401);

@@ -4,8 +4,6 @@
 // composition), never every reading.
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import PDFDocument from 'pdfkit';
-import QRCode from 'qrcode';
 import sharp from 'sharp';
 import { beratBersih, gram, karatRange, persen, subNo, type Item, type PhaseData, type TahapXrf, type XrfPoint } from '@rajaemas/shared';
 import { readStored } from './storage.ts';
@@ -72,9 +70,11 @@ export async function laporanXrfPdf({ item, p, hasil, titik: t, tahap = [], tx, 
   const [fotoBarang, fotoTitik, qr] = await Promise.all([
     gambar(p.foto, 400),
     gambar(t?.fotoUrl, 900),
-    QRCode.toBuffer(url, { margin: 0, width: 360, color: { dark: MALAM, light: '#ffffff' } }),
+    import('qrcode').then(({ default: QRCode }) => QRCode.toBuffer(url, { margin: 0, width: 360, color: { dark: MALAM, light: '#ffffff' } })),
   ]);
 
+  // Lazy: pdfkit loads on the first report, not at startup.
+  const { default: PDFDocument } = await import('pdfkit');
   const doc = new PDFDocument({ size: 'A4', margin: 0, info: { Title: `Laporan Uji Kadar Emas ${code}`, Author: 'Raja Emas Indonesia', Subject: `Transaksi ${tx.no}` } });
   const chunks: Buffer[] = [];
   const done = new Promise<Buffer>((ok, fail) => {

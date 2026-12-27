@@ -1,5 +1,4 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { extractText, getDocumentProxy } from 'unpdf';
 import { env } from './env.ts';
 
 /**
@@ -170,6 +169,8 @@ export async function readWithClaude(pdf: Buffer): Promise<XrfPointIn[]> {
 }
 
 export async function readXrfPdf(pdf: Buffer): Promise<XrfPdfResult> {
+  // Lazy: unpdf (pdf.js) loads on the first XRF PDF, not at startup.
+  const { extractText, getDocumentProxy } = await import('unpdf');
   const doc = await getDocumentProxy(new Uint8Array(pdf));
   const { text } = await extractText(doc, { mergePages: true });
   const warnings: string[] = [];

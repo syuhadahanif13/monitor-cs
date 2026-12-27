@@ -2,11 +2,12 @@
 // one A4 page, saved as PDF from the browser; the same report as a PDF file goes out over WhatsApp (server laporanpdf.ts).
 // It shows the final result CS settled on, the reading of every shot with their average, and one test point (camera
 // picture with the shot marked, metal composition).
-import { useEffect, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
 import { subNo, gram, karatRange, persen, beratBersih, type Item, type Phase, type TahapXrf, type XrfPoint } from '@rajaemas/shared';
 import { api, fmtDate, fmtTime } from '../../api';
 import { Qr } from '../../components/ui';
+import { DalamBerkas } from '../../components/berkas';
 import { LOGO_URL, XRF_INSTRUMENT } from '../../config';
 import { ELEMENT_COLORS, ELEMENT_NAMES, TitikTembak } from '../../components/customer';
 
@@ -39,15 +40,17 @@ function Info({ rows }: { rows: [string, ReactNode][] }) {
   );
 }
 
-export default function Laporan() {
-  const { slug = '' } = useParams();
+export default function Laporan({ slug: slugProp }: { slug?: string }) {
+  const params = useParams();
+  const slug = slugProp ?? params.slug ?? '';
+  const dalamBerkas = useContext(DalamBerkas);
   const [d, setD] = useState<Data | null>(null);
   const [err, setErr] = useState('');
   useEffect(() => {
     api<Data>(`/api/public/laporan/${slug}`, { auth: false }).then(setD, (e) => setErr(e.message));
   }, [slug]);
   useEffect(() => {
-    if (d && new URLSearchParams(location.search).get('print') === '1') setTimeout(() => print(), 700);
+    if (d && !dalamBerkas && new URLSearchParams(location.search).get('print') === '1') setTimeout(() => print(), 700);
   }, [d]);
   if (err) return <div className="doc">{err}</div>;
   if (!d) return <div className="doc muted">Memuat…</div>;
@@ -58,12 +61,13 @@ export default function Laporan() {
   const unsur = t ? Object.entries(t.elements).sort((a, b) => (a[0] === 'Au' ? -1 : b[0] === 'Au' ? 1 : b[1] - a[1])) : [];
   const code = `XRF-${d.item.reportCode}`;
   const diuji = t?.measuredAt ?? d.tx.createdAt;
-  const url = location.href.split('?')[0];
+  const url = `${location.origin}/laporan/${slug}`;
   const parts = d.item.parts ?? [];
   const pdf = `/api/public/laporan/${slug}/pdf`;
 
   return (
     <div className="lx-latar">
+      {!dalamBerkas && (
       <div className="noprint lx-aksi">
         <a className="btn" href={pdf} target="_blank" rel="noreferrer">
           Unduh PDF
@@ -72,6 +76,7 @@ export default function Laporan() {
           Cetak
         </button>
       </div>
+      )}
       <article className="lx-kertas">
         <header className="lx-pita">
           <img src={LOGO_URL} alt="Raja Emas Indonesia" />

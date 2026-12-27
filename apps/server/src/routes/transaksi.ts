@@ -37,8 +37,8 @@ import { IdvError, idvEnabled, verifyIdentity } from '../idv.ts';
 import { enqueueVerifiedCustomerByNik } from '../customerverified.ts';
 import { audit, one, pool, q } from '../db.ts';
 import { reportSlug, type StaffSession } from '../auth.ts';
-import { loadTx, loadTxMany, notaUrlOf, hasilUrlOf } from '../txview.ts';
-import { fileUrl, saveFile, readStored, kompres } from '../storage.ts';
+import { loadTx, loadTxMany, notaUrlOf, hasilUrlOf, berkasUrlOf } from '../txview.ts';
+import { fileUrl, saveFile, readStored, kompres, kirimFilePribadi } from '../storage.ts';
 import { latestFrame, publishTx, sendTx, sendScaleRoi, sendAirRoi, publishUnassigned, setPreview } from '../realtime.ts';
 import { prepareFrame, stopWeighing } from '../scale.ts';
 import { batalPanggil, catatLayanan, layaniPanggilan, panggil, rapikanTiket, tiketBelumDimulai } from '../antrian.ts';
@@ -356,9 +356,9 @@ export async function transaksiRoutes(app: FastifyInstance) {
       : null;
     if (!t || !(await fotoMentahBoleh(s, t.branch_id))) throw new HttpError(404, 'Transaksi tidak ditemukan');
     if (!t.ktp_path) throw new HttpError(404, 'Foto identitas tidak ada');
-    const buf = await readStored(t.ktp_path);
     await audit(t.id, s.nama, 'ktp.buka', { role: s.role, ...(ke2 ? { ke: 2 } : {}) });
-    return reply.type(t.ktp_path.endsWith('.png') ? 'image/png' : 'image/jpeg').header('cache-control', 'private, no-store').send(buf);
+    // A short-lived link (presigned S3 / signed /api/berkas) instead of the bytes through this pod.
+    return kirimFilePribadi(req, reply, t.ktp_path);
   });
 
   app.post('/api/counters/:cid/transactions', async (req) => {
@@ -590,13 +590,8 @@ export async function transaksiRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const f = /^[0-9a-f-]{36}$/.test(id) ? await one('SELECT branch_id, path, tx_id FROM foto_mentah WHERE id = $1', [id]) : null;
     if (!f || !(await fotoMentahBoleh(s, f.branch_id))) throw new HttpError(404, 'Foto tidak ditemukan');
-    const buf = await readStored(f.path);
     await audit(f.tx_id, s.nama, 'foto_mentah.buka', { id });
-    return reply
-      .type(f.path.endsWith('.png') ? 'image/png' : 'image/jpeg')
-      .header('cache-control', 'private, no-store')
-      .header('content-disposition', `inline; filename="foto-asli-${id.slice(0, 8)}.${f.path.endsWith('.png') ? 'png' : 'jpg'}"`)
-      .send(buf);
+    return kirimFilePribadi(req, reply, f.path);
   });
 
   // Who may pick which branches in the history: admin pusat (superadmin) every branch, Finance the branches of its
@@ -688,6 +683,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
       total: r.total == null ? null : Number(r.total),
       notaUrl: notaUrlOf(r.id, r.status),
       hasilUrl: hasilUrlOf(r.id, r.status),
+      berkasUrl: berkasUrlOf(r.id, r.status),
       documents: docs.map((d: any) => ({ kind: d.kind, no: d.no, url: docUrl(d.id) })),
       xrf: xrf.map((i: any) => ({ no: i.no, nama: i.nama, url: `/api/public/laporan/${reportSlug(i.id)}/pdf` })), // items with an XRF result: the report PDF
     }));

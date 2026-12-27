@@ -33,6 +33,9 @@ export const notaUrlOf = (id: string, status: string) => (hasNota(status as Tran
 /** Cek Emas result link: only after the check is finished. */
 export const hasilUrlOf = (id: string, status: string) => (status === 'dicek' ? `/hasil/${notaSlug(id)}` : null);
 
+/** Every document of a transaction in one page (nota / hasil cek, XRF reports, letters), one link: same slug as the nota. */
+export const berkasUrlOf = (id: string, status: string) => (notaUrlOf(id, status) || hasilUrlOf(id, status) ? `/berkas/${notaSlug(id)}` : null);
+
 export async function loadTx(id: string): Promise<Transaction | null> {
   return (await loadTxMany([id]))[0] ?? null;
 }
@@ -109,12 +112,14 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     tanpaSerial: b.tanpa_serial,
   }));
   const items: Item[] = itemRows.map((r) => {
-    const pts = (ph: 'awal' | 'validasi') =>
-      xrfRows
+    // Numbered per stage: jewellery XRF 2 (after taking the piece apart) starts again at 1, not after XRF 1's points.
+    const pts = (ph: 'awal' | 'validasi') => {
+      const no = { satu: 0, dua: 0 };
+      return xrfRows
         .filter((x) => x.item_id === r.id && x.phase === ph)
-        .map((x, i) => ({
+        .map((x) => ({
           id: x.id,
-          pointNo: i + 1,
+          pointNo: x.setelah_bongkar ? ++no.dua : ++no.satu,
           au: x.au,
           elements: x.elements,
           method: x.method,
@@ -123,6 +128,7 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
           fotoUrl: fileUrl(x.photo_path),
           ...(x.setelah_bongkar ? { setelahBongkar: true } : {}),
         }));
+    };
     return {
       id: r.id,
       no: r.no,

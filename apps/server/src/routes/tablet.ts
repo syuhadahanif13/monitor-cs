@@ -22,7 +22,7 @@ import {
 } from '@rajaemas/shared';
 import { audit, one, pool, q, urutCounter } from '../db.ts';
 import { randomToken, issueStaffToken, notaSlug, type StaffSession } from '../auth.ts';
-import { saveFile, readStored, fileUrl, kompres } from '../storage.ts';
+import { saveFile, fileUrl, kompres, kirimFilePribadi } from '../storage.ts';
 import { publishTx } from '../realtime.ts';
 import { bankValEnabled, listBanks } from '../bankval.ts';
 import { antreMeterai } from '../meterai.ts';
@@ -333,9 +333,8 @@ export async function tabletRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const f = /^[0-9a-f-]{36}$/.test(id) ? await one('SELECT branch_id, path, tx_id FROM tablet_foto WHERE id = $1', [id]) : null;
     if (!f || (s.role !== 'superadmin' && f.branch_id !== s.branchId)) throw new HttpError(404, 'Foto tidak ditemukan');
-    const buf = await readStored(f.path);
     await audit(f.tx_id, s.nama, 'foto_tablet.buka', { id });
-    return reply.type(f.path.endsWith('.png') ? 'image/png' : 'image/jpeg').header('cache-control', 'private, no-store').send(buf);
+    return kirimFilePribadi(req, reply, f.path);
   });
 
   // Jewellery after XRF 1: the customer answers on the tablet whether the piece may be taken apart (XRF 2 and the

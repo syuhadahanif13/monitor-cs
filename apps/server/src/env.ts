@@ -52,7 +52,12 @@ export const env = {
   // cluster workers this pod forks. Both default to the old single-process behaviour.
   redisUrl: (process.env.REDIS_URL || '').trim(),
   clusterWorkers: Math.max(1, Math.min(16, Number(process.env.CLUSTER_WORKERS || 1) || 1)),
+  // Fastify log level: production defaults to warn (errors and slow requests only), elsewhere info.
+  logLevel: (process.env.LOG_LEVEL || '').trim() || (process.env.NODE_ENV === 'production' ? 'warn' : 'info'),
   databaseUrl: process.env.DATABASE_URL ?? 'postgres://rajaemas:rajaemas@localhost:5433/rajaemas',
+  // Postgres pool per process (db.ts): at most DB_POOL_MAX (default 4) connections, DB_POOL_MIN (default 1) kept open.
+  dbPoolMax: Math.max(2, Math.min(20, Number(process.env.DB_POOL_MAX || 4) || 4)),
+  dbPoolMin: Math.max(0, Math.min(20, Number(process.env.DB_POOL_MIN || 1) || 0)),
   secret: process.env.APP_SECRET ?? 'dev-secret-change-me',
   publicWebUrl: (process.env.PUBLIC_WEB_URL ?? 'http://localhost:5173').replace(/\/$/, ''),
   webDist: path.resolve(process.env.WEB_DIST ?? fileURLToPath(new URL('../../web/dist', import.meta.url))),

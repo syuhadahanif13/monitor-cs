@@ -56,8 +56,9 @@ import {
   laporanPdfUrl,
   nilaiEmasTx,
   potonganMeterai,
+  tahapXrf,
 } from '@rajaemas/shared';
-import { api, fmtTime, getToken, setToken, useCounterLive, type AntrianCall, type UnassignedXrf } from '../../api';
+import { api, fmtTime, getToken, setToken, tautanFile, useCounterLive, type AntrianCall, type UnassignedXrf } from '../../api';
 import { ELEMENT_NAMES } from '../../components/customer';
 import { CamPanel, FotoBesar, RunClock, ItemTable, Qr, RekeningBadge, ScaleBadge, TopBar, namaCabang, scaleSourceText, useToast } from '../../components/ui';
 import { bukaChat } from '../../components/Chat';
@@ -1352,11 +1353,17 @@ const fileToDataUrl = (f: File) =>
     r.readAsDataURL(f);
   });
 
-/** Opens the private KTP photo (needs the staff token, so it is fetched as a blob). */
+/** Opens the private KTP photo: the server checks access and gives a short-lived link. */
 async function openKtp(txId: string) {
-  const res = await fetch(`/api/tx/${txId}/ktp`, { headers: { authorization: `Bearer ${getToken()}` } });
-  if (!res.ok) return alert('Foto identitas tidak bisa dibuka');
-  window.open(URL.createObjectURL(await res.blob()), '_blank');
+  const w = window.open('', '_blank');
+  try {
+    const url = await tautanFile(`/api/tx/${txId}/ktp`);
+    if (w) w.location.href = url;
+    else window.location.href = url;
+  } catch {
+    w?.close();
+    alert('Foto identitas tidak bisa dibuka');
+  }
 }
 
 /** Seconds after the transaction opened before a missing customer photo is reported. */
@@ -2722,8 +2729,18 @@ function XrfUpload({
         </div>
       ))}
       <table className="items" style={{ marginTop: 8 }}>
-        <tbody>
-          {p.xrf.map((x) => (
+        {/* Jewellery: XRF 1 and XRF 2 each numbered from 1, with their own average (XRF 2 is the one that counts). */}
+        {tahapXrf(p).map((th, _, semua) => (
+        <tbody key={th.judul}>
+          {semua.length > 1 && (
+            <tr>
+              <td colSpan={4} className="muted" style={{ fontSize: 12, fontWeight: 700 }}>
+                {th.judul} · rata-rata {persen(th.rata)}
+                {th.dipakai ? ' (dipakai)' : ''}
+              </td>
+            </tr>
+          )}
+          {th.titik.map((x) => (
             <tr key={x.id}>
               <td>Titik {x.pointNo}</td>
               <td className="num">
@@ -2748,7 +2765,7 @@ function XrfUpload({
                 <button
                   className="btn danger sm"
                   onClick={() => {
-                    const alasan = prompt(`Hapus titik ${x.pointNo} (Au ${x.au}%)? Tulis alasannya:`);
+                    const alasan = prompt(`Hapus ${x.setelahBongkar ? 'XRF 2 ' : ''}titik ${x.pointNo} (Au ${x.au}%)? Tulis alasannya:`);
                     if (alasan) run(() => api(`/api/xrf/${x.id}/exclude`, { body: { alasan } }), 'Titik dihapus');
                   }}
                 >
@@ -2758,6 +2775,7 @@ function XrfUpload({
             </tr>
           ))}
         </tbody>
+        ))}
       </table>
     </div>
   );

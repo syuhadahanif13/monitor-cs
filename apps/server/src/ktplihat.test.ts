@@ -57,13 +57,30 @@ test('foto identitas dari riwayat', { skip: TEST_DATABASE_URL ? false : 'TEST_DA
   const riwayat = (await lihat(adminA, '/api/transactions')).json() as any[];
   assert.equal(riwayat.find((r) => r.id === tx).ada_ktp, true);
 
+  // Access is checked (and audited) first; the photo itself comes from a short-lived signed link
+  // (a presigned bucket URL with S3, /api/berkas here without S3), not through the route.
   for (const tok of [adminA, csA, pusat]) {
     const r = await lihat(tok, `/api/tx/${tx}/ktp`);
-    assert.equal(r.statusCode, 200);
-    assert.equal(r.body, 'foto-ktp');
+    assert.equal(r.statusCode, 302);
+    const foto = await app.inject({ url: String(r.headers.location) });
+    assert.equal(foto.statusCode, 200);
+    assert.equal(foto.body, 'foto-ktp');
+    assert.equal(foto.headers['cache-control'], 'private, no-store');
   }
+  // ?url=1: JSON for the web (img src / new tab).
+  const j = (await lihat(adminA, `/api/tx/${tx}/ktp?url=1`)).json();
+  assert.equal(j.expiresIn, 120);
+  assert.match(j.url, /^\/api\/berkas\/ktp\//);
+  assert.equal((await app.inject({ url: j.url })).body, 'foto-ktp');
+  const u = new URL(j.url, 'http://x');
+  const tanda = u.searchParams.get('t')!;
+  const palsu = `${u.pathname}?e=${u.searchParams.get('e')}&t=${tanda.slice(0, -1)}${tanda.endsWith('A') ? 'B' : 'A'}`;
+  assert.equal((await app.inject({ url: palsu })).statusCode, 403, 'tanda tangan salah');
+  const lewat = `${u.pathname}?e=${Number(u.searchParams.get('e')) + 60}&t=${tanda}`;
+  assert.equal((await app.inject({ url: lewat })).statusCode, 403, 'masa berlaku diubah');
+  assert.equal((await app.inject({ url: `/api/berkas/${path}` })).statusCode, 403, 'tanpa tanda tangan');
   assert.equal((await lihat(adminB, `/api/tx/${tx}/ktp`)).statusCode, 404, 'cabang lain');
   assert.equal((await app.inject({ url: `/api/tx/${tx}/ktp` })).statusCode, 401);
   assert.equal((await app.inject({ url: `/files/${path}` })).statusCode, 404, 'tidak terbuka publik');
-  assert.equal((await one(`SELECT count(*)::int AS n FROM audit_log WHERE tx_id = $1 AND action = 'ktp.buka'`, [tx])).n, 3);
+  assert.equal((await one(`SELECT count(*)::int AS n FROM audit_log WHERE tx_id = $1 AND action = 'ktp.buka'`, [tx])).n, 4);
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { DOC_SHORT, laporanPdfUrl, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rincianBayar, nilaiEmasTx, potonganMeterai, rupiah, teksSni, terbilang, totalTx, tahapXrf, itemSelesai, karatAcuan, type Item, type Phase, type PhaseData, jumlahSplit, type Ownership, type Transaction, identitas } from '@rajaemas/shared';
 import { api, fmtDate } from '../../api';
@@ -6,9 +6,11 @@ import { Brand, PrintBar, Qr } from '../../components/ui';
 import { COMPANY } from '../../config';
 import { TitikTembak } from '../../components/customer';
 import RekeningBeli from '../../components/RekeningBeli';
+import { DalamBerkas } from '../../components/berkas';
 
-export default function Nota() {
-  const { slug = '' } = useParams();
+export default function Nota({ slug: slugProp }: { slug?: string }) {
+  const params = useParams();
+  const slug = slugProp ?? params.slug ?? '';
   const [tx, setTx] = useState<NotaTx | null>(null);
   const [err, setErr] = useState('');
   useEffect(() => {
@@ -278,7 +280,7 @@ function NotaJual({ tx }: { tx: NotaTx }) {
         )}
 
         <div className="nota-kaki">
-          <Qr value={location.href} size={70} />
+          <Qr value={tx.notaUrl ? location.origin + tx.notaUrl : location.href} size={70} />
           <span>Pindai untuk memeriksa keaslian nota ini di sistem Raja Emas. Dokumen terbit otomatis dan sah tanpa tanda tangan basah.</span>
           <span className="grow" />
           <span>Halaman 1 dari 1</span>
@@ -409,7 +411,7 @@ function NotaBeli({ tx }: { tx: Transaction }) {
         )}
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 30 }}>
           <div>
-            <Qr value={location.href} size={90} />
+            <Qr value={tx.notaUrl ? location.origin + tx.notaUrl : location.href} size={90} />
           </div>
           <div style={{ textAlign: 'center' }}>
             <div>Pembeli (persetujuan),</div>
@@ -602,12 +604,21 @@ function Foto({ src, label }: { src: string; label: string }) {
  * signed letters the customer should keep.
  */
 function DokumenAnda({ tx }: { tx: Transaction }) {
+  const dalamBerkas = useContext(DalamBerkas);
   const xrf = tx.items.filter((it) => it.reportUrl);
-  if (!xrf.length && !tx.documents.length) return null;
+  if (dalamBerkas || (!xrf.length && !tx.documents.length)) return null;
+  const berkas = tx.notaUrl?.replace(/^\/nota\//, '/berkas/');
   return (
     <div className="noprint dokumen-anda">
       <b>Dokumen transaksi {tx.no}</b>
       <ul>
+        {berkas && (
+          <li>
+            <a href={berkas} target="_blank" rel="noreferrer">
+              <span className="ms" aria-hidden>library_books</span> Semua dokumen dalam satu file
+            </a>
+          </li>
+        )}
         <li>
           <span className="ms" aria-hidden>receipt_long</span> Nota (halaman ini)
         </li>

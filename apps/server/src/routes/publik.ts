@@ -147,6 +147,24 @@ export async function publikRoutes(app: FastifyInstance) {
     return { ...tx, kepemilikan: own?.k ?? null, branchTelepon: br?.telepon ?? null };
   });
 
+  // All documents of one transaction in one page (/berkas/<nota slug>): which parts exist, each by its own signed
+  // slug, so the page shows the same nota, hasil cek, XRF reports and letters as their separate links.
+  app.get('/api/public/berkas/:slug', async (req) => {
+    const id = parseNotaSlug((req.params as { slug: string }).slug);
+    const tx = id ? await loadTx(id) : null;
+    const nota = tx && hasNota(tx.status);
+    if (!tx || (!nota && !tx.hasilUrl)) throw new HttpError(404, 'Dokumen tidak ditemukan');
+    const slugOf = (url: string) => url.split('/').pop()!;
+    return {
+      no: tx.no,
+      jenis: tx.jenis,
+      nota: nota ? slugOf(tx.notaUrl!) : null,
+      hasil: tx.hasilUrl ? slugOf(tx.hasilUrl) : null,
+      laporan: tx.items.filter((it) => it.reportUrl && (it.awal.xrf.length || it.validasi.xrf.length)).map((it) => ({ no: it.no, nama: it.nama, slug: slugOf(it.reportUrl!) })),
+      dokumen: tx.documents.map((d) => ({ kind: d.kind, no: d.no, slug: slugOf(d.url) })),
+    };
+  });
+
   // Cek Emas result: only what the page shows (no identity number, phone or address).
   app.get('/api/public/hasil/:slug', async (req) => {
     const id = parseNotaSlug((req.params as { slug: string }).slug);

@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import { LOGO_URL } from '../config';
+import { DalamBerkas } from './berkas';
 import { gayaUtama, peranTerakhir, type FrameFeed } from '../api';
 import {
   XRF_POINTS,
@@ -706,11 +707,13 @@ export function XrfPoints({ p, phase }: { p: Item['awal'] | null; phase: Phase }
  * console "Cetak" buttons) it opens the print dialog by itself once the document is on screen.
  */
 export function PrintBar({ label = 'Cetak / simpan PDF' }: { label?: string }) {
+  const dalamBerkas = useContext(DalamBerkas); // the combined page has one print bar for all documents
   useEffect(() => {
-    if (new URLSearchParams(location.search).get('print') !== '1') return;
+    if (dalamBerkas || new URLSearchParams(location.search).get('print') !== '1') return;
     const t = setTimeout(() => window.print(), 600); // images (signatures, QR) load first
     return () => clearTimeout(t);
   }, []);
+  if (dalamBerkas) return null;
   return (
     <div className="noprint printbar">
       <button className="btn gold" onClick={() => window.print()}>

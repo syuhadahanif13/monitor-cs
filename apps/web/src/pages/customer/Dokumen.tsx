@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { LM_RAJA_EMAS, gram, gramasi, persen, rupiah, type ButirSurat, type DocRef } from '@rajaemas/shared';
 import { api } from '../../api';
+import { DalamBerkas } from '../../components/berkas';
 import { Brand, PrintBar, Qr } from '../../components/ui';
 import PdfHalaman from '../../components/PdfHalaman';
 import { ButirList } from '../../components/ButirSurat';
+import { pollSaatTerlihat } from '../../poll';
 
 /** Frozen copy of a signed document (server: documents.ts). Rendered as stored — never recomputed. */
 interface Doc {
@@ -78,8 +80,10 @@ const waktu = (iso: string) =>
   new Date(iso).toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Jakarta' }) + ' WIB';
 
 
-export default function Dokumen() {
-  const { slug = '' } = useParams();
+export default function Dokumen({ slug: slugProp }: { slug?: string }) {
+  const params = useParams();
+  const slug = slugProp ?? params.slug ?? '';
+  const dalamBerkas = useContext(DalamBerkas);
   const [d, setD] = useState<Doc | null>(null);
   const [err, setErr] = useState('');
   const [pdfGagal, setPdfGagal] = useState(false);
@@ -92,8 +96,7 @@ export default function Dokumen() {
   const menunggu = d?.meterai && (d.meterai.status === 'antre' || d.meterai.status === 'proses');
   useEffect(() => {
     if (!menunggu) return;
-    const t = setInterval(() => api<Doc>(`/api/public/dokumen/${slug}`, { auth: false }).then(setD, () => {}), 15_000);
-    return () => clearInterval(t);
+    return pollSaatTerlihat(() => api<Doc>(`/api/public/dokumen/${slug}`, { auth: false }).then(setD, () => {}), 15_000);
   }, [slug, menunggu]);
   if (err) return <div className="doc">{err}</div>;
   if (!d) return <div className="doc muted">Memuat…</div>;
@@ -361,7 +364,7 @@ export default function Dokumen() {
 
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 28 }}>
           <div style={{ fontSize: 12 }}>
-            <Qr value={location.href} size={90} />
+            <Qr value={`${location.origin}/dokumen/${slug}`} size={90} />
           </div>
           <div style={{ textAlign: 'center' }}>
             <div>
@@ -408,11 +411,13 @@ export default function Dokumen() {
         )}
       </div>
       )}
-      <div className="noprint" style={{ textAlign: 'center', marginBottom: 30 }}>
-        <button className="btn" onClick={() => print()}>
-          Simpan / cetak PDF
-        </button>
-      </div>
+      {!dalamBerkas && (
+        <div className="noprint" style={{ textAlign: 'center', marginBottom: 30 }}>
+          <button className="btn" onClick={() => print()}>
+            Simpan / cetak PDF
+          </button>
+        </div>
+      )}
     </>
   );
 }

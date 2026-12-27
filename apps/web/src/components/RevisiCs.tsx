@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { rupiah } from '@rajaemas/shared';
 import { api } from '../api';
+import { pollSaatTerlihat } from '../poll';
 
 interface Baris {
   id: string;
@@ -21,8 +22,7 @@ export default function RevisiCs() {
   useEffect(() => {
     const muat = () => api<Baris[]>('/api/revisi').then(setRows, () => {});
     muat();
-    const t = setInterval(muat, 30_000);
-    return () => clearInterval(t);
+    return pollSaatTerlihat(muat, 30_000);
   }, []);
   if (!rows.length) return null;
   return (

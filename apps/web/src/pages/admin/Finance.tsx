@@ -13,6 +13,7 @@ import { SignaturePad } from '../../components/SignaturePad';
 import { ChatTxMenu, dengarBukaTx } from '../../components/Chat';
 import RevisiInfo from '../../components/RevisiInfo';
 import { Dialog } from './HeadStore';
+import { pollSaatTerlihat } from '../../poll';
 
 interface Row {
   id: string;
@@ -270,8 +271,7 @@ export default function Finance() {
   useEffect(() => {
     if (grup === null) return;
     load();
-    const t = setInterval(load, 15_000); // payouts change at the counters too
-    return () => clearInterval(t);
+    return pollSaatTerlihat(load, 60_000); // payouts change at the counters too
     // grup null → '' (an account without a group) leaves `saringan` unchanged: without grup === null here the list never loaded
   }, [saringan, grup === null]);
   // the first transaction of the list is open; another one once the open one leaves the list

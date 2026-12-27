@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ID_JENIS_LABEL, type Transaction } from '@rajaemas/shared';
-import { api, fmtTime, getToken } from '../api';
+import { api, fmtTime, tautanFile } from '../api';
 import { SignaturePad } from './SignaturePad';
 
 /**
@@ -50,17 +50,12 @@ function CocokTtd({ tx, sesuai, setSesuai }: { tx: Transaction; sesuai: boolean;
   const kartu = ID_JENIS_LABEL[tx.customer.idJenis ?? 'ktp'];
   useEffect(() => {
     if (!tx.hasKtp) return;
-    let url: string | null = null;
     let hidup = true;
-    fetch(`/api/tx/${tx.id}/ktp`, { headers: { authorization: `Bearer ${getToken()}` } })
-      .then((r) => (r.ok ? r.blob() : null))
-      .then((b) => {
-        if (b && hidup) setKtp((url = URL.createObjectURL(b)));
-      })
+    tautanFile(`/api/tx/${tx.id}/ktp`)
+      .then((url) => hidup && setKtp(url))
       .catch(() => {});
     return () => {
       hidup = false;
-      if (url) URL.revokeObjectURL(url);
     };
   }, [tx.id, tx.hasKtp]);
   return (
