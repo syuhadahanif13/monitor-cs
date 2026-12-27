@@ -3,7 +3,7 @@ import sharp from 'sharp';
 import type { ScaleRoi } from '@rajaemas/shared';
 import { env } from './env.ts';
 import { one } from './db.ts';
-import { broadcast, latestFrame, onDeviceScale, room, scaleSource, setScale, setWeighing } from './realtime.ts';
+import { broadcast, frameTerbaru, latestFrame, latestFrameInfo, onDeviceScale, room, scaleSource, setScale, setWeighing } from './realtime.ts';
 
 /**
  * Reads the gold scale's LCD from the "timbangan" camera frame.
@@ -194,15 +194,25 @@ async function checkWithAi(counterId: string, value: number, frame: Buffer) {
   }
 }
 
+/** Proof photo (and AI check) for an edge weight when the picture is not on this process. */
+async function ambilFrameBukti(counterId: string, value: number, cekAi: boolean) {
+  const buf = await frameTerbaru(counterId, 'timbangan', 5000).catch(() => null);
+  if (!buf || room(counterId).deviceScale?.value !== value) return;
+  readingFrames.set(counterId, { value, buf });
+  if (cekAi && aiCheck.get(counterId)?.value !== value) void checkWithAi(counterId, value, buf);
+}
+
 function applyDeviceScale(counterId: string) {
   const r = room(counterId);
   const d = r.deviceScale;
   if (!r.weighing || !d) return;
   // The edge could not read the display: the AI reading (if any) carries on, unless the AI is off.
   if (d.source === 'kamera' && d.value == null && client) return;
-  // Proof photo = the scale camera at the moment of this reading (the display shows the same weight).
+  // Proof photo = the scale camera at the moment of this reading (the display shows the same weight). This process
+  // has the picture when it holds the edge or a screen of the counter, else it comes from Redis (a moment later).
   const frame = latestFrame(counterId, 'timbangan', 5000);
   if (d.value != null && frame) readingFrames.set(counterId, { value: d.value, buf: frame });
+  else if (d.value != null) void ambilFrameBukti(counterId, d.value, d.source === 'kamera' && d.stable && !!client);
   let stable = d.stable && d.value != null && d.value > 0;
   let note = d.value == null ? d.note : null;
   if (d.source === 'kamera' && stable && d.value != null && client) {
@@ -257,9 +267,13 @@ export function startWeighing(counterId: string) {
       return;
     }
     if (!client) return; // no AI: edge weights (edge LCD reading) still arrive, else CS types the weight
-    const f = r.frames.get('timbangan');
-    if (!f || f.at === lastFrameAt) return;
+    // the edge may be on another process: its newest picture then comes from Redis (at most one a second)
     busy = true;
+    const f = await latestFrameInfo(counterId, 'timbangan', 15_000).catch(() => null);
+    if (!f || f.at === lastFrameAt || !r.weighing) {
+      busy = false;
+      return;
+    }
     lastFrameAt = f.at;
     const frame = f.buf;
     try {

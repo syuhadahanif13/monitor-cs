@@ -16,9 +16,9 @@ import { loadTx } from '../txview.ts';
 import { saveFile, fileUrl } from '../storage.ts';
 import {
   deviceAirReading,
-  deviceAirFoto,
+  deviceAirFotoAsync,
   broadcast,
-  latestFrame,
+  frameTerbaru,
   publishTx,
   publishUnassigned,
   unassignedXrf,
@@ -93,7 +93,7 @@ export async function pengukuranRoutes(app: FastifyInstance) {
       if (Date.now() - new Date(d.at).getTime() > 10 * 60_000) throw bad('Hasil timbangan air sudah lebih dari 10 menit — ukur ulang');
       if (list.some((x) => x.sumber === 'rs232' && x.deviceAt === d.at)) throw bad('Hasil alat ini sudah dicatat — ukur ulang untuk pengukuran berikutnya');
       src = { ...d, sumber: 'rs232', deviceAt: d.at };
-      fotoAlat = deviceAirFoto(it.counter_id);
+      fotoAlat = await deviceAirFotoAsync(it.counter_id);
     } else {
       // manual: typed by CS; kamera: numbers CS took from the water-scale display read by the camera
       src = {
@@ -113,7 +113,7 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     if (kadarVal == null) throw bad('Isi berat di udara & di air, densitas, atau kadar Au %');
     // Proof photo from the edge's water-scale camera: the picture taken when the scale sent this result, the picture
     // the AI read, else the camera at this moment
-    const airFrame = fotoAlat ?? baca?.frame ?? latestFrame(it.counter_id, 'air', 15_000);
+    const airFrame = fotoAlat ?? baca?.frame ?? (await frameTerbaru(it.counter_id, 'air', 15_000));
     const foto = airFrame ? await saveFile('air', airFrame) : null;
     const air: AirReading & { deviceAt?: string } = {
       id: crypto.randomUUID(),
@@ -200,7 +200,7 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     // Proof photo: the very frame the camera reading came from (so photo and number always match);
     // a manual entry gets the latest frame.
     const fromScale = body.source === 'kamera' || body.source === 'rs232';
-    const frame = (fromScale && frameForReading(it.counter_id, value)) || latestFrame(it.counter_id, 'timbangan');
+    const frame = (fromScale && frameForReading(it.counter_id, value)) || (await frameTerbaru(it.counter_id, 'timbangan'));
     if (!frame) throw bad('Kamera timbangan tidak mengirim gambar. Cek agent di laptop counter.');
     // The reading CS confirmed: from the RS232 cable (checked against what the cable sent) or the camera.
     const rm = room(it.counter_id);
@@ -236,7 +236,7 @@ export async function pengukuranRoutes(app: FastifyInstance) {
       // From the device camera: the full-resolution original is kept too (the display copy is compressed).
       if (b.mentah) mentah = await simpanMentah(s, img, { counterId: it.counter_id, txId: it.tx_id, itemId: id, jenis: 'emas', phase });
     } else {
-      const frame = latestFrame(it.counter_id, 'baki');
+      const frame = await frameTerbaru(it.counter_id, 'baki');
       if (!frame) throw bad('Kamera baki tidak mengirim gambar — pakai kamera perangkat atau unggah foto');
       foto = await saveFile('baki', frame);
     }

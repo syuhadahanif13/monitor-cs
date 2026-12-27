@@ -104,9 +104,10 @@ export async function edgeRoutes(app: FastifyInstance) {
     const mode = ['usb', 'wifi', 'off'].includes(b.xrf?.mode) ? b.xrf.mode : 'off';
     const config = {
       cameras: { baki: cam(b.cameras?.baki), timbangan: cam(b.cameras?.timbangan), xrf: cam(b.cameras?.xrf), air: cam(b.cameras?.air) },
-      // an edge Android tablet and an edge Linux before 1.6 limit this to 5 themselves
-      fps: Math.min(20, Math.max(0.2, Number(b.fps) || 1)),
-      width: Math.min(1920, Math.max(320, Math.round(Number(b.width) || 960))),
+      // Preview at the counter: at most 5 pictures a second (the server drops more, see FRAME_MAX_FPS) and 1280 px
+      // wide (photos are stored at most 1280 px anyway), so a branch's cameras do not load the servers for nothing.
+      fps: Math.min(5, Math.max(0.2, Number(b.fps) || 1)),
+      width: Math.min(1280, Math.max(320, Math.round(Number(b.width) || 960))),
       xrf: { mode, host: String(b.xrf?.host ?? '').trim().slice(0, 100) },
     };
     if (mode === 'wifi' && !config.xrf.host) throw bad('Isi IP alat XRF untuk mode Wi-Fi');

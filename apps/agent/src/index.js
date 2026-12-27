@@ -21,7 +21,7 @@ import { BAUDS, DEFAULT_SCALE, ScaleReader, listSerialPorts } from './scale.js';
 import { AIR_DEVICES, AirScaleReader, DEFAULT_AIR_SCALE } from './airscale.js';
 import { LcdThread } from './lcdthread.js';
 
-const VERSION = '1.7.6';
+const VERSION = '1.7.7';
 // cameras: tray, scale, XRF device, water scale (density meter)
 const ROLES = ['baki', 'timbangan', 'xrf', 'air'];
 const argi = process.argv.indexOf('--config');
@@ -73,7 +73,7 @@ function configFromLink(link, old) {
     agentToken: q('token'),
     cameras: { baki: cam('baki'), timbangan: cam('timbangan'), xrf: cam('xrf'), air: cam('air') },
     fps: clampFps(q('fps') ?? old.fps),
-    width: Number(q('width')) || old.width || 960,
+    width: clampWidth(Number(q('width')) || old.width || 960),
     xrf: xd
       ? { mode: xd.startsWith('wifi') ? 'wifi' : xd === 'usb' ? 'usb' : 'off', host: xd.startsWith('wifi:') ? xd.slice(5) : '', path: q('xrfpath') || DEFAULT_XRF_PATH }
       : (old.xrf ?? { mode: 'off', host: '', path: DEFAULT_XRF_PATH }),
@@ -83,10 +83,15 @@ function configFromLink(link, old) {
   };
 }
 
-/** Pictures per second per camera: 0.2 – 20. */
+/**
+ * Pictures per second per camera sent to the server: 0.2 – 5. The counter preview needs no more, and the server
+ * takes at most 5 (FRAME_MAX_FPS); the scale camera still runs at LCD_FPS for the reading on the edge.
+ */
 function clampFps(v) {
-  return Math.min(20, Math.max(0.2, Number(v) || 1));
+  return Math.min(5, Math.max(0.2, Number(v) || 1));
 }
+/** Picture width: 320 – 1280 px (photos are stored at most 1280 px wide anyway). */
+const clampWidth = (v) => Math.min(1280, Math.max(320, Math.round(Number(v) || 960)));
 
 /** Timbangan air (density meter) RS232: same serial settings + which device. */
 function cleanAirScale(b, old) {
@@ -133,7 +138,7 @@ function configFromForm(b, old) {
     agentToken,
     cameras,
     fps: clampFps(b.fps),
-    width: Math.min(1920, Math.max(320, Math.round(Number(b.width) || 960))),
+    width: clampWidth(b.width),
     xrf: { mode, host, path: String(b.xrf?.path ?? '').trim() || old.xrf?.path || DEFAULT_XRF_PATH },
     scale,
     airScale,
@@ -254,7 +259,9 @@ function onFrame(role, buf) {
   const sending = (sock.sendingCams ??= new Set());
   if (sending.has(role)) return;
   sending.add(role);
-  sock.send(JSON.stringify({ type: 'frame', cam: role, data: buf.toString('base64') }), () => sending.delete(role));
+  // binary: [length of the camera name][camera name][JPEG]; JSON with base64 for a server before 2026-12-27
+  const msg = sock.frameBiner ? Buffer.concat([Buffer.from([role.length]), Buffer.from(role, 'ascii'), buf]) : JSON.stringify({ type: 'frame', cam: role, data: buf.toString('base64') });
+  sock.send(msg, { binary: !!sock.frameBiner }, () => sending.delete(role));
   lastSent[role] = Date.now();
 }
 
@@ -318,6 +325,8 @@ function connect() {
     }
     if (msg.type === 'edge_assign') {
       assign = { account: msg.account ?? null, counter: msg.counter ?? null, reason: msg.reason ?? null };
+      // the server takes pictures as binary messages (no base64 in JSON): a third smaller, nothing to parse
+      sock.frameBiner = !!msg.frameBiner;
       authError = null;
       log.info(assign.counter ? `Counter: ${assign.counter.nama} · ${assign.counter.branch}${assign.account ? ` (akun ${assign.account.nama})` : ''}` : `Menunggu: ${assign.reason}`);
     } else if (msg.type === 'active') setActive(!!msg.on);
@@ -472,7 +481,7 @@ function applyConfig() {
           role,
           url,
           fps: (role === 'timbangan' && cfg.scale?.mode !== 'rs232') || (role === 'air' && readAirLcdOnEdge) ? Math.max(FPS, LCD_FPS) : FPS,
-          width: cfg.width ?? 960,
+          width: clampWidth(cfg.width ?? 960),
         }))
     : [];
   const keep = [];

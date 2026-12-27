@@ -396,15 +396,16 @@ function EdgeConfig({ c, e, run, done }: { c: EdgeCounter; e: EdgeStatus; run: (
     xrf: /^rtsp:/i.test(e.config.cameras.xrf ?? '') ? e.config.cameras.xrf : '',
     air: /^rtsp:/i.test(e.config.cameras.air ?? '') ? e.config.cameras.air : '',
   });
-  const [fps, setFps] = useState(e.config.fps);
-  const [width, setWidth] = useState(e.config.width);
+  // preview: at most 5 pictures a second and 1280 px (the server takes no more)
+  const [fps, setFps] = useState(Math.min(5, e.config.fps));
+  const [width, setWidth] = useState(Math.min(1280, e.config.width));
   const [xrfMode, setXrfMode] = useState(e.config.xrf.mode);
   const [xrfHost, setXrfHost] = useState(e.config.xrf.host ?? '');
   const [scale, setScale] = useState<ScaleCfg>({ mode: 'off', port: 'auto', baud: 9600, parity: 'none', poll: '', ...(e.config.scale ?? {}) });
   const [airScale, setAirScale] = useState<ScaleCfg & { alat: string }>({ mode: 'off', port: 'auto', baud: 9600, parity: 'none', poll: '', alat: 'auto', ...(e.config.airScale ?? {}) } as ScaleCfg & { alat: string });
   const canScale = !e.tabletCamera; // RS232 only on the Linux edge
   const [major = 0, minor = 0] = e.version.split('.').map(Number);
-  const fast = !e.tabletCamera && (major > 1 || (major === 1 && minor >= 6)); // edge Linux ≥ 1.6: up to 20 pictures a second
+  const fast = !e.tabletCamera && (major > 1 || (major === 1 && minor >= 6)); // edge Linux ≥ 1.6: 3 too
   // Edge Linux: webcam USB yang terdeteksi; tablet edge Android: kamera belakang tablet.
   const devices = e.tabletCamera ? [] : e.videoDevices.length ? e.videoDevices : ['/dev/video0'];
 
@@ -448,7 +449,7 @@ function EdgeConfig({ c, e, run, done }: { c: EdgeCounter; e: EdgeStatus; run: (
         <label className="grow">
           <span className="f">Gambar per detik</span>
           <select className="in" value={fps} onChange={(ev) => setFps(Number(ev.target.value))}>
-            {[...new Set([...(e.tabletCamera ? [1, 2, 3, 4, 5] : fast ? [0.5, 1, 2, 5, 10, 15, 20] : [0.5, 1, 2, 5]), fps])]
+            {[...new Set([...(e.tabletCamera ? [1, 2, 3, 4, 5] : fast ? [0.5, 1, 2, 3, 5] : [0.5, 1, 2, 5]), fps])]
               .sort((a, b) => a - b)
               .map((n) => (
                 <option key={n} value={n}>
@@ -459,7 +460,7 @@ function EdgeConfig({ c, e, run, done }: { c: EdgeCounter; e: EdgeStatus; run: (
         </label>
         <label className="grow">
           <span className="f">Lebar gambar (px)</span>
-          <input className="in" type="number" min={320} max={1920} step={10} value={width} onChange={(ev) => setWidth(Number(ev.target.value))} />
+          <input className="in" type="number" min={320} max={1280} step={10} value={width} onChange={(ev) => setWidth(Number(ev.target.value))} />
         </label>
         <label className="grow">
           <span className="f">Alat XRF TrueX</span>

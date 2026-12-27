@@ -19,6 +19,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 
 | Fitur | Ringkas | Bagian |
 |---|---|---|
+| Frame kamera hemat server | Gambar kamera hanya ke proses yang memegang layar counter itu (channel Redis per counter, binary), tidak disiarkan bila tidak ada yang menonton, paling banyak 5 gambar/detik per kamera dan lebar 1280 px; foto bukti dan AI memakai snapshot di Redis; `/metrics` untuk DevOps dan skrip uji beban. Butuh edge Linux 1.7.7 untuk upload binary | [16.1](#161-frame-kamera-di-antara-proses-server-redis) |
 | Penugasan counter & antrian sinkron | Head Store menugaskan CS ke counter (*Head Store → Counter*); CS juga bisa memilih counter sendiri di konsol atau dengan memasang tablet, dan pilihannya menimpa penugasan Head Store. Satu counter satu CS. `GET /counters` di API antrian mengikuti penugasan ini (`staff.assigned_by`), jadi CS di layar antrian sama dengan Monitoring CS | [Tablet pelanggan](#tablet-pelanggan) · [12](#12-referensi-api) · [panduan antrian](docs/ANTRIAN-API.md#52-get-counters) |
 | Split pembayaran ke dua rekening | CS membagi dana Jual ke dua rekening di tahap Surat persetujuan; rekening 2 boleh atas nama orang lain (suami/istri, anak, …) dengan KTP kedua dan pernyataan hubungan dari penjual; tablet meminta dan mengecek kedua rekening; Finance wajib mengunggah bukti untuk tiap transfer | [5.6](#56-persetujuan-validasi-bast) · [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | Finance v2 & tampilan HP | Tab Proses / Selesai / Semua, saringan grup · cabang · petugas · periode di panel *Filter*, tombol *Revisi* / *Konfirmasi*; di HP daftar saja, detail layar penuh dengan tombol tetap di bawah, *Pesan* di menu bawah | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
@@ -1218,6 +1219,9 @@ File `apps/server/.env` (tidak ikut git). Contoh di `apps/server/.env.example`.
 | `DB_POOL_MAX` | `4` | Koneksi Postgres maksimal **per proses**. Total = `DB_POOL_MAX` × `CLUSTER_WORKERS` × jumlah pod; jaga di bawah `max_connections` database (200). Dengan 3 worker × 8 pod: 4 → 96 koneksi. Bawaan pg (10) dulu menjadi ±240 dan memicu "too many clients" (21 Des) |
 | `DB_POOL_MIN` | `1` | Koneksi yang tetap dibuka per proses (database jauh: membuka koneksi baru butuh beberapa round trip) |
 | `CLUSTER_WORKERS` | `1` | Jumlah proses server dalam satu pod/container (berbagi port; satu pemimpin menjalankan loop latar) |
+| `REDIS_URL` | – | Redis pub/sub untuk beberapa proses/pod (state counter, broadcast, frame kamera per counter, snapshot gambar). Kosong = satu proses, semua lokal |
+| `FRAME_MAX_FPS` | `5` | Gambar kamera per detik per kamera yang diambil server untuk pratinjau; kelebihannya dibuang. Lihat [16.1](#161-frame-kamera-di-antara-proses-server-redis) |
+| `METRICS_TOKEN` | – | Token Bearer untuk `GET /metrics` (Prometheus, lalu lintas frame per counter). Kosong = `/metrics` mati |
 | `LOG_LEVEL` | `warn` di production, `info` di luar itu | Satu baris log per request (`GET /api/… 200 12ms`, tanpa query string). Pada `warn` hanya error 5xx dan request lambat (≥ 3 detik) yang tercetak; `info` mencetak semua request |
 | `APP_SECRET` | ✓ | String acak panjang; menandatangani sesi petugas & link nota/laporan. **Jangan diganti** setelah produksi (link lama jadi tidak berlaku) |
 | `STORAGE_DIR` | – | Folder foto/PDF/tanda tangan bila S3 tidak dipakai, dan tempat menunggu saat S3 putus (default `./storage`) |
@@ -1631,25 +1635,78 @@ Perkiraan per counter **saat melayani pelanggan** (1 fps, lebar 960 px):
 | Jalur | Perkiraan |
 |---|---|
 | Kamera → edge (LAN) | ±1–2 Mbps per kamera (`stream1`); tidak keluar ke internet |
-| Edge → server (upload cabang) | ±20–45 KB/detik per kamera (JPEG + base64) → ±0,5–1 Mbps untuk 3 kamera |
+| Edge → server (upload cabang) | ±15–35 KB/detik per kamera (JPEG binary, edge Linux 1.7.7+; edge lama dan Android: base64, ±⅓ lebih besar) → ±0,4–0,8 Mbps untuk 3 kamera |
 | Server → konsol CS + tablet | ±2× angka di atas (dua penonton) |
 
-**Gambar per detik** diatur per counter di `/edge` → *Atur* (atau di aplikasi edge): 0,5 – 20 untuk edge Linux
-1.6+, paling banyak 5 untuk edge Linux yang lebih lama dan tablet edge Android. Kebutuhan internet naik sebanding.
-Hasil ukur di komputer lokal dengan kamera tiruan (4 kamera, lebar 960 px, gambar penuh detail):
+**Gambar per detik** diatur per counter di `/edge` → *Atur* (atau di aplikasi edge): 0,5 – **5** (sejak
+27 Des 2026; sebelumnya sampai 20). Pratinjau di loket cukup 2–5 gambar/detik. Server sendiri hanya mengambil
+paling banyak `FRAME_MAX_FPS` (bawaan 5) gambar per detik per kamera dan membuang sisanya, jadi edge yang masih
+diatur 10–20 tidak lagi membebani server, hanya upload cabangnya sendiri sampai edge diperbarui ke 1.7.7. Lebar gambar
+paling besar 1280 px (foto bukti memang disimpan paling lebar 1280 px). Kebutuhan internet naik sebanding.
+Hasil ukur di komputer lokal dengan kamera tiruan (4 kamera, lebar 960 px, gambar penuh detail, sebelum binary):
 
 | Gambar/detik | Upload cabang (4 kamera) | Server → tiap layar yang terbuka |
 |---|---|---|
 | 1 | ±1,7 Mbps | ±1,7 Mbps |
 | 5 | ±8 Mbps | ±8 Mbps |
-| 10 | ±17 Mbps (lebar 640 px: ±10 Mbps) | ±17 Mbps |
-| 20 | ±34 Mbps | ±34 Mbps |
 
 Bila internet atau layar tidak sanggup, gambar dilewati (bukan diantre), jadi jumlahnya turun sendiri dan yang
 tampil tetap gambar terbaru. Kamera yang aslinya 15 gambar/detik tidak menjadi lebih lancar di angka 20.
 
 Di luar transaksi, gambar kamera tidak dikirim sama sekali. Untuk 120 cabang yang melayani
 bersamaan, server perlu ±60–120 Mbps masuk dan ±2× keluar (perkiraan kasar; ukur saat uji coba).
+
+### 16.1 Frame kamera di antara proses server (Redis)
+
+Dengan beberapa pod × `CLUSTER_WORKERS`, edge counter tersambung ke satu proses, sedangkan konsol CS dan tablet
+bisa di proses lain. Sejak 27 Des 2026:
+
+- **Channel per counter.** Gambar tidak lagi lewat channel bersama `mcs:room` (dulu setiap gambar sampai ke
+  semua proses: fan-out ±14× pada 21–23 Des, Redis keluar sampai 92 MiB/detik). Tiap counter punya channel
+  binary `mcs:frame:<counterId>`, dan proses hanya berlangganan selama memegang layar counter itu
+  (lepas 5 detik setelah layar terakhir ditutup).
+- **Tidak ada yang menonton, tidak disiarkan.** Proses yang memegang edge berhenti mengirim gambar counter
+  ke Redis selama tidak ada proses lain yang berlangganan (dicek dari hasil `PUBLISH`, dibangunkan lagi
+  saat ada layar baru).
+- **Binary.** Edge Linux 1.7.7+ mengirim gambar sebagai pesan binary (bukan base64 di JSON) setelah server
+  memberi tanda `frameBiner` di `edge_assign`; antar-proses dan ke layar juga binary.
+- **Foto bukti & AI dari proses mana pun.** Proses yang memegang edge menyimpan gambar terbaru tiap kamera
+  di Redis (`mcs:snap:<counterId>:<kamera>`, paling sering sekali per detik, berlaku 20 detik). Foto
+  baki/timbangan/timbangan air, foto KTP dari kamera, area layar timbangan, dan pembacaan AI memakai gambar
+  proses itu sendiri bila ada, kalau tidak dari snapshot. Foto timbangan air saat hasil alat masuk disimpan
+  di `mcs:airfoto:<counterId>` (6 jam).
+- Saat rolling deploy, server lama dan baru sempat berjalan bersama: gambar dari edge di server lama tetap
+  tampil di layar server baru, tetapi gambar dari edge di server baru tidak sampai ke layar di server lama
+  sampai semua pod baru.
+
+Hasil ukur lokal (3 proses server + Redis, 3 counter × 4 kamera, edge 10 gambar/detik, 60 KB per gambar,
+30 detik; di produksi kelipatan versi lama mengikuti jumlah proses, 18 pada 21–23 Des):
+
+| | Sebelum | Sesudah |
+|---|---|---|
+| Tanpa layar yang menonton: Redis keluar | 13,9 MiB/dtk (3×) | 0 (masuk 0,8 MiB/dtk: snapshot) |
+| Tanpa layar: CPU 3 proses | 6 detik-CPU | 1 detik-CPU |
+| Semua layar di proses lain (terburuk): Redis keluar | 27,5 MiB/dtk (3×) | 6,9 MiB/dtk (hanya 2 proses yang punya layar) |
+| Gambar per detik per kamera di layar | 10 | 5 |
+| Jeda edge → layar (p50 / p95) | 7 / 12 ms | 7 / 13 ms |
+
+**Metrik (DevOps).** `GET /metrics` (format Prometheus) aktif bila `METRICS_TOKEN` diisi, dengan header
+`Authorization: Bearer <METRICS_TOKEN>`. Per proses (label `proses`) dan per counter (label `counter`):
+`mcs_frame_published_total`, `mcs_frame_published_bytes_total`, `mcs_frame_received_total`,
+`mcs_frame_received_bytes_total`, `mcs_frame_skipped_no_viewer_total`, `mcs_frame_skipped_fps_total`,
+`mcs_frame_snapshot_bytes_total`, `mcs_frame_subscribed`. Satu scrape mengenai satu worker; jumlahkan per pod.
+Di Redis: `PUBSUB NUMSUB mcs:frame:<counterId>` dan `PUBSUB CHANNELS 'mcs:frame:*'`.
+
+**Uji beban di staging** sebelum menambah cabang (jangan ke produksi: skrip memakai token edge counter):
+
+```bash
+# counters.csv: satu baris per counter, <agent_token>,<display_token>
+node apps/server/scripts/loadtest-frames.mjs --servers https://staging.../ --tokens counters.csv \
+  --cams 4 --fps 5 --kb 60 --viewers 2 --seconds 120 --redis redis://...
+```
+
+Skrip melaporkan gambar terkirim dan sampai, jeda p50/p95 ke layar, serta byte masuk/keluar Redis dan
+fan-out. Pakai minimal 20 counter, lalu lihat CPU pod dan HPA selama berjalan. `--json` meniru edge lama.
 
 ## 17. Keamanan & privasi
 

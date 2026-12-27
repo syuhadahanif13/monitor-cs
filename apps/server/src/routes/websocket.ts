@@ -141,6 +141,8 @@ export async function websocketRoutes(app: FastifyInstance) {
         account: tgt.staff ? { nama: tgt.staff.nama } : null,
         counter: c ? { id: c.id, nama: c.nama, branch: c.branch } : null,
         reason: c ? null : 'Akun ini belum memasang tablet pelanggan. Pasang tablet (QR atau login) — edge langsung tersambung ke counter yang sama.',
+        // this server takes camera pictures as binary messages (Linux edge 1.7.7+ then sends them that way)
+        frameBiner: true,
       }),
     );
     if (!c) return; // waits; reconnected as soon as the account pairs a tablet
@@ -172,6 +174,7 @@ export async function websocketRoutes(app: FastifyInstance) {
         counter: pertama ? { id: pertama.id, nama, branch: pertama.branch } : null,
         counters: ikut.map((c) => c.nama),
         reason: pertama ? null : list.length ? 'Semua counter cabang sudah memakai edge masing-masing.' : 'Cabang ini belum punya counter.',
+        frameBiner: true,
       });
       if (kabar !== dikabari) {
         dikabari = kabar;

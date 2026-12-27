@@ -39,7 +39,7 @@ import { audit, one, pool, q } from '../db.ts';
 import { reportSlug, type StaffSession } from '../auth.ts';
 import { loadTx, loadTxMany, notaUrlOf, hasilUrlOf, berkasUrlOf } from '../txview.ts';
 import { fileUrl, saveFile, readStored, kompres, kirimFilePribadi } from '../storage.ts';
-import { latestFrame, publishTx, sendTx, sendScaleRoi, sendAirRoi, publishUnassigned, setPreview } from '../realtime.ts';
+import { frameTerbaru, publishTx, sendTx, sendScaleRoi, sendAirRoi, publishUnassigned, setPreview } from '../realtime.ts';
 import { prepareFrame, stopWeighing } from '../scale.ts';
 import { batalPanggil, catatLayanan, layaniPanggilan, panggil, rapikanTiket, tiketBelumDimulai } from '../antrian.ts';
 import { labelDariJawaban, simpanLatih } from '../airlatih.ts';
@@ -87,7 +87,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
     const mulai = performance.now();
     let img: { buf: Buffer; ext: string; mime: string };
     if (b.fromCamera) {
-      const frame = latestFrame(cid, 'baki');
+      const frame = await frameTerbaru(cid, 'baki');
       if (!frame) throw bad(`Kamera baki tidak mengirim gambar. Unggah foto ${jenis === 'ktp' ? 'KTP' : jenis === 'sim' ? 'SIM' : 'paspor'} sebagai gantinya.`);
       img = { buf: frame, ext: 'jpg', mime: 'image/jpeg' };
     } else {
@@ -217,7 +217,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
     const s = staffOf(req);
     const { cid } = req.params as { cid: string };
     const c = await counterForStaff(s, cid);
-    const frame = latestFrame(cid, 'timbangan');
+    const frame = await frameTerbaru(cid, 'timbangan');
     if (!frame) throw bad('Kamera timbangan belum mengirim gambar — nyalakan pratinjau kamera dulu');
     return reply.type('image/jpeg').header('cache-control', 'no-store').send(await prepareFrame(frame, c.scale_roi));
   });
@@ -245,7 +245,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
     const s = staffOf(req);
     const { cid } = req.params as { cid: string };
     const c = await counterForStaff(s, cid);
-    const frame = latestFrame(cid, 'air');
+    const frame = await frameTerbaru(cid, 'air');
     if (!frame) throw bad('Kamera timbangan air belum mengirim gambar — nyalakan pratinjau kamera dulu');
     return reply.type('image/jpeg').header('cache-control', 'no-store').send(await prepareFrame(frame, c.air_roi));
   });
@@ -256,7 +256,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
     const s = staffOf(req);
     const { cid } = req.params as { cid: string };
     const c = await counterForStaff(s, cid);
-    const frame = latestFrame(cid, 'air', 5000);
+    const frame = await frameTerbaru(cid, 'air', 5000);
     if (!frame) throw bad('Kamera timbangan air belum mengirim gambar');
     if (airBusy.has(cid)) throw bad('AI masih membaca layar — tunggu sebentar');
     airBusy.add(cid);

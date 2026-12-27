@@ -5,7 +5,22 @@ import { one, q } from './db.ts';
 import { forDisplay, loadActiveTx } from './txview.ts';
 import { fileUrl } from './storage.ts';
 import { onPanggilan, panggilanCounter } from './antrian.ts';
-import { onBackplane, originId, publish, publishFrame } from './backplane.ts';
+import {
+  ambilAirFoto,
+  ambilSnapshot,
+  backplaneEnabled,
+  berhentiFrame,
+  frameStat,
+  langganFrame,
+  onBackplane,
+  onFrameBackplane,
+  originId,
+  publish,
+  publishFrame,
+  simpanAirFoto,
+  simpanSnapshot,
+} from './backplane.ts';
+import { env } from './env.ts';
 import { isLeader } from './leader.ts';
 
 /** Device XRF readings not yet attached to an item, for this counter (or un-stamped). */
@@ -121,15 +136,21 @@ export function parseCams(v: unknown): CamRole[] | undefined {
 /** Newest picture of a camera; decoded only when the server itself needs it (AI reading, photo proof). */
 class Frame {
   readonly at: number;
-  readonly data: string;
+  private b64?: string;
   private decoded?: Buffer;
   private binary?: Buffer;
-  constructor(data: string, at = Date.now()) {
-    this.data = data;
+  /** From base64 (JSON from an Android edge or a browser camera) or straight from the JPEG bytes. */
+  constructor(src: { data: string } | { buf: Buffer }, at = Date.now()) {
+    if ('buf' in src) this.decoded = src.buf;
+    else this.b64 = src.data;
     this.at = at;
   }
+  /** base64, only for screens that still take pictures inside JSON. */
+  get data(): string {
+    return (this.b64 ??= this.decoded!.toString('base64'));
+  }
   get buf(): Buffer {
-    return (this.decoded ??= Buffer.from(this.data, 'base64'));
+    return (this.decoded ??= Buffer.from(this.b64!, 'base64'));
   }
   /**
    * The picture as one binary WebSocket message: [length of the camera name][camera name][JPEG]. A third smaller
@@ -285,8 +306,9 @@ onBackplane((ev) => {
       localBroadcast(counterId, String(ev.data), ev.only ?? undefined);
       break;
     case 'frame': {
+      // Old servers (before the per-counter frame channels) during a rolling deploy: still shown.
       // A shared Head Store edge sends one picture for all the counters it serves.
-      const f = new Frame(String(ev.data), Number(ev.at) || Date.now());
+      const f = new Frame({ data: String(ev.data) }, Number(ev.at) || Date.now());
       const text = frameText(ev.cam, f);
       for (const id of Array.isArray(ev.counterIds) ? ev.counterIds.map(String) : [counterId]) {
         const x = room(id);
@@ -353,7 +375,8 @@ function applyRemoteState(counterId: string, r: Room, key: string, value: any) {
       break;
     case 'deviceAir':
       r.deviceAir = value;
-      r.deviceAirFoto = latestFrame(counterId, 'air', 15_000);
+      // the process holding the edge keeps the picture in Redis (deviceAirFotoAsync reads it)
+      r.deviceAirFoto = null;
       break;
     case 'airCam':
       r.airCam = value;
@@ -437,7 +460,11 @@ export async function joinClient(counterId: string, ws: WebSocket, kind: Kind, o
     csId: kind === 'staff' && opts.staff?.role === 'cs' ? opts.staff.sid : null,
   };
   r.clients.add(entry);
-  ws.on('close', () => r.clients.delete(entry));
+  perbaruiLangganan(counterId);
+  ws.on('close', () => {
+    r.clients.delete(entry);
+    perbaruiLangganan(counterId);
+  });
   // The customer tablet says which cameras it shows now: only those pictures are sent (a camera just added gets
   // its newest picture right away).
   ws.on('message', (raw) => {
@@ -464,8 +491,59 @@ export async function joinClient(counterId: string, ws: WebSocket, kind: Kind, o
     startXrfWatch();
   }
   await publishTx(counterId); // transaction first, camera frames after
+  // The edge is on another process and this one just started listening: show its newest pictures at once.
+  if (backplaneEnabled() && !r.agent && !r.deviceCams.size) await isiDariSnapshot(counterId);
   for (const cam of r.frames.keys()) sendFrame(r, entry, cam);
 }
+
+/** Newest picture of each camera from Redis, when this process has none (or only older ones). */
+async function isiDariSnapshot(counterId: string) {
+  const r = room(counterId);
+  await Promise.all(
+    CAMS.map(async (cam) => {
+      const s = await ambilSnapshot(counterId, cam);
+      if (!s || Date.now() - s.at > 10_000 || (r.frames.get(cam)?.at ?? 0) >= s.at) return;
+      r.frames.set(cam, new Frame({ buf: s.buf }, s.at));
+    }),
+  );
+}
+
+/**
+ * A process listens to a counter's frame channel only while it holds a screen of that counter. The last screen
+ * closing stops it a few seconds later (a reload does not unsubscribe and subscribe again).
+ */
+const lepasTimer = new Map<string, NodeJS.Timeout>();
+function perbaruiLangganan(counterId: string) {
+  if (!backplaneEnabled()) return;
+  const r = room(counterId);
+  clearTimeout(lepasTimer.get(counterId));
+  lepasTimer.delete(counterId);
+  if (r.clients.size) return langganFrame(counterId);
+  const t = setTimeout(() => {
+    lepasTimer.delete(counterId);
+    if (r.clients.size) return;
+    berhentiFrame(counterId);
+    // pictures from another process are not kept once nobody here shows them
+    if (!r.agent && !r.deviceCams.size) r.frames.clear();
+  }, 5000);
+  t.unref?.();
+  lepasTimer.set(counterId, t);
+}
+
+// Frames another process published for a counter whose screen is here.
+onFrameBackplane((counterId, h, jpeg) => {
+  if (!CAMS.includes(h.cam as CamRole)) return;
+  const cam = h.cam as CamRole;
+  const r = room(counterId);
+  if ((r.frames.get(cam)?.at ?? 0) > h.at) return; // an older picture that arrived late
+  const f = new Frame({ buf: jpeg }, h.at);
+  r.frames.set(cam, f);
+  let text: string | undefined;
+  for (const c of r.clients) {
+    if (!c.biner) text ??= frameText(cam, f);
+    sendFrame(r, c, cam, text);
+  }
+});
 
 const XRF_RUN_IDLE_MS = 5 * 60_000; // stops by itself when CS forgets "Selesai"
 
@@ -635,7 +713,15 @@ export function joinAgent(counterId: string, ws: WebSocket, shared = false): boo
 
   r.edgeStatus = null;
   publish({ t: 'state', counterId, key: 'edge', value: { status: null, at: 0 } });
-  const onMessage = (raw: unknown) => {
+  const onMessage = (raw: unknown, isBinary?: boolean) => {
+    // a picture as a binary message (Linux edge 1.7.7+): no JSON, no base64
+    if (isBinary) {
+      if (sharedAgents.has(ws)) {
+        const ids = sharedRooms(ws);
+        if (ids[0] === counterId) onFrameMessage(ids, raw, true);
+      } else onFrameMessage([counterId], raw, true);
+      return;
+    }
     const msg = parse(raw);
     if (msg?.type === 'edge_status' && msg.status && typeof msg.status === 'object' && String(raw).length < 50_000) {
       r.edgeStatus = msg.status;
@@ -662,6 +748,7 @@ export function joinAgent(counterId: string, ws: WebSocket, shared = false): boo
       };
       // proof: the water-scale camera at the moment the measurement finished (the display shows the result)
       r.deviceAirFoto = latestFrame(counterId, 'air', 15_000);
+      simpanAirFoto(counterId, r.deviceAirFoto);
       publish({ t: 'state', counterId, key: 'deviceAir', value: r.deviceAir });
       broadcast(counterId, { type: 'air_live', reading: r.deviceAir });
       return;
@@ -738,7 +825,7 @@ export function joinDeviceCam(counterId: string, ws: WebSocket) {
   publish({ t: 'devicecam_presence', counterId });
   broadcast(counterId, { type: 'agent', online: true });
   void publishTx(counterId);
-  ws.on('message', (raw) => onFrameMessage([counterId], raw));
+  ws.on('message', (raw, isBinary) => onFrameMessage([counterId], raw, isBinary));
   ws.on('close', () => {
     r.deviceCams.delete(ws);
     broadcast(counterId, { type: 'agent', online: camsOnline(r) });
@@ -796,23 +883,52 @@ export function sendToAgent(counterId: string, msg: unknown): boolean {
 }
 
 /** A camera picture from an edge or browser camera, for every counter it serves (a Head Store edge serves several). */
-function onFrameMessage(counterIds: string[], raw: unknown) {
+function onFrameMessage(counterIds: string[], raw: unknown, isBinary = false) {
   if (!counterIds.length) return;
-  const msg = parse(raw);
-  if (!msg) return;
-  if (msg.type === 'frame' && ['baki', 'timbangan', 'xrf', 'air'].includes(msg.cam) && typeof msg.data === 'string') {
-    const f = new Frame(msg.data);
-    // Other processes need the picture too: their screens, and latestFrame() for AI/photo proof. One message for all counters.
-    publishFrame({ t: 'frame', counterId: counterIds[0], counterIds: counterIds.length > 1 ? counterIds : undefined, cam: msg.cam, data: msg.data, at: f.at });
-    let text: string | undefined;
-    for (const id of counterIds) {
-      const r = room(id);
-      r.frames.set(msg.cam, f);
-      if (!r.clients.size) continue;
-      text ??= frameText(msg.cam, f);
-      for (const c of r.clients) sendFrame(r, c, msg.cam, text);
+  const got = isBinary ? binaryFrame(raw) : jsonFrame(raw);
+  if (!got) return;
+  const { cam } = got;
+  // Preview at the counter: at most FRAME_MAX_FPS pictures a second per camera, whatever the edge is set to.
+  const key = `${counterIds[0]}:${cam}`;
+  const now = Date.now();
+  if (now - (lastTaken.get(key) ?? 0) < 1000 / env.frameMaxFps - 15) {
+    frameStat(counterIds[0]).skippedFps++;
+    return;
+  }
+  lastTaken.set(key, now);
+  const f = got.make(now);
+  let text: string | undefined;
+  for (const id of counterIds) {
+    const r = room(id);
+    r.frames.set(cam, f);
+    // Other processes: only those with a screen of this counter (own channel), and a snapshot for photo proof / AI.
+    if (backplaneEnabled()) {
+      publishFrame(id, cam, f.at, () => f.buf);
+      simpanSnapshot(id, cam, f.at, () => f.buf);
+    }
+    for (const c of r.clients) {
+      if (!c.biner) text ??= frameText(cam, f);
+      sendFrame(r, c, cam, text);
     }
   }
+}
+const lastTaken = new Map<string, number>();
+
+/** {type:"frame", cam, data: base64} — Android edge, browser camera, Linux edge before 1.7.7. */
+function jsonFrame(raw: unknown): { cam: CamRole; make: (at: number) => Frame } | null {
+  const msg = parse(raw);
+  if (msg?.type !== 'frame' || !CAMS.includes(msg.cam) || typeof msg.data !== 'string') return null;
+  return { cam: msg.cam, make: (at) => new Frame({ data: msg.data }, at) };
+}
+
+/** [length of the camera name][camera name][JPEG], the same shape the server sends to screens. */
+function binaryFrame(raw: unknown): { cam: CamRole; make: (at: number) => Frame } | null {
+  const b = Buffer.isBuffer(raw) ? raw : Array.isArray(raw) ? Buffer.concat(raw) : raw instanceof ArrayBuffer ? Buffer.from(raw) : null;
+  if (!b || b.length < 4) return null;
+  const n = b[0];
+  const cam = b.subarray(1, 1 + n).toString('ascii') as CamRole;
+  if (!CAMS.includes(cam) || b.length <= 1 + n) return null;
+  return { cam, make: (at) => new Frame({ buf: b.subarray(1 + n) }, at) };
 }
 
 const frameText = (cam: CamRole, f: Frame) => JSON.stringify({ type: 'frame', cam, data: f.data, at: f.at });
@@ -839,9 +955,26 @@ function sendFrame(r: Room, c: Client, cam: CamRole, text?: string) {
   });
 }
 
+/** Newest picture this process holds (its edge, or a screen of the counter is here). */
 export function latestFrame(counterId: string, cam: CamRole, maxAgeMs = 10_000): Buffer | null {
   const f = room(counterId).frames.get(cam);
   return f && Date.now() - f.at < maxAgeMs ? f.buf : null;
+}
+
+/**
+ * Newest picture of a camera wherever the edge is connected: this process's own, else the snapshot in Redis
+ * (written by the process holding the edge, at most once a second). For photo proof and the AI reading.
+ */
+export async function latestFrameInfo(counterId: string, cam: CamRole, maxAgeMs = 10_000): Promise<{ at: number; buf: Buffer } | null> {
+  const f = room(counterId).frames.get(cam);
+  const own = f && Date.now() - f.at < maxAgeMs ? { at: f.at, buf: f.buf } : null;
+  // own picture is current when this process holds the edge or listens to the counter's frames
+  if (own || !backplaneEnabled()) return own;
+  const s = await ambilSnapshot(counterId, cam);
+  return s && Date.now() - s.at < maxAgeMs ? s : null;
+}
+export async function frameTerbaru(counterId: string, cam: CamRole, maxAgeMs = 10_000): Promise<Buffer | null> {
+  return (await latestFrameInfo(counterId, cam, maxAgeMs))?.buf ?? null;
 }
 
 export function setScale(counterId: string, reading: ScaleReading | null) {
@@ -871,3 +1004,7 @@ export interface DeviceAir {
 export const deviceAirReading = (counterId: string): DeviceAir | null => room(counterId).deviceAir;
 /** The water-scale camera picture taken when that measurement came in (null when the camera sent none). */
 export const deviceAirFoto = (counterId: string): Buffer | null => room(counterId).deviceAirFoto;
+/** Same, wherever the edge is connected (the process holding it keeps the picture in Redis). */
+export async function deviceAirFotoAsync(counterId: string): Promise<Buffer | null> {
+  return room(counterId).deviceAirFoto ?? (backplaneEnabled() ? await ambilAirFoto(counterId) : null);
+}

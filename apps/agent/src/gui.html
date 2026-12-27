@@ -156,7 +156,7 @@ textarea{min-height:76px;resize:vertical;font-family:ui-monospace,Menlo,monospac
 
         <div class="row">
           <div><label for="fps">Gambar per detik</label><select id="fps"></select></div>
-          <div><label for="width">Lebar gambar (px)</label><input id="width" type="number" min="320" max="1920" step="10"></div>
+          <div><label for="width">Lebar gambar (px)</label><input id="width" type="number" min="320" max="1280" step="10"></div>
         </div>
 
         <label for="scaleMode">Timbangan</label>
@@ -405,9 +405,9 @@ function fillForm() {
       i.hidden = s.value !== 'rtsp';
       if (!i.hidden) i.focus();
     };
-  $('fps').innerHTML = [...new Set([0.5, 1, 2, 5, 10, 15, 20, Number(c.fps) || 1])].sort((a, b) => a - b)
+  $('fps').innerHTML = [...new Set([0.5, 1, 2, 3, 5, Math.min(5, Number(c.fps) || 1)])].sort((a, b) => a - b)
     .map((n) => `<option value="${n}">${String(n).replace('.', ',')}${n >= 10 ? ' (butuh internet cepat)' : ''}</option>`).join('');
-  $('fps').value = String(Number(c.fps) || 1);
+  $('fps').value = String(Math.min(5, Number(c.fps) || 1));
   $('width').value = c.width;
   const scl = c.scale || { mode: 'off', port: 'auto', baud: 9600, parity: 'none', poll: '' };
   $('scaleMode').value = scl.mode;

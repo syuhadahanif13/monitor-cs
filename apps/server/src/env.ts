@@ -51,6 +51,10 @@ export const env = {
   // Multi-process resilience (Fase 2): Redis pub/sub backplane between processes, and how many
   // cluster workers this pod forks. Both default to the old single-process behaviour.
   redisUrl: (process.env.REDIS_URL || '').trim(),
+  /** Camera pictures a second the server takes per camera (preview at the counter); more is dropped. */
+  frameMaxFps: Math.min(20, Math.max(0.5, Number(process.env.FRAME_MAX_FPS || 5) || 5)),
+  /** Bearer token for GET /metrics (Prometheus); empty = /metrics off. */
+  metricsToken: (process.env.METRICS_TOKEN || '').trim(),
   clusterWorkers: Math.max(1, Math.min(16, Number(process.env.CLUSTER_WORKERS || 1) || 1)),
   // Fastify log level: production defaults to warn (errors and slow requests only), elsewhere info.
   logLevel: (process.env.LOG_LEVEL || '').trim() || (process.env.NODE_ENV === 'production' ? 'warn' : 'info'),
