@@ -21,6 +21,7 @@ import { startIonbitKunjungan } from './ionbitkunjungan.ts';
 import { startCustomerVerifiedPublisher } from './customerverified.ts';
 import { startBackplane } from './backplane.ts';
 import { metricsRoutes } from './metrics.ts';
+import { edgeOtaRoutes } from './edgeota.ts';
 import { isLeader, onLeadership, startLeaderElection, withSchemaLock } from './leader.ts';
 
 // Logging: Fastify's own request logging printed two info lines per request (incoming + completed), which in
@@ -114,6 +115,8 @@ await app.register(antrianRoutes, { prefix: '/api/antrian/v1' });
 app.get('/api/health', async () => ({ ok: true }));
 // Prometheus (DevOps): lalu lintas frame kamera per counter; mati bila METRICS_TOKEN kosong.
 await app.register(metricsRoutes);
+// Update jarak jauh edge Linux: daftar versi & pemicu untuk watcher DevOps (EDGE_OTA_TOKEN).
+await app.register(edgeOtaRoutes);
 
 // Web app manifest, so Chrome on Android can install the app full screen like a native app.
 // The start page differs: staff open /admin; a customer tablet opens its own /tablet/<token>.

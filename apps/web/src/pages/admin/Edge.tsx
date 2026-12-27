@@ -25,6 +25,8 @@ interface EdgeStatus {
   version: string;
   platform?: string;
   uptimeSec?: number;
+  /** Edge Linux ≥ 1.7.8 installed from the .deb: the server can update it. */
+  ota?: boolean;
   config: { cameras: Record<Role, string>; fps: number; width: number; xrf: { mode: string; host: string }; scale?: ScaleCfg; airScale?: ScaleCfg & { alat?: string } };
   videoDevices: string[];
   /** Edge ≥ 1.5.6: label per webcam path (name · USB port), the path being /dev/v4l/by-path/…-video-index0. */
@@ -57,11 +59,45 @@ interface EdgeCounter {
   browserCams: number;
   edge: EdgeStatus | null;
   edgeAt: string | null;
+  /** Last remote update of this counter's edge (command of the server or report of the edge). */
+  update?: { dari: string | null; ke: string; status: string; alasan: string | null; at: string } | null;
+}
+
+const UPDATE_LABEL: Record<string, string> = {
+  dikirim: 'update dikirim',
+  ditunda: 'update ditunda',
+  ditolak: 'update ditolak',
+  mulai: 'sedang update',
+  sukses: 'update berhasil',
+  gagal: 'update gagal',
+  rollback: 'update gagal, kembali ke versi lama',
+};
+function versiLebihLama(a: string, b: string) {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) < (pb[i] || 0);
+  return false;
+}
+function UpdateInfo({ c, target }: { c: EdgeCounter; target: string | null }) {
+  const u = c.update;
+  const v = c.edge?.version;
+  const lama = !!(target && v && versiLebihLama(v, target));
+  if (!u && !lama) return null;
+  const buruk = u && ['gagal', 'rollback', 'ditolak'].includes(u.status);
+  return (
+    <small className="muted" style={{ display: 'block', padding: '0 14px', color: buruk ? 'var(--bad, #c0392b)' : undefined }} title={u?.alasan ?? undefined}>
+      {lama && `Versi target ${target}${c.edge?.ota === false ? ' — pasang 1.7.8 manual sekali agar bisa update otomatis' : ''}. `}
+      {u && `${UPDATE_LABEL[u.status] ?? u.status} ${u.dari ?? '?'} → ${u.ke} · ${new Date(u.at).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })}${u.alasan ? ` · ${u.alasan}` : ''}`}
+    </small>
+  );
 }
 interface EdgeList {
   branch: { id: string; kode: string; nama: string };
   role: string;
   counters: EdgeCounter[];
+  /** Edge Linux version the server updates to (null = none found). */
+  target?: string | null;
+  otaMode?: 'off' | 'pilot' | 'on';
   /** Edges signed in with a Head Store account: each stays at the counter chosen here, for every CS there. */
   edgeHeadStore?: { id: string; akun: string; host: string | null; counterId: string | null; masuk: string; terakhir: string | null }[];
 }
@@ -135,7 +171,7 @@ export default function Edge() {
         {data && <EdgeHeadStore data={data} run={run} />}
 
         <div className="edge-grid">
-          {data?.counters.map((c) => <EdgeCard key={c.id} c={c} run={run} />)}
+          {data?.counters.map((c) => <EdgeCard key={c.id} c={c} run={run} target={data?.target ?? null} />)}
         </div>
 
         <details className="card edge-help">
@@ -178,7 +214,7 @@ function CopyBox({ text, onCopy }: { text: string; onCopy: () => void }) {
   );
 }
 
-function EdgeCard({ c, run }: { c: EdgeCounter; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
+function EdgeCard({ c, run, target }: { c: EdgeCounter; run: (fn: () => Promise<unknown>, ok?: string) => void; target: string | null }) {
   const [panel, setPanel] = useState<'' | 'preview' | 'config' | 'pair'>('');
   const e = c.edge;
   const toggle = (p: typeof panel) => setPanel(panel === p ? '' : p);
@@ -195,6 +231,7 @@ function EdgeCard({ c, run }: { c: EdgeCounter; run: (fn: () => Promise<unknown>
         </span>
         <small>{e ? `${e.host} · v${e.version}` : c.online ? 'Edge Android / versi lama' : ''}</small>
       </header>
+      <UpdateInfo c={c} target={target} />
       <div className="body">
         {e ? (
           <>

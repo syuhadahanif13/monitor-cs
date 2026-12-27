@@ -55,6 +55,19 @@ export const env = {
   frameMaxFps: Math.min(20, Math.max(0.5, Number(process.env.FRAME_MAX_FPS || 5) || 5)),
   /** Bearer token for GET /metrics (Prometheus); empty = /metrics off. */
   metricsToken: (process.env.METRICS_TOKEN || '').trim(),
+  /**
+   * Remote update (OTA) of the Linux edge: off (default) | pilot (only the counters / branch codes in EDGE_OTA_PILOT)
+   * | on (every edge). Runs only when the counter is idle; see edgeota.ts.
+   */
+  edgeOta: (['off', 'pilot', 'on'].includes((process.env.EDGE_OTA || '').trim()) ? (process.env.EDGE_OTA || '').trim() : 'off') as 'off' | 'pilot' | 'on',
+  edgeOtaPilot: (process.env.EDGE_OTA_PILOT || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+  /** Target version (e.g. 1.7.8); empty = the newest edge-v* release on GitHub. */
+  edgeOtaVersion: (process.env.EDGE_OTA_VERSION || '').trim().replace(/^v/, ''),
+  edgeOtaRepo: (process.env.EDGE_OTA_REPO || 'syuhadahanif13/monitor-cs').trim(),
+  /** Instead of GitHub: a JSON {version, assets: {arm64: {url, sha256}, amd64: {…}}} (staging mirror, tests). */
+  edgeOtaManifest: (process.env.EDGE_OTA_MANIFEST || '').trim(),
+  /** Bearer token of the DevOps watcher for /api/ops/edge-* (list and trigger); empty = those endpoints off. */
+  edgeOtaToken: (process.env.EDGE_OTA_TOKEN || '').trim(),
   clusterWorkers: Math.max(1, Math.min(16, Number(process.env.CLUSTER_WORKERS || 1) || 1)),
   // Fastify log level: production defaults to warn (errors and slow requests only), elsewhere info.
   logLevel: (process.env.LOG_LEVEL || '').trim() || (process.env.NODE_ENV === 'production' ? 'warn' : 'info'),

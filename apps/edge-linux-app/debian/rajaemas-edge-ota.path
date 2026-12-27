@@ -1,0 +1,9 @@
+[Unit]
+Description=Raja Emas Edge — permintaan update dari server
+
+[Path]
+PathExists=/var/lib/rajaemas-edge/ota/request.json
+Unit=rajaemas-edge-ota.service
+
+[Install]
+WantedBy=multi-user.target

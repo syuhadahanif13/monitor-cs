@@ -20,8 +20,9 @@ import { XrfPuller, DEFAULT_XRF_PATH, alasanFetch } from './xrf.js';
 import { BAUDS, DEFAULT_SCALE, ScaleReader, listSerialPorts } from './scale.js';
 import { AIR_DEVICES, AirScaleReader, DEFAULT_AIR_SCALE } from './airscale.js';
 import { LcdThread } from './lcdthread.js';
+import { createOta, otaSupported } from './ota.js';
 
-const VERSION = '1.7.7';
+const VERSION = '1.7.8';
 // cameras: tray, scale, XRF device, water scale (density meter)
 const ROLES = ['baki', 'timbangan', 'xrf', 'air'];
 const argi = process.argv.indexOf('--config');
@@ -300,6 +301,19 @@ setInterval(() => {
   wasOn = on;
 }, 1000);
 
+// Second idle gate of a remote update (the server checks first): nothing may be going on at the counter.
+const ota = createOta({
+  version: VERSION,
+  log,
+  send: (m) => {
+    if (ws?.readyState !== WebSocket.OPEN) return false;
+    ws.send(JSON.stringify(m));
+    return true;
+  },
+  // active = the server has the cameras on (transaction or a CS preview); the app window's own preview does not count
+  sibuk: () => (active ? 'counter sedang melayani transaksi' : testing() ? 'uji kamera berjalan' : null),
+});
+
 let reconnectTimer = null;
 function connect() {
   clearTimeout(reconnectTimer);
@@ -329,7 +343,10 @@ function connect() {
       sock.frameBiner = !!msg.frameBiner;
       authError = null;
       log.info(assign.counter ? `Counter: ${assign.counter.nama} · ${assign.counter.branch}${assign.account ? ` (akun ${assign.account.nama})` : ''}` : `Menunggu: ${assign.reason}`);
+      if (assign.counter) ota.laporHasil(); // outcome of an update that restarted this service
     } else if (msg.type === 'active') setActive(!!msg.on);
+    // remote update (server decides the version; only when the counter is idle, see ota.js)
+    else if (msg.type === 'edge_update') ota.handle(msg);
     // LCD area of the scale camera, set in the console (sent on connect and whenever it changes)
     else if (msg.type === 'air_roi') {
       airLcd.setRoi(msg.roi);
@@ -688,6 +705,7 @@ function statusJson() {
       : null,
     host: os.hostname(),
     version: VERSION,
+    ota: otaSupported(), // can be updated by the server (package install, 1.7.8+)
   };
 }
 

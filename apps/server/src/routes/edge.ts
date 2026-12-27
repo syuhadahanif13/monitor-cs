@@ -3,6 +3,8 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { audit, one, q, urutCounter } from '../db.ts';
 import { edgeOnline, room, sendToAgent, setPreview } from '../realtime.ts';
 import { HttpError, adminOf, bad, isAdmin, reconnectEdges, staffOf } from './bersama.ts';
+import { targetEdge, updateTerakhir } from '../edgeota.ts';
+import { env } from '../env.ts';
 
 export async function edgeRoutes(app: FastifyInstance) {
   // ---------- Panel edge (/edge): status & pengaturan edge Orange Pi dari website ----------
@@ -22,6 +24,7 @@ export async function edgeRoutes(app: FastifyInstance) {
         [s.branchId],
       ),
     ]);
+    const akhirUpdate = await updateTerakhir(counters.map((c: any) => c.id));
     return {
       branch,
       role: s.role,
@@ -33,6 +36,8 @@ export async function edgeRoutes(app: FastifyInstance) {
         masuk: e.created_at,
         terakhir: e.last_seen_at,
       })),
+      target: (await targetEdge().catch(() => null))?.version ?? null,
+      otaMode: env.edgeOta,
       counters: counters.map((c) => {
         const r = room(c.id);
         return {
@@ -45,6 +50,8 @@ export async function edgeRoutes(app: FastifyInstance) {
           // Linux edge ≥ 1.1 reports its status; the Android edge and older versions only show online/offline.
           edge: r.edgeStatus && Date.now() - r.edgeAt < 30_000 ? r.edgeStatus : null,
           edgeAt: r.edgeAt ? new Date(r.edgeAt).toISOString() : null,
+          // remote update: last command / report (edge Linux 1.7.8+)
+          update: akhirUpdate.get(c.id) ?? null,
         };
       }),
     };

@@ -1,0 +1,19 @@
+[Unit]
+Description=Raja Emas Edge — update jarak jauh (unduh, cek checksum, pasang, rollback)
+After=network-online.target
+Wants=network-online.target
+# a request from the edge, or an update a power cut interrupted (finished or rolled back at boot)
+ConditionPathExists=|/var/lib/rajaemas-edge/ota/request.json
+ConditionPathExists=|/var/lib/rajaemas-edge-ota/job.json
+
+[Service]
+Type=oneshot
+# The update runs in its own transient unit (log: journalctl -u rajaemas-edge-ota-job), from a copy of the script:
+# installing replaces this unit file and the script and reloads systemd, which must not stop the update
+# halfway. One at a time: a request that comes while one runs waits for it (bash reads a script as it goes, so
+# the copy is not replaced under a running update).
+ExecStart=/bin/sh -c 'while systemctl -q is-active rajaemas-edge-ota-job; do sleep 5; done; cp -f /usr/lib/rajaemas-edge/ota-update.sh /run/rajaemas-edge-ota.sh && exec systemd-run --quiet --collect --unit=rajaemas-edge-ota-job /bin/bash /run/rajaemas-edge-ota.sh'
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

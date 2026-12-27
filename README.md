@@ -19,6 +19,8 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 
 | Fitur | Ringkas | Bagian |
 |---|---|---|
+| Update jarak jauh edge Linux (OTA) | Server mengirim perintah update (versi target, alamat paket, SHA-256) ke edge Linux lewat koneksinya sendiri saat loket idle; edge mengecek lagi, pemasang root mengunduh hanya dari rilis edge, mencocokkan checksum, memasang, dan kembali ke versi lama sendiri bila versi baru tidak jalan atau tidak tersambung dalam 150 detik (juga setelah listrik mati di tengah update). Hasil tercatat di `edge_updates`, tampil di panel `/edge`, dan dibaca watcher DevOps lewat `/api/ops/edge-versions`. `EDGE_OTA` bawaan mati. Butuh edge Linux 1.7.8 yang dipasang manual sekali | [Update jarak jauh](#update-jarak-jauh-edge-linux-ota) |
+| Index trigram pencarian | Migrasi `0032_pg_trgm.sql` memasang `pg_trgm` dan 5 index GIN untuk pencarian `ILIKE '%kata%'` (nomor dan nama pelanggan transaksi, kode dan nama barang, keterangan mutasi bank). Di staging dan produksi index ini sudah dipasang DevOps pada 27 Des 2026, jadi migrasinya tidak mengubah apa pun di sana; database baru atau hasil restore ikut mendapatnya | [14](#14-database) |
 | Frame kamera hemat server | Gambar kamera hanya ke proses yang memegang layar counter itu (channel Redis per counter, binary), tidak disiarkan bila tidak ada yang menonton, paling banyak 5 gambar/detik per kamera dan lebar 1280 px; foto bukti dan AI memakai snapshot di Redis; `/metrics` untuk DevOps dan skrip uji beban. Butuh edge Linux 1.7.7 untuk upload binary | [16.1](#161-frame-kamera-di-antara-proses-server-redis) |
 | Penugasan counter & antrian sinkron | Head Store menugaskan CS ke counter (*Head Store → Counter*); CS juga bisa memilih counter sendiri di konsol atau dengan memasang tablet, dan pilihannya menimpa penugasan Head Store. Satu counter satu CS. `GET /counters` di API antrian mengikuti penugasan ini (`staff.assigned_by`), jadi CS di layar antrian sama dengan Monitoring CS | [Tablet pelanggan](#tablet-pelanggan) · [12](#12-referensi-api) · [panduan antrian](docs/ANTRIAN-API.md#52-get-counters) |
 | Split pembayaran ke dua rekening | CS membagi dana Jual ke dua rekening di tahap Surat persetujuan; rekening 2 boleh atas nama orang lain (suami/istri, anak, …) dengan KTP kedua dan pernyataan hubungan dari penjual; tablet meminta dan mengecek kedua rekening; Finance wajib mengunggah bukti untuk tiap transfer | [5.6](#56-persetujuan-validasi-bast) · [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
@@ -1099,6 +1101,79 @@ Status rinci dan pengaturan dari panel butuh aplikasi edge Linux **1.1+** (edge 
 online/offline saja. Setiap perintah dari panel dicatat di audit log (`edge.config`, `edge.test`,
 `edge.restart`).
 
+### Update jarak jauh edge Linux (OTA)
+
+Edge Linux **1.7.8+** yang dipasang dari paket `.deb` bisa naik versi sendiri tanpa kunjungan ke cabang.
+Edge yang masih 1.7.7 atau lebih lama belum punya mekanisme ini, jadi perlu dipasang 1.7.8 manual
+sekali. Sesudah itu semua rilis berikutnya masuk otomatis. Edge Android tidak ikut.
+
+**Alur:**
+
+1. **Versi target ditentukan server.** Bawaannya rilis `edge-v*` terbaru di GitHub (`EDGE_OTA_REPO`).
+   SHA-256 tiap paket diambil dari *digest* aset rilis. Bisa juga dipatok ke versi tertentu
+   (`EDGE_OTA_VERSION`) atau diambil dari manifest staging (`EDGE_OTA_MANIFEST`). Target disimpan
+   sementara 10 menit.
+2. **Pengecekan berkala.** Setiap edge melaporkan status tiap ±5 detik. Paling banyak sekali per menit,
+   server memeriksa empat syarat:
+   - edge mendukung OTA;
+   - versinya lebih lama dari target;
+   - ada paket untuk arsitekturnya (arm64/amd64);
+   - **loket idle**: tidak ada transaksi aktif, pratinjau kamera, uji XRF, atau uji timbangan air.
+
+   Kalau semua terpenuhi, server mengirim `edge_update` berisi versi, alamat, dan sha256 lewat koneksi
+   WebSocket edge yang sudah terautentikasi.
+3. **Pengecekan kedua di edge.** Edge menunda update (`ditunda`) kalau loketnya aktif atau uji kamera
+   sedang berjalan. Kalau loket kosong, edge menulis permintaan untuk pemasang root
+   (`rajaemas-edge-ota.path` → `rajaemas-edge-ota.service`), lalu melapor `mulai`.
+4. **Pemasang root** (`/usr/lib/rajaemas-edge/ota-update.sh`, berjalan sebagai unit transient
+   `rajaemas-edge-ota-job`):
+   - memindahkan permintaan ke folder khusus root, supaya tidak bisa diubah lagi oleh layanan edge;
+   - **menolak** paket kalau salah satu kondisi ini terjadi:
+     - alamatnya bukan rilis edge (`OTA_URL_PREFIX`);
+     - versinya tidak lebih baru dari yang terpasang;
+     - SHA-256 tidak cocok;
+     - nama paket bukan `raja-emas-edge`;
+     - versi di dalam paket berbeda dari target;
+   - menyimpan versi yang sedang terpasang sebagai cadangan;
+   - memasang lewat `apt-get`, yang juga memasang dependensi baru;
+   - menunggu `/status` lokal menunjukkan versi baru **dan tersambung ke server**, dua kali berturut-turut
+     dalam 150 detik.
+5. **Rollback.** Kalau gagal pasang, gagal start, atau tidak tersambung, versi lama dipasang lagi dan
+   dicek dengan cara yang sama. Hasilnya `rollback`, atau `gagal` kalau versi lama pun tidak tersambung.
+   Kalau listrik mati di tengah update, unit yang sama berjalan lagi saat perangkat menyala lalu
+   menyelesaikan update atau mengembalikan versi lama. Config dan pasangan counter
+   (`/etc/rajaemas-edge`, `/var/lib/rajaemas-edge`) tidak tersentuh. Downtime normal ±20–30 detik.
+6. **Laporan.** Edge mengirim `edge_update_result` dengan status (`ditunda`, `ditolak`, `mulai`,
+   `sukses`, `gagal`, atau `rollback`), versi dari dan ke, serta alasan. Laporan yang ditulis pemasang
+   ikut terkirim setelah layanan menyala lagi. Server mencatatnya di `edge_updates` (migrasi 0033).
+   Versi yang ditolak, gagal, atau di-rollback tidak dicoba lagi di counter itu selama 6 jam.
+
+**Mengaktifkan:**
+- `EDGE_OTA` bawaannya `off`.
+- Untuk uji, pakai `EDGE_OTA=pilot` dengan `EDGE_OTA_PILOT=<kode cabang atau id counter>,…` di satu
+  Orange Pi pusat atau staging.
+- Setelah uji lancar, pakai `EDGE_OTA=on` untuk semua cabang.
+
+**Melihat hasil:**
+- Panel `/edge` menampilkan versi target dan update terakhir tiap counter.
+- Watcher DevOps memakai header `Authorization: Bearer <EDGE_OTA_TOKEN>`:
+  - `GET /api/ops/edge-versions` memberi mode, target, dan tiap edge yang tersambung: versi, `ota`,
+    `perluUpdate`, `melayani`, dan `updateTerakhir`;
+  - `POST /api/ops/edge-update/<counterId>` meminta pengecekan sekarang, tetap dengan gerbang idle dan
+    jeda gagal yang sama.
+
+**Log di Orange Pi:** `journalctl -u rajaemas-edge-ota-job`. Hasil terakhir ada di
+`/var/lib/rajaemas-edge/ota/result.sent.json`.
+
+**Uji yang sudah dijalankan** (Debian bookworm arm64 dengan systemd, server uji, paket dari rilis 1.7.7
+yang diganti isinya):
+- 1.7.8 → 1.7.9 berhasil dalam 24 detik, dengan cadangan dibuat dari versi terpasang.
+- Transaksi aktif: server tidak mengirim perintah.
+- Uji kamera di edge: perintah ditunda.
+- Paket dengan checksum salah: ditolak, versi lama tetap jalan.
+- Versi baru yang crash saat start: rollback setelah 150 detik, termasuk dari cadangan hasil repack.
+- Listrik mati saat pemasangan: rollback saat menyala.
+
 ### Tablet pelanggan
 
 Tablet pelanggan **terikat ke akun CS**, bukan ke link per counter:
@@ -1222,6 +1297,12 @@ File `apps/server/.env` (tidak ikut git). Contoh di `apps/server/.env.example`.
 | `REDIS_URL` | – | Redis pub/sub untuk beberapa proses/pod (state counter, broadcast, frame kamera per counter, snapshot gambar). Kosong = satu proses, semua lokal |
 | `FRAME_MAX_FPS` | `5` | Gambar kamera per detik per kamera yang diambil server untuk pratinjau; kelebihannya dibuang. Lihat [16.1](#161-frame-kamera-di-antara-proses-server-redis) |
 | `METRICS_TOKEN` | – | Token Bearer untuk `GET /metrics` (Prometheus, lalu lintas frame per counter). Kosong = `/metrics` mati |
+| `EDGE_OTA` | `off` | Update jarak jauh edge Linux: `off`, `pilot` (hanya `EDGE_OTA_PILOT`), `on` (semua) |
+| `EDGE_OTA_PILOT` | – | Kode cabang atau id counter yang ikut saat `EDGE_OTA=pilot`, dipisah koma |
+| `EDGE_OTA_VERSION` | – | Patok versi target (mis. `1.7.8`); kosong = rilis `edge-v*` terbaru |
+| `EDGE_OTA_REPO` | `syuhadahanif13/monitor-cs` | Repo GitHub tempat rilis edge |
+| `EDGE_OTA_MANIFEST` | – | Pengganti GitHub (staging): JSON `{version, assets: {arm64: {url, sha256}, amd64: {…}}}` |
+| `EDGE_OTA_TOKEN` | – | Token Bearer watcher DevOps untuk `/api/ops/edge-versions` dan `/api/ops/edge-update/:counterId`; kosong = endpoint mati |
 | `LOG_LEVEL` | `warn` di production, `info` di luar itu | Satu baris log per request (`GET /api/… 200 12ms`, tanpa query string). Pada `warn` hanya error 5xx dan request lambat (≥ 3 detik) yang tercetak; `info` mencetak semua request |
 | `APP_SECRET` | ✓ | String acak panjang; menandatangani sesi petugas & link nota/laporan. **Jangan diganti** setelah produksi (link lama jadi tidak berlaku) |
 | `STORAGE_DIR` | – | Folder foto/PDF/tanda tangan bila S3 tidak dipakai, dan tempat menunggu saat S3 putus (default `./storage`) |

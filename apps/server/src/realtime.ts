@@ -728,8 +728,10 @@ export function joinAgent(counterId: string, ws: WebSocket, shared = false): boo
       r.edgeAt = Date.now();
       publish({ t: 'state', counterId, key: 'edge', value: { status: r.edgeStatus, at: r.edgeAt } });
       publishScaleSource(counterId);
+      for (const fn of edgeStatusHooks) fn(counterId, msg.status);
       return;
     }
+    for (const fn of edgeMessageHooks) if (fn(counterId, msg)) return;
     if (msg?.type === 'air_device' && msg.reading && typeof msg.reading === 'object') {
       const x = msg.reading;
       const num = (v: unknown, a: number, z: number) => {
@@ -880,6 +882,23 @@ export function sendToAgent(counterId: string, msg: unknown): boolean {
   if (!agentPresent(room(counterId))) return false;
   agentCommand(counterId, msg, true);
   return true;
+}
+
+const edgeStatusHooks: ((counterId: string, status: Record<string, any>) => void)[] = [];
+const edgeMessageHooks: ((counterId: string, msg: any) => boolean)[] = [];
+/** Every status report of an edge connected to this process (remote update check, see edgeota.ts). */
+export function onEdgeStatus(fn: (counterId: string, status: Record<string, any>) => void) {
+  edgeStatusHooks.push(fn);
+}
+/** Other messages of an edge; the handler returns true when it took the message. */
+export function onEdgeMessage(fn: (counterId: string, msg: any) => boolean) {
+  edgeMessageHooks.push(fn);
+}
+/** Counters the edge of this counter serves on this process (a Head Store edge serves several), main one first. */
+export function edgeRooms(counterId: string): string[] {
+  const ws = room(counterId).agent;
+  if (!ws) return [];
+  return sharedAgents.has(ws) ? sharedRooms(ws) : [counterId];
 }
 
 /** A camera picture from an edge or browser camera, for every counter it serves (a Head Store edge serves several). */

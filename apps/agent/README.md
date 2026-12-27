@@ -120,6 +120,12 @@ sudo rajaemas-edge setup '<link>'   # pasang ulang / pindah counter
 Config: `/etc/rajaemas-edge/config.json` · status alat XRF terakhir: `/var/lib/rajaemas-edge/state.json`.
 Update: `git pull && sudo bash apps/agent/linux/install.sh` (config tidak berubah).
 
+**Update jarak jauh (paket `.deb` 1.7.8+):** server mengirim versi target saat loket idle. Edge menunda
+bila loket aktif atau uji kamera berjalan. Pemasang root (`rajaemas-edge-ota.path` → unit
+`rajaemas-edge-ota-job`) mengecek SHA-256 dan alamat rilis, memasang, lalu kembali ke versi lama sendiri
+bila versi baru tidak tersambung dalam 150 detik. Log: `journalctl -u rajaemas-edge-ota-job`. Lihat README
+utama, *Update jarak jauh edge Linux (OTA)*.
+
 ## config.json
 
 | Kunci | Contoh | Keterangan |

@@ -3,7 +3,7 @@ set -e
 if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
 # purge: also remove the pairing (token) and the XRF state; plain remove keeps them for a reinstall.
 if [ "$1" = "purge" ]; then
-  rm -rf /etc/rajaemas-edge /var/lib/rajaemas-edge
+  rm -rf /etc/rajaemas-edge /var/lib/rajaemas-edge /var/lib/rajaemas-edge-ota
   userdel rajaemas-edge >/dev/null 2>&1 || true
 fi
 exit 0

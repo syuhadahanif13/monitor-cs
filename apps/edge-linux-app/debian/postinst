@@ -10,6 +10,10 @@ for g in plugdev video dialout; do
 done
 install -d -o "$U" -g "$U" -m 0750 /var/lib/rajaemas-edge
 install -d -o "$U" -g "$U" -m 0700 /etc/rajaemas-edge
+# remote update: request/result shared with the service, packages root only (see ota-update.sh)
+install -d -o "$U" -g "$U" -m 0750 /var/lib/rajaemas-edge/ota
+install -d -o root -g root -m 0700 /var/lib/rajaemas-edge-ota
+chmod 0755 /usr/lib/rajaemas-edge/ota-update.sh || true
 # Config from an older git-based install (same path) is kept; make sure the service can read it.
 chown -R "$U:$U" /etc/rajaemas-edge /var/lib/rajaemas-edge || true
 chmod 0755 /usr/bin/rajaemas-edge /opt/rajaemas-edge/bin/node || true
@@ -20,6 +24,8 @@ if command -v udevadm >/dev/null; then udevadm control --reload-rules || true; u
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true
   systemctl enable rajaemas-edge >/dev/null 2>&1 || true
+  systemctl enable rajaemas-edge-ota.service >/dev/null 2>&1 || true
+  systemctl enable --now rajaemas-edge-ota.path >/dev/null 2>&1 || true
   systemctl restart rajaemas-edge || true
 fi
 gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
