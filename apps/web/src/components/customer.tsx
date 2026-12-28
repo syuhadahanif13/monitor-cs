@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState } from 'react';
 import { XRF_POINTS, XRF_SETELAH_BONGKAR, xrfSebelumBongkar, xrfSetelahBongkar, tahapXrf, itemSelesai, kadarAcuan, karat, karatAcuan, persen, rupiah, type Item, type Phase, type TimelineEntry } from '@rajaemas/shared';
 import { fmtTime, type FrameFeed } from '../api';
 import { SedangDiperiksa, UjiProgress } from './ui';
@@ -14,28 +13,15 @@ export function XrfReveal({ item, phase, processing, since, cek, tahap = 1 }: { 
   // Each stage counts its own shots: XRF 2 starts again at point 1 (not 6), with its own average.
   const points = item ? (tahap === 2 ? xrfSetelahBongkar(item[phase]) : xrfSebelumBongkar(item[phase])) : [];
   const need = tahap === 2 ? XRF_SETELAH_BONGKAR : XRF_POINTS[phase];
-  // Count new points up one by one so the result feels like it comes off the machine.
-  const [shown, setShown] = useState(points.length);
-  const itemRef = useRef(item?.id);
-  useEffect(() => {
-    if (itemRef.current !== item?.id) {
-      itemRef.current = item?.id;
-      setShown(points.length);
-      return;
-    }
-    if (shown > points.length) setShown(points.length);
-    if (shown < points.length) {
-      const t = setTimeout(() => setShown((n) => n + 1), 900);
-      return () => clearTimeout(t);
-    }
-  }, [points.length, shown, item?.id]);
-
-  const analysing = processing || shown < points.length;
+  // Every point shows the moment CS links its reading, at the same time as on the CS console.
+  const shown = points.length;
+  const analysing = processing;
   const p = item?.[phase];
   // the final result: CS chose a measurement, or the item is done (the XRF average counts by itself)
   const final = !!item && !!p && !analysing && (p.acuan != null || itemSelesai(p, phase, item.jenis));
   const ka = final ? kadarAcuan(p!) : null;
   const sumberAir = p?.acuan?.sumber === 'air';
+  const rataLangsung = shown ? Math.round((points.slice(0, shown).reduce((n, x) => n + x.au, 0) / shown) * 100) / 100 : null;
 
   return (
     <div className="xrf-reveal">
@@ -66,6 +52,21 @@ export function XrfReveal({ item, phase, processing, since, cek, tahap = 1 }: { 
         )
       )}
       {!analysing && !points.length && <div className="muted-dark">Menunggu uji kadar dimulai. Petugas akan menembakkan XRF di beberapa titik.</div>}
+      {/* each shot's reading appears the moment CS links it, before the final result is settled */}
+      {!final && !sumberAir && shown > 0 && (
+        <div className="xrf-titik">
+          <ol>
+            {points.slice(0, shown).map((x) => (
+              <li key={x.id}>{persen(x.au)}</li>
+            ))}
+          </ol>
+          {shown >= need && rataLangsung != null && (
+            <div className="xrf-titik-rata">
+              Rata-rata {shown} tembakan <b>{persen(rataLangsung)}</b>
+            </div>
+          )}
+        </div>
+      )}
       {!analysing && points.length > 0 && !final && <div className="muted-dark">{shown} titik sudah diuji. Hasil akhir tampil setelah petugas menetapkannya.</div>}
       {final &&
         tahapXrf(p!).map((t) => (
