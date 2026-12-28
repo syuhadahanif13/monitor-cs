@@ -50,9 +50,11 @@ interface Doc {
     harga_murni?: number;
     daftar_harga?: { sumber: string; wilayah: string; wilayah_lm: string; diperbarui: string } | null;
     total?: number;
-    /** jual: gold value and the e-meterai fee taken off it (total = nilai_emas − biaya_meterai) */
+    /** jual: gold value and the fees taken off it (total = nilai_emas − biaya_meterai − biaya_transfer) */
     nilai_emas?: number;
     biaya_meterai?: number;
+    /** jual: bank admin fee, transfer to a non-BCA account under Rp20 juta */
+    biaya_transfer?: number;
     terbilang?: string;
     rekening?: { bank: string; norek: string; atas_nama: string; jumlah?: number } | null;
     rekening_2?: {
@@ -316,16 +318,24 @@ export default function Dokumen({ slug: slugProp }: { slug?: string }) {
         </>}
         {sale && (
           <>
-            {c.biaya_meterai ? (
+            {c.biaya_meterai || c.biaya_transfer ? (
               <>
                 <div className="row" style={{ justifyContent: 'space-between', marginTop: 12, fontSize: 14 }}>
                   <span>Nilai emas</span>
                   <span>{rupiah(c.nilai_emas)}</span>
                 </div>
-                <div className="row" style={{ justifyContent: 'space-between', fontSize: 14 }}>
-                  <span>Biaya materai</span>
-                  <span>− {rupiah(c.biaya_meterai)}</span>
-                </div>
+                {c.biaya_meterai ? (
+                  <div className="row" style={{ justifyContent: 'space-between', fontSize: 14 }}>
+                    <span>Biaya materai</span>
+                    <span>− {rupiah(c.biaya_meterai)}</span>
+                  </div>
+                ) : null}
+                {c.biaya_transfer ? (
+                  <div className="row" style={{ justifyContent: 'space-between', fontSize: 14 }}>
+                    <span>Biaya admin transfer bank</span>
+                    <span>− {rupiah(c.biaya_transfer)}</span>
+                  </div>
+                ) : null}
               </>
             ) : null}
             <div className="row" style={{ justifyContent: 'space-between', borderTop: '2px solid var(--ink)', marginTop: 16, paddingTop: 10 }}>

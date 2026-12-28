@@ -57,6 +57,8 @@ import {
   laporanPdfUrl,
   nilaiEmasTx,
   potonganMeterai,
+  potonganTransfer,
+  potonganTx,
   tahapXrf,
 } from '@rajaemas/shared';
 import { api, fmtTime, getToken, setToken, tautanFile, useCounterLive, type AntrianCall, type UnassignedXrf } from '../../api';
@@ -1727,9 +1729,11 @@ function ActiveTx({
             <div className="cs-tawar-total">
               <small>Jumlah yang diterima pelanggan</small>
               <b>{rupiah(totalTx(tx, 'final'))}</b>
-              {potonganMeterai(tx) > 0 && (
+              {potonganTx(tx) > 0 && (
                 <small>
-                  Nilai emas {rupiah(nilaiEmasTx(tx, 'final'))} − biaya materai {rupiah(nilaiEmasTx(tx, 'final') - totalTx(tx, 'final'))}
+                  Nilai emas {rupiah(nilaiEmasTx(tx, 'final'))}
+                  {potonganMeterai(tx) > 0 && <> − biaya materai {rupiah(potonganMeterai(tx))}</>}
+                  {potonganTransfer(tx) > 0 && <> − biaya admin transfer {rupiah(potonganTransfer(tx))}</>}
                 </small>
               )}
             </div>
@@ -3261,7 +3265,7 @@ function TxExtras({ tx, run }: { tx: Transaction; run: (fn: () => Promise<unknow
           {DOC_SHORT[d.kind]} ↗
         </a>
       ))}
-      <MeteraiInfo tx={tx} run={run} />
+      <MeteraiInfo tx={tx} run={run} pilih />
     </div>
   );
 }

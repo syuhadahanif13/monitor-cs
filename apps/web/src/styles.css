@@ -4629,3 +4629,5 @@ body.has-appnav .cs-halaman .karat { background: var(--secondary-50); color: var
 .po-aksi { text-align: right; }
 .po-aksi > * { display: block; width: 100%; margin: 0 0 6px; text-align: center; white-space: nowrap; }
 .po-aksi .btn.sm { min-width: 130px; }
+/* e-meterai or paper letter with a physical meterai (CS console) */
+.meterai-pilih { display: inline-flex; gap: 4px; }

@@ -601,6 +601,10 @@ export interface Transaction {
   survey: { sumber?: string; kepemilikan?: string; jumlah?: number } | null;
   /** Jual: e-meterai fee (Rp) taken off the total paid to the seller, fixed when the transaction started; 0 = none. */
   biayaMeterai?: number;
+  /** Jual: CS chose to have the ownership letter signed on paper with a physical meterai instead of e-meterai. */
+  meteraiKertas?: boolean;
+  /** Jual: bank admin fee (Rp) for a transfer to a non-BCA account under BATAS_BIAYA_TRANSFER, fixed at start; 0 = none. */
+  biayaTransfer?: number;
   hargaMurni: number;            // Rp per gram of 100% Au (K24*); legacy linear pricing when hargaTabel is null
   /** Official price list (api-harga) frozen when the transaction started. Null = legacy: kadar × hargaMurni. */
   hargaTabel: PriceTable | null;
@@ -1060,10 +1064,26 @@ export const biayaMeteraiUntuk = (jenis: Transaction['jenis'], biaya: number | u
 export const potonganMeterai = (tx: Transaction, phase: Phase | 'final' = 'final') =>
   tx.jenis === 'jual' && tx.biayaMeterai ? biayaMeteraiUntuk(tx.jenis, tx.biayaMeterai, nilaiEmasTx(tx, phase)) : 0;
 
-/** What changes hands: jual = gold value minus the e-meterai fee (paid to the seller); beli = price of the bars. */
+/** Jual: bank admin fee for paying out to an account outside BCA (Rp), for transactions under BATAS_BIAYA_TRANSFER. */
+export const BIAYA_TRANSFER = 6_500;
+export const BATAS_BIAYA_TRANSFER = 20_000_000;
+/** BCA itself ("BCA", "Bank BCA"); BCA Syariah and other banks are not. */
+export const bankBca = (bank: string | null | undefined) => /^\s*(bank\s+)?bca\s*$/i.test(bank ?? '');
+
+/**
+ * Bank admin fee of this transaction: jual paid by transfer to a non-BCA account, gold worth under
+ * BATAS_BIAYA_TRANSFER. Cash, BCA, and transactions started before the rule (biayaTransfer 0) pay none.
+ */
+export const potonganTransfer = (tx: Transaction, phase: Phase | 'final' = 'final') =>
+  tx.jenis === 'jual' && tx.biayaTransfer && tx.bank && !bankBca(tx.bank.bank) && nilaiEmasTx(tx, phase) < BATAS_BIAYA_TRANSFER ? tx.biayaTransfer : 0;
+
+/** Everything taken off the gold value before paying the seller: e-meterai fee + bank admin fee. */
+export const potonganTx = (tx: Transaction, phase: Phase | 'final' = 'final') => potonganMeterai(tx, phase) + potonganTransfer(tx, phase);
+
+/** What changes hands: jual = gold value minus the e-meterai and bank admin fees (paid to the seller); beli = price of the bars. */
 export function totalTx(tx: Transaction, phase: Phase | 'final'): number {
   const nilai = nilaiEmasTx(tx, phase);
-  const m = potonganMeterai(tx, phase);
+  const m = potonganTx(tx, phase);
   return m && nilai > 0 ? Math.max(0, nilai - m) : nilai;
 }
 

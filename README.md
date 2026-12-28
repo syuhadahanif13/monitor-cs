@@ -20,6 +20,8 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 | Fitur | Ringkas | Bagian |
 |---|---|---|
 | PO (pre-order) beli LM | LM yang belum ada di store dipesan dan **dibayar lunas** sekarang (harga dikunci, tanpa DP, tidak bisa dibatalkan setelah dibayar). Tunai cukup divalidasi Head Store; ada transfer → Finance memverifikasi. Head Store menandai **Barang tiba** di menu **PO** (`/po`), pelanggan dikabari WhatsApp, lalu CS memulai pengambilan dengan **Ambil PO** di konsol (store yang sama), mengisi nomor seri, pelanggan TTD serah terima. Migrasi `0036_po_beli.sql` | [6a](#6a-alur-beli-emas) |
+| Biaya admin transfer selain BCA | Jual di bawah Rp20.000.000 yang ditransfer ke rekening selain BCA dipotong biaya admin bank Rp6.500 (tunai, BCA, dan Rp20 juta ke atas tidak); tablet menampilkannya saat bank dipilih, nota menulisnya di *Biaya Adm Bank & Materai*, Finance membayar total setelah potongan. Migrasi `0037_biaya_transfer.sql` | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
+| E-meterai atau TTD kertas | CS memilih surat kepemilikan dibubuhi e-meterai (bawaan) atau ditandatangani di kertas dengan meterai tempel, sampai CS menandatangani nota. Migrasi `0038_meterai_kertas.sql` | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
 | Edge akun CS bergantian | Edge yang login dengan akun CS dipakai semua CS cabang, satu transaksi bergantian: tetap di counter yang transaksinya berjalan, pindah ke transaksi yang paling lama menunggu begitu selesai, kembali ke counter tablet akun bila tidak ada transaksi. Hanya di server, edge tidak perlu diperbarui | [8](#edge-linux-orange-pi--mini-pc--laptop) |
 | Harga per store oleh CS / Head Store | Menu **Harga** (`/harga`): CS, Head Store, dan admin cabang mengubah harga Jual (Harga per Karat, Harga Kami Beli LM) dan harga jual LM untuk Beli khusus store-nya, 0,5×–2× harga pusat, berlaku sampai harga pusat produk itu berubah; tercatat di audit. Migrasi `0034_harga_manual.sql` | [7](#7-aturan-bisnis-berat-kadar-karat-harga) |
 | Skip timbangan air | CS bisa melewati timbangan air yang wajib (⏭ *Skip* + alasan); item selesai dengan hasil XRF, tablet menampilkan *Dilewati*, bisa dibatalkan selama fase masih terbuka. Migrasi `0035_air_lewat.sql` | [5.4b](#54b-timbangan-air-alfa-mirage--matsuhaku-tws-153) |
@@ -628,6 +630,14 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
 
    Status langsung → `lunas` (selesai) dan **WhatsApp** otomatis terkirim ke pelanggan (bila gateway aktif) dengan
    nota, laporan, dan keterangan dana sudah ditransfer / dibayar tunai. Server mencatat **siapa yang membayar** (`transactions.paid_by`, `paid_by_nama`).
+   **Biaya admin transfer.** Jual dengan nilai emas di bawah Rp20.000.000 yang dibayar dengan transfer ke rekening
+   **selain BCA** dipotong biaya admin bank **Rp6.500** (`BIAYA_TRANSFER`, `BATAS_BIAYA_TRANSFER`, `potonganTransfer`
+   di `packages/shared`). Tunai, rekening BCA (bukan BCA Syariah), dan nilai Rp20 juta ke atas tidak dipotong. Biayanya
+   dicatat per transaksi saat dimulai (`transactions.biaya_transfer`, migrasi 0037; transaksi lama 0). Tablet
+   menampilkan potongannya begitu pelanggan memilih bank di surat persetujuan; total yang disimpan saat TTD BAST (dan
+   saat rekening diganti lewat revisi) sudah dipotong, jadi Finance membayar jumlah itu. Nota menulis potongan materai
+   dan admin bank bersama di *Biaya Adm Bank & Materai*; surat persetujuan merincinya (`biaya_transfer`); CRM menerima
+   `bank_fee`.
    Di **Riwayat**, kolom Total menampilkan thumbnail **foto uang tunai** di bawah nominal (klik membuka foto, judulnya
    menyebut jumlah tunai): Beli tunai, bagian tunai dari tunai + transfer, setiap pembayaran tunai di split, dan foto
    serah terima uang Jual tunai (`buktiTunai` di `GET /api/transactions`).
@@ -788,6 +798,14 @@ ditandatangani tetapi tanpa e-meterai, nota menulis biaya materai Rp0, dan CRM m
 menyetujui, nilai estimasi menentukan surat masuk antrean atau tidak. Saat CS menandatangani nota, nilai akhir diperiksa
 lagi: surat yang belum terkirim dikeluarkan dari antrean bila nilainya turun di bawah batas, dan dimasukkan bila naik
 mencapai batas.
+
+**E-meterai atau TTD kertas.** Untuk Jual yang memerlukan meterai, konsol CS menampilkan pilihan **E-meterai**
+(bawaan) / **TTD kertas** di baris dokumen (`POST /api/tx/:id/meterai-kertas {kertas}`, `transactions.meterai_kertas`,
+migrasi 0038, audit `tx.meterai_kertas`). *TTD kertas* berarti surat dicetak dan ditandatangani di kertas dengan
+meterai tempel: surat dikeluarkan dari antrean dan tidak pernah dikirim ke ezMeterai (juga setelah nota
+ditandatangani), *Coba lagi* ditolak, dan konsol menampilkan *Meterai tempel di kertas*. Biaya materai Rp12.000 tetap
+dipotong seperti e-meterai. Pilihan bisa diubah sampai CS menandatangani nota (sebelum itu tidak ada yang dikirim ke
+ezMeterai); kembali ke e-meterai memasukkan surat ke antrean lagi.
 
 1. Pelanggan menandatangani Surat Keterangan Kepemilikan di tablet → surat masuk antrean (tabel `meterai`). Transaksi
    langsung lanjut; gangguan ezMeterai tidak pernah menahan penjualan.
@@ -1522,6 +1540,7 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | POST | `/api/counters/:cid/ktp-verify` | `{ktpRef, nik, nama, tglLahir}` → verifikasi Dukcapil (pelanggan terverifikasi tidak dipanggil ulang) |
 | GET | `/api/customers/:nik` | Data pelanggan terdaftar (untuk isi otomatis & lewati verifikasi) |
 | GET | `/api/tx/:id/ktp` | Foto KTP (privat); `?ke=2` foto KTP pemilik rekening 2 (split atas nama orang lain) |
+| POST | `/api/tx/:id/meterai-kertas` | CS: `{kertas: true}` surat kepemilikan ditandatangani di kertas dengan meterai tempel (tidak ke ezMeterai), `{kertas: false}` kembali ke e-meterai; sampai CS menandatangani nota |
 | GET | `/api/tx/:id/lampiran` | Lampiran dokumen gabungan untuk petugas yang berhak: `{ktp, ktp2, idJenis, tunai: [{url, jumlah}]}` (foto identitas dibuka lewat `/api/tx/:id/ktp`) |
 | POST | `/api/tx/:id/paid` | Jual (setelah validasi Head Store): `{bukti}` (wajib untuk transfer, opsional untuk tunai) → selesai + WhatsApp. Beli: `{metode, bukti?, diterima?}` → tahap Serah terima; mencatat pembayar |
 | POST | `/api/tx/:id/whatsapp` | Kirim nota & laporan lewat gateway WhatsApp |
@@ -1814,6 +1833,8 @@ Migrasi sesudah baseline:
 | `0034_harga_manual.sql` | `harga_manual` (harga store yang diubah CS / Head Store, bersama harga pusat saat diubah) |
 | `0035_air_lewat.sql` | `items.awal_air_lewat`, `items.val_air_lewat` (timbangan air dilewati: alasan, oleh, waktu) |
 | `0036_po_beli.sql` | `transactions.po`, `po_estimasi`, `po_dipesan_at`, `po_tiba_at/_nama`, `po_ambil_at/_nama` (PO beli LM) |
+| `0037_biaya_transfer.sql` | `transactions.biaya_transfer` (biaya admin bank Rp6.500 untuk transfer selain BCA di bawah Rp20 juta) |
+| `0038_meterai_kertas.sql` | `transactions.meterai_kertas` (surat kepemilikan di kertas dengan meterai tempel, bukan e-meterai) |
 
 Status transaksi jual: `aktif` → `menunggu_validasi` (Head Store) → `menunggu_pembayaran` → `lunas`, atau `batal`.
 Revisi mengembalikan `menunggu_pembayaran` ke `menunggu_validasi` selama belum dibayar.

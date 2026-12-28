@@ -27,6 +27,7 @@ import {
   nilaiPhase,
   nilaiEmasTx,
   potonganMeterai,
+  potonganTransfer,
   totalTx,
   waNumber,
   teksPembatalan,
@@ -44,7 +45,7 @@ import { AWAL_IONBIT, statusTarikIonbit } from './ionbitkunjungan.ts';
 
 const besokWib = () => new Date(Date.now() + 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
 
-export const API_VERSION = '1.13.0';
+export const API_VERSION = '1.14.0';
 
 class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -386,6 +387,8 @@ function visitOut(tx: Transaction, row: VisitRow, meta: Meta) {
       final_value: nilaiEmasTx(tx, 'final'),
       // jual: e-meterai fee taken off the nota total (0 for older transactions and other types)
       stamp_duty: potonganMeterai(tx),
+      // jual: bank admin fee for a payout to a non-BCA account under Rp20 juta (0 otherwise)
+      bank_fee: potonganTransfer(tx),
       // Amount on the nota (fixed when the customer signs the BAST); null before that.
       nota_total: hasNota(tx.status) ? ((tx as any).total ?? finalValue) : null,
     },

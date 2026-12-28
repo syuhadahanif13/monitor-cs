@@ -9,7 +9,7 @@ import { laporanXrfPdf } from '../laporanpdf.ts';
 import { readStored } from '../storage.ts';
 import { publishTx } from '../realtime.ts';
 import { env } from '../env.ts';
-import { kuotaMeterai, meteraiEnabled, ulangiMeterai, webhookMeterai, webhookSah } from '../meterai.ts';
+import { kuotaMeterai, meteraiEnabled, pilihMeteraiKertas, ulangiMeterai, webhookMeterai, webhookSah } from '../meterai.ts';
 import { loadDocument, parseDocSlug } from '../documents.ts';
 import { HttpError, bad, isAdmin, staffOf, txForStaff } from './bersama.ts';
 
@@ -115,6 +115,23 @@ export async function publikRoutes(app: FastifyInstance) {
       throw bad(e.message);
     });
     await audit(id, s.nama, 'doc.meterai.ulang');
+    return { ok: true };
+  });
+
+  // CS: e-meterai (default) or the letter signed on paper with a physical meterai, until the nota is signed.
+  app.post('/api/tx/:id/meterai-kertas', async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    await txForStaff(s, id);
+    const tx = await loadTx(id);
+    if (!tx) throw new HttpError(404, 'Transaksi tidak ditemukan');
+    const kertas = !!(req.body as { kertas?: boolean } | null)?.kertas;
+    if (kertas === !!tx.meteraiKertas) return { ok: true };
+    await pilihMeteraiKertas(tx, kertas).catch((e) => {
+      throw bad(e.message);
+    });
+    await audit(id, s.nama, 'tx.meterai_kertas', { kertas });
+    await publishTx(tx.counter.id);
     return { ok: true };
   });
 

@@ -210,6 +210,32 @@ test('antrean e-meterai', { skip: !DB }, async (t) => {
     assert.equal((await row(s.doc.id))?.status, 'antre');
   });
 
+  await t.test('TTD kertas (meterai tempel): tidak dikirim ke ezMeterai', async () => {
+    const { notaDitandatangani, pilihMeteraiKertas } = await import('./meterai.ts');
+    const s = await surat(false, false);
+    await antreMeterai({ demo: false }, s.doc);
+    assert.equal((await row(s.doc.id))?.status, 'antre');
+    // CS chose paper: the letter leaves the queue and is never sent, also after the nota is signed
+    await q(`UPDATE transactions SET meterai_kertas = true, cs_ttd_path = 'ttd/uji.png', cs_ttd_nama = 'CS SAKSI', cs_ttd_at = now() WHERE id = $1`, [s.txId]);
+    const n = uploads.length;
+    await notaDitandatangani(s.txId);
+    for (let i = 0; i < 3; i++) await kerjakan();
+    assert.equal(await row(s.doc.id), null, 'tidak ada antrean e-meterai');
+    assert.equal(uploads.length, n, 'tidak ada yang dikirim ke ezMeterai');
+    const tx = (await loadTx(s.txId))!;
+    assert.equal(tx.meteraiKertas, true);
+    await assert.rejects(ulangiMeterai(tx), /kertas/);
+    // the choice: jual only, and locked once the CS signed the nota
+    await assert.rejects(pilihMeteraiKertas(tx, false), /Hanya transaksi jual/);
+    await assert.rejects(pilihMeteraiKertas({ ...tx, jenis: 'jual' }, false), /terkunci/);
+    // before the nota: paper drops the queued letter
+    const s2 = await surat(false, false);
+    await antreMeterai({ demo: false }, s2.doc);
+    await pilihMeteraiKertas({ ...(await loadTx(s2.txId))!, jenis: 'jual' }, true);
+    assert.equal(await row(s2.doc.id), null);
+    assert.equal((await loadTx(s2.txId))!.meteraiKertas, true);
+  });
+
   await t.test('jawaban hilang: tidak pernah membayar dua kali', async () => {
     const s = await surat();
     mode = 'putus';

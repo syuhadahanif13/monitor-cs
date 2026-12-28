@@ -5,7 +5,7 @@
 // photo, item photos and the payout account (checked against the KTP name again). Weight, purity and price cannot:
 // they are what the seller signed.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import type { BankValidasi, Phase } from '@rajaemas/shared';
+import { totalTx, type BankValidasi, type Phase } from '@rajaemas/shared';
 import { audit, one, q } from '../db.ts';
 import { type StaffSession } from '../auth.ts';
 import { loadTx } from '../txview.ts';
@@ -205,7 +205,10 @@ export async function revisiRoutes(app: FastifyInstance) {
         : { status: 'tidak_dicek', alasan: c.err?.message ?? null, at: new Date().toISOString() };
     } else validasi = { status: 'tidak_dicek', alasan: 'Cek rekening belum diaktifkan', at: new Date().toISOString() };
     const bank = { bank: b.bank, norek, atasNama: nama, ...(bankCode ? { bankCode } : {}), validasi };
-    await q('UPDATE transactions SET bank = $2 WHERE id = $1', [t.id, JSON.stringify(bank)]);
+    // the account decides the bank admin fee (non-BCA under Rp20 juta), so the amount to pay follows it
+    const full = await loadTx(t.id);
+    const total = full ? totalTx({ ...full, bank }, 'final') : Number(t.total);
+    await q('UPDATE transactions SET bank = $2, total = $3 WHERE id = $1', [t.id, JSON.stringify(bank), total]);
     const lama = t.bank ? `${t.bank.bank} ···${String(t.bank.norek).slice(-4)}` : '–';
     await catat(t, s, 'Rekening tujuan', { lama: t.bank, baru: bank }, `${lama} → ${b.bank} ···${norek.slice(-4)}${validasi.status === 'cocok' ? ' (cocok KTP)' : ' (belum dicek)'}`);
     return { ok: true, validasi };

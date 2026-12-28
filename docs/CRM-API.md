@@ -72,7 +72,7 @@ curl -s https://monitor-cs.rajaemas.cloud/api/crm/v1/me \
 {
   "key": { "id": "2f89efd3-…", "name": "CRM — Tim Marketing" },
   "scope": { "branch": null, "all_branches": true },
-  "api_version": "1.13.0",
+  "api_version": "1.14.0",
   "server_time": "2026-11-27T16:58:08.154Z",
   "rate_limit_per_minute": 300
 }
@@ -626,6 +626,7 @@ Contoh satu kunjungan (dipotong pada item kedua):
     "estimate_value": 27516000,
     "final_value": 27473020,
     "stamp_duty": 12000,
+    "bank_fee": 0,
     "nota_total": 27461020
   },
   "payout": { "bank": "BCA", "account_last4": "7890", "account_holder": "SITI RAHAYU" },
@@ -958,7 +959,8 @@ Setiap item diukur dalam dua tahap:
 Total kunjungan:
 - `estimate_value`: jumlah `value` tahap awal, yaitu estimasi yang disetujui pelanggan.
 - `final_value`: jumlah `value` final (nilai emas, sebelum potongan).
-- `stamp_duty`: jual: biaya e-meterai Rp12.000 yang dipotong dari nilai emas (`nota_total` = `final_value` − `stamp_duty`). `0` untuk beli, cek emas, dan transaksi jual yang dimulai sebelum 22 Des 2026.
+- `stamp_duty`: jual: biaya e-meterai Rp12.000 yang dipotong dari nilai emas. `0` untuk beli, cek emas, transaksi jual di bawah Rp5.000.000, dan transaksi jual yang dimulai sebelum 22 Des 2026.
+- `bank_fee`: jual: biaya admin bank Rp6.500 bila dana ditransfer ke rekening selain BCA dan nilai emas di bawah Rp20.000.000 (`nota_total` = `final_value` − `stamp_duty` − `bank_fee`). `0` untuk tunai, rekening BCA, Rp20 juta ke atas, beli, cek emas, dan transaksi yang dimulai sebelum aturan ini.
 - `nota_total`: jumlah di nota yang dibayarkan, dikunci saat BAST ditandatangani. **Pakai `nota_total` untuk nilai transaksi di CRM.**
 
 `price_list` adalah daftar harga resmi Raja Emas (dari api-harga) yang **dibekukan saat kunjungan dibuat**: `source`, `updated_at`, `region_karat`, `region_bars`, `karat` (kelas → Rp/gram), dan `bars` (produk logam mulia → Rp/gram). Harga yang berubah setelahnya tidak memengaruhi kunjungan itu. `gold_price_per_gram` = harga `K24*` saat itu. Untuk item logam mulia, `items[].bar_product` berisi produk yang dipilih petugas.
@@ -1173,6 +1175,7 @@ Belum ada. Tarik berkala dengan `updated_since`. Bila dibutuhkan, hubungi tim Ra
 
 | Versi | Tanggal | Perubahan |
 |---|---|---|
+| 1.14.0 | 2026-12-28 | Jual: biaya admin bank Rp6.500 untuk transfer ke rekening selain BCA di bawah Rp20.000.000 — `totals.bank_fee` |
 | 1.13.0 | 2026-12-22 | Jual: biaya e-meterai Rp12.000 dipotong dari total nota — `totals.stamp_duty`; `final_value` dan `estimate_value` tetap nilai emas sebelum potongan |
 | 1.12.0 | 2026-12-22 | Beli dengan pembayaran terpisah: `payment.method` bisa `campuran` (sebagian tunai, sisanya transfer), dengan `payment.cash_amount` dan `payment.transfer_amount` |
 | 1.11.0 | 2026-12-15 | `GET /ionbit-visits`: kunjungan nasabah tercatat di CRM IONBIT (per nasabah, outlet, tanggal, beserta transaksi IONBIT-nya), ditarik Monitoring CS dari IONBIT, sinkron bertahap |

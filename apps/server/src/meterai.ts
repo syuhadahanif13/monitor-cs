@@ -101,6 +101,7 @@ const externalId = (doc: { id: string; no: string }, n = 1) =>
 export async function ulangiMeterai(tx: Transaction): Promise<void> {
   if (!meteraiEnabled()) throw new Error('E-meterai belum diaktifkan (EZMETERAI_API_KEY)');
   if (tx.demo) throw new Error('Transaksi demo tidak dibubuhi e-meterai');
+  if (tx.meteraiKertas) throw new Error('Surat transaksi ini ditandatangani di kertas dengan meterai tempel');
   const d = await one(`SELECT id, no FROM documents WHERE tx_id = $1 AND kind = 'kepemilikan'`, [tx.id]);
   if (!d) throw new Error('Surat kepemilikan belum ditandatangani');
   const m = await one('SELECT * FROM meterai WHERE doc_id = $1', [d.id]);
@@ -130,7 +131,7 @@ export async function notaDitandatangani(txId: string) {
   // value rose to it during validation.
   const tx = await loadTx(txId);
   if (!tx) return;
-  if (!perluMeterai(nilaiEmasTx(tx, 'final'))) {
+  if (!perluMeterai(nilaiEmasTx(tx, 'final')) || tx.meteraiKertas) {
     await q(`DELETE FROM meterai WHERE status = 'antre' AND file_key IS NULL AND doc_id IN (SELECT id FROM documents WHERE tx_id = $1)`, [txId]);
     return;
   }
@@ -138,6 +139,28 @@ export async function notaDitandatangani(txId: string) {
   if (d) await antreMeterai(tx, d);
   await q(`UPDATE meterai SET next_at = now() WHERE status = 'antre' AND doc_id IN (SELECT id FROM documents WHERE tx_id = $1)`, [txId]);
   void kerjakan();
+}
+
+/**
+ * CS picks e-meterai (default) or a paper letter with a physical meterai, until the nota is signed (nothing is sent to
+ * ezMeterai before that). Paper drops the letter from the queue; back to e-meterai queues it again when it needs one.
+ */
+export async function pilihMeteraiKertas(tx: Transaction, kertas: boolean): Promise<void> {
+  if (tx.jenis !== 'jual') throw new Error('Hanya transaksi jual yang memakai meterai');
+  if (tx.status !== 'aktif') throw new Error('Transaksi sudah tidak berjalan');
+  if (tx.ttdCs) throw new Error('Nota sudah ditandatangani CS: pilihan meterai terkunci');
+  const m = await one(
+    `SELECT m.status FROM meterai m JOIN documents d ON d.id = m.doc_id WHERE d.tx_id = $1 AND (m.status IN ('proses', 'selesai') OR m.file_key IS NOT NULL)`,
+    [tx.id],
+  );
+  if (m) throw new Error('Surat sudah dikirim untuk e-meterai');
+  await q('UPDATE transactions SET meterai_kertas = $2 WHERE id = $1', [tx.id, kertas]);
+  if (kertas) {
+    await q(`DELETE FROM meterai WHERE file_key IS NULL AND doc_id IN (SELECT id FROM documents WHERE tx_id = $1)`, [tx.id]);
+    return;
+  }
+  const d = await one(`SELECT id, no FROM documents WHERE tx_id = $1 AND kind = 'kepemilikan'`, [tx.id]);
+  if (d && perluMeterai(nilaiEmasTx(tx, 'final'))) await antreMeterai(tx, d);
 }
 
 /** ezMeterai calls our webhook when a document is finished. Only a hint: the result is read from the API itself. */

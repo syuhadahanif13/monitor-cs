@@ -32,7 +32,7 @@ import {
   identitas,
   finalPhase,
   kadarAcuan,
-  phaseStarted, laporanPdfUrl, nilaiEmasTx, potonganMeterai } from '@rajaemas/shared';
+  phaseStarted, laporanPdfUrl, nilaiEmasTx, potonganMeterai, potonganTransfer, potonganTx, BATAS_BIAYA_TRANSFER } from '@rajaemas/shared';
 import PdfHalaman from '../../components/PdfHalaman';
 import TidakJadi from '../../components/TidakJadi';
 import { api, useCounterLive } from '../../api';
@@ -662,10 +662,12 @@ function RekeningIsian({ r, aktif, onPilih, judul }: { r: Rekening; aktif?: bool
   );
 }
 
-function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unknown) => Promise<unknown> | void; token: string }) {
-  const total = totalTx(tx, 'final');
+function Review({ tx: txAsli, post, token }: { tx: Transaction; post: (p: string, b: unknown) => Promise<unknown> | void; token: string }) {
   const [metode, setMetode] = useState<'transfer' | 'tunai'>('transfer');
   const r1 = useRekening(token, post, 1);
+  // the bank being chosen decides the admin fee (transfer to a non-BCA account under Rp20 juta), shown before signing
+  const tx: Transaction = { ...txAsli, bank: metode === 'transfer' && r1.bankName ? { bank: r1.bankName, norek: r1.norek, atasNama: txAsli.customer.nama } : null };
+  const total = totalTx(tx, 'final');
   const rekeningSiap = metode === 'tunai' || (r1.ready && r1.ok);
   const rekeningBelumDicek = metode === 'transfer' && !rekeningSiap && r1.ready;
   const [sig, setSig] = useState<string | null>(null);
@@ -683,9 +685,11 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
             <span>
               {tx.items.length} barang · berat bersih {gram(totalBersih(tx, 'final'))} · {terbilang(total)} rupiah
             </span>
-            {potonganMeterai(tx) > 0 && (
+            {potonganTx(tx) > 0 && (
               <span>
-                Nilai emas {rupiah(nilaiEmasTx(tx, 'final'))} − biaya materai {rupiah(nilaiEmasTx(tx, 'final') - total)}
+                Nilai emas {rupiah(nilaiEmasTx(tx, 'final'))}
+                {potonganMeterai(tx) > 0 && <> − biaya materai {rupiah(potonganMeterai(tx))}</>}
+                {potonganTransfer(tx) > 0 && <> − biaya admin transfer {rupiah(potonganTransfer(tx))}</>}
               </span>
             )}
           </div>
@@ -790,6 +794,17 @@ function Review({ tx, post, token }: { tx: Transaction; post: (p: string, b: unk
             </>
           )}
           <BatasTunai total={total} tunai={metode === 'tunai'} />
+          {metode === 'transfer' && nilaiEmasTx(tx, 'final') < BATAS_BIAYA_TRANSFER && !!tx.biayaTransfer && (
+            <div className="batas-tunai" role="note">
+              <span className="ms" aria-hidden>
+                account_balance
+              </span>
+              <div>
+                Transfer ke rekening <b>selain BCA</b> untuk transaksi di bawah {rupiah(BATAS_BIAYA_TRANSFER)} dikenai biaya admin bank{' '}
+                <b>{rupiah(tx.biayaTransfer)}</b>, dipotong dari dana yang Anda terima.
+              </div>
+            </div>
+          )}
         </section>
       </div>
     </>

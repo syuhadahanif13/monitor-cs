@@ -39,6 +39,8 @@ import {
   identitas,
   nilaiEmasTx,
   potonganMeterai,
+  potonganTransfer,
+  potonganTx,
 } from '@rajaemas/shared';
 import { one } from './db.ts';
 import { env } from './env.ts';
@@ -155,7 +157,9 @@ export function persetujuanContent(
     pihak2?: { nama: string; nik: string; hubungan: string } | null;
   } | null = null,
 ) {
-  const total = totalTx(tx, 'final');
+  // the payout account (not yet saved on tx when the seller signs) decides the bank admin fee
+  const txB = { ...tx, bank: bank ? { ...tx.bank, ...bank } as Transaction['bank'] : null };
+  const total = totalTx(txB, 'final');
   return {
     kind: 'persetujuan',
     title: DOC_TITLE.persetujuan,
@@ -187,8 +191,10 @@ export function persetujuanContent(
         nilai: nilaiPhase(tx, it, p),
       };
     }),
-    // jual: e-meterai fee taken off the gold value (absent on older transactions)
-    ...(potonganMeterai(tx) ? { nilai_emas: nilaiEmasTx(tx, 'final'), biaya_meterai: potonganMeterai(tx) } : {}),
+    // jual: e-meterai fee and bank admin fee taken off the gold value (absent on older transactions)
+    ...(potonganTx(txB) ? { nilai_emas: nilaiEmasTx(tx, 'final') } : {}),
+    ...(potonganMeterai(tx) ? { biaya_meterai: potonganMeterai(tx) } : {}),
+    ...(potonganTransfer(txB) ? { biaya_transfer: potonganTransfer(txB) } : {}),
     total,
     terbilang: terbilang(total) + ' rupiah',
     rekening: bank ? { bank: bank.bank, norek: bank.norek, atas_nama: bank.atasNama, ...(bagi ? { jumlah: bagi.jumlah[0] } : {}) } : null,

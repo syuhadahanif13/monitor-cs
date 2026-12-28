@@ -244,4 +244,27 @@ test('Cek Emas: hasil tanpa harga, tidak masuk Finance/Head Store, tercatat "che
   assert.ok(nilaiEmasTx(tj5, 'final') >= 5_000_000, 'nilai emas Rp5 juta atau lebih');
   assert.equal(totalTx(tj5, 'final'), nilaiEmasTx(tj5, 'final') - 12_000, 'total = nilai emas − materai');
   assert.equal(totalTx({ ...tj5, items: [] }, 'final'), 0, 'tanpa barang: tidak minus');
+
+  // Bank admin fee Rp6.500: payout to a non-BCA account, gold value under Rp20.000.000. Value is linear in harga_murni
+  // here, so set it for about Rp10 juta and Rp30 juta.
+  const { potonganTransfer, bankBca } = await import('@rajaemas/shared');
+  const n5 = nilaiEmasTx(tj5, 'final');
+  const hargaUntuk = (nilai: number) => Math.round((5_000_000 * nilai) / n5);
+  await one(`UPDATE transactions SET biaya_transfer = 6500, harga_murni = $2 WHERE id = $1`, [jualId, hargaUntuk(10_000_000)]);
+  const t10 = (await call(cs, 'GET', `/api/tx/${jualId}`)).json();
+  assert.equal(t10.biayaTransfer, 6_500);
+  const n10 = nilaiEmasTx(t10, 'final');
+  assert.ok(n10 >= 5_000_000 && n10 < 20_000_000, 'nilai emas antara Rp5 juta dan Rp20 juta');
+  const rek = (bank: string) => ({ bank, norek: '1234567890', atasNama: 'UJI' });
+  assert.equal(totalTx({ ...t10, bank: rek('BRI') }, 'final'), n10 - 12_000 - 6_500, 'selain BCA: dipotong biaya admin');
+  assert.equal(totalTx({ ...t10, bank: rek('Mandiri') }, 'final'), n10 - 18_500);
+  assert.equal(totalTx({ ...t10, bank: rek('BCA') }, 'final'), n10 - 12_000, 'BCA: tanpa biaya admin');
+  assert.equal(totalTx({ ...t10, bank: null }, 'final'), n10 - 12_000, 'tunai: tanpa biaya admin');
+  assert.equal(potonganTransfer({ ...t10, bank: rek('BRI'), biayaTransfer: 0 }), 0, 'transaksi sebelum aturan: tanpa biaya admin');
+  assert.equal(potonganTransfer({ ...t10, bank: rek('BRI'), jenis: 'beli' }), 0, 'beli: tanpa biaya admin');
+  assert.ok(bankBca('BCA') && bankBca('Bank BCA') && bankBca(' bca ') && !bankBca('BCA Syariah') && !bankBca('BRI'));
+  await one(`UPDATE transactions SET harga_murni = $2 WHERE id = $1`, [jualId, hargaUntuk(30_000_000)]);
+  const t30 = (await call(cs, 'GET', `/api/tx/${jualId}`)).json();
+  assert.ok(nilaiEmasTx(t30, 'final') >= 20_000_000);
+  assert.equal(totalTx({ ...t30, bank: rek('BRI') }, 'final'), nilaiEmasTx(t30, 'final') - 12_000, 'Rp20 juta ke atas: tanpa biaya admin');
 });

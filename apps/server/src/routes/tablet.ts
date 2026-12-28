@@ -446,7 +446,7 @@ export async function tabletRoutes(app: FastifyInstance) {
       await audit(tx.id, 'pelanggan', 'tx.approve', { estimasi: totalTx(tx, 'awal'), skk: doc.no, kepemilikan: own });
       // E-meterai in the background; a problem there never stops the sale. Below BATAS_METERAI the letter needs
       // none (looked at again with the final value when the CS signs the nota).
-      if (perluMeterai(nilaiEmasTx(tx, 'awal'))) await antreMeterai(tx, doc).catch((e) => req.log.error(e, 'antrean e-meterai'));
+      if (perluMeterai(nilaiEmasTx(tx, 'awal')) && !tx.meteraiKertas) await antreMeterai(tx, doc).catch((e) => req.log.error(e, 'antrean e-meterai'));
     } else {
       const b = await batalkan(tx, cleanAlasan(tx.jenis, req.body, false), 'pelanggan', null);
       await audit(tx.id, 'pelanggan', 'tx.decline', { ...b, alasan: teksPembatalan(b), estimasi: totalTx(tx, 'awal') });
@@ -505,7 +505,6 @@ export async function tabletRoutes(app: FastifyInstance) {
     if (!b.setuju) throw bad('Centang persetujuan BAST');
     // Payout: transfer to the seller's own account (default) or cash at the counter.
     const metode: MetodeBayar = b.metode === 'tunai' ? 'tunai' : 'transfer';
-    const total = totalTx(tx, 'final');
     // One payout account only: splitting the payout over two accounts was removed.
     const norek = String(b.norek ?? '').replace(/\D/g, '');
     if (metode === 'transfer') {
@@ -533,6 +532,8 @@ export async function tabletRoutes(app: FastifyInstance) {
       return { bank, norek: no, atasNama: nama, ...(bankCode ? { bankCode } : {}), validasi };
     };
     const bankData: RekeningBayar | null = metode === 'transfer' ? await rekening(tx.id, b.bank, b.bankCode, norek) : null;
+    // the payout account decides the bank admin fee (non-BCA transfer under Rp20 juta)
+    const total = totalTx({ ...tx, bank: bankData }, 'final');
     // The BAST signature signs the Surat Persetujuan Transaksi (frozen copy + hash).
     const skk = tx.documents.find((d) => d.kind === 'kepemilikan')?.no ?? null;
     const doc = await createDocument(tx.id, persetujuanContent(tx, bankData, skk, null), Buffer.from(m[1], 'base64'), signer(req)).catch((e) => {
