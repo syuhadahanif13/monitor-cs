@@ -4,7 +4,8 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { env } from './env.ts';
-import { backplaneEnabled, frameStats, melangganFrame, originId, type FrameStat } from './backplane.ts';
+import { backplaneEnabled, frameStats, melangganFrame, originId, shardOf, shardStats, type FrameStat } from './backplane.ts';
+import { statVideo, videoMetrik } from './video.ts';
 
 const METRICS: [keyof FrameStat, string, string][] = [
   ['published', 'mcs_frame_published_total', 'Frame kamera yang dikirim proses ini ke channel Redis counter'],
@@ -21,11 +22,38 @@ export function metricsText(): string {
   const lines: string[] = [];
   for (const [key, name, help] of METRICS) {
     lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} counter`);
-    for (const [counterId, s] of frameStats()) lines.push(`${name}{proses="${proses}",counter="${counterId}"} ${s[key]}`);
+    for (const [counterId, s] of frameStats()) lines.push(`${name}{proses="${proses}",counter="${counterId}",shard="${shardOf(counterId)}"} ${s[key]}`);
   }
   lines.push('# HELP mcs_frame_subscribed Proses ini mendengarkan channel frame counter (ada layar counter di proses ini)', '# TYPE mcs_frame_subscribed gauge');
-  for (const counterId of frameStats().keys()) lines.push(`mcs_frame_subscribed{proses="${proses}",counter="${counterId}"} ${melangganFrame(counterId) ? 1 : 0}`);
+  for (const counterId of frameStats().keys()) lines.push(`mcs_frame_subscribed{proses="${proses}",counter="${counterId}",shard="${shardOf(counterId)}"} ${melangganFrame(counterId) ? 1 : 0}`);
   lines.push('# HELP mcs_backplane_enabled Redis backplane aktif', '# TYPE mcs_backplane_enabled gauge', `mcs_backplane_enabled{proses="${proses}"} ${backplaneEnabled() ? 1 : 0}`);
+  // per frame shard (label shard = position in FRAME_REDIS_URLS; one shard "0" when frames go through REDIS_URL)
+  const st = shardStats();
+  const perShard = (name: string, type: string, help: string, v: (s: (typeof st)[number]) => number) => {
+    lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`);
+    for (const s of st) lines.push(`${name}{proses="${proses}",shard="${s.shard}"} ${v(s)}`);
+  };
+  perShard('mcs_frame_shard_out_bytes_total', 'counter', 'Byte frame yang dikirim Redis shard ini ke pelanggan (ukuran pesan x penerima)', (s) => s.outBytes);
+  perShard('mcs_frame_shard_publish_total', 'counter', 'Frame yang diterima Redis shard ini dari proses ini', (s) => s.publishes);
+  perShard('mcs_frame_shard_receivers_total', 'counter', 'Jumlah penerima semua frame itu; fan-out = rate(receivers) / rate(publish)', (s) => s.receivers);
+  perShard('mcs_frame_shard_lost_total', 'counter', 'Frame yang tidak terkirim karena shard mati atau tersendat', (s) => s.lost);
+  perShard('mcs_frame_backplane_down', 'gauge', '1 = koneksi proses ini ke Redis frame shard itu mati', (s) => (s.up ? 0 : 1));
+  // H.264 from the edges this process holds, and the WebRTC screens it serves (video.ts)
+  const video = statVideo();
+  const satu = (name: string, type: string, help: string, v: number) => lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`, `${name}{proses="${proses}"} ${v}`);
+  const perKamera = (name: string, type: string, help: string, v: (s: (typeof video)[number]) => number) => {
+    lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} ${type}`);
+    for (const s of video) lines.push(`${name}{proses="${proses}",counter="${s.counterId}",cam="${s.cam}"} ${v(s)}`);
+  };
+  satu('mcs_h264_streams_active', 'gauge', 'Stream H.264 yang sedang diterima dari edge', video.filter((v) => v.aktif).length);
+  perKamera('mcs_h264_bitrate_bps', 'gauge', 'Bitrate H.264 per loket dan kamera (bit per detik)', (s) => s.bitrate);
+  perKamera('mcs_h264_received_bytes_total', 'counter', 'Byte H.264 yang diterima dari edge', (s) => s.bytes);
+  perKamera('mcs_webrtc_viewers', 'gauge', 'Layar yang menonton lewat WebRTC', (s) => s.penonton);
+  satu('mcs_webrtc_signaling_failures_total', 'counter', 'Offer WebRTC yang gagal dijawab', videoMetrik.sinyalGagal);
+  satu('mcs_webrtc_ice_failures_total', 'counter', 'Koneksi WebRTC yang tidak tersambung atau terputus', videoMetrik.iceGagal);
+  lines.push('# HELP mcs_webrtc_fallback_jpeg_total Layar yang kembali ke JPEG setelah mencoba WebRTC', '# TYPE mcs_webrtc_fallback_jpeg_total counter');
+  for (const [alasan, n] of videoMetrik.fallback) lines.push(`mcs_webrtc_fallback_jpeg_total{proses="${proses}",alasan="${alasan}"} ${n}`);
+  if (!videoMetrik.fallback.size) lines.push(`mcs_webrtc_fallback_jpeg_total{proses="${proses}",alasan="ice"} 0`);
   return lines.join('\n') + '\n';
 }
 

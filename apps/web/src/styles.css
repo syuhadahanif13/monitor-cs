@@ -74,7 +74,10 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 
 /* ---------- panels (camera / scale / xrf) ---------- */
 .panel { background: #0F052C; border-radius: 14px; min-height: 260px; position: relative; overflow: hidden; display: grid; place-items: center; color: #fff; }
-.panel img { width: 100%; height: 100%; object-fit: cover; position: absolute; inset: 0; }
+.panel img, .panel video { width: 100%; height: 100%; object-fit: cover; position: absolute; inset: 0; }
+/* which path a camera uses now, staff screens only */
+.jalur { position: absolute; top: 8px; right: 8px; z-index: 1; padding: 2px 8px; border-radius: 999px; background: rgba(15, 5, 44, .7); color: rgba(255, 255, 255, .75); font-size: 10px; line-height: 14px; font-weight: 600; pointer-events: none; }
+.jalur.rtc { color: #7CE0A3; }
 .panel .overlay { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; justify-content: center; }
 .panel .badge { background: rgba(0,0,0,.65); border: 1px solid var(--gold); color: #fff; padding: 8px 16px; border-radius: 12px; text-align: center; }
 .panel .badge b { font-size: 28px; display: block; }
@@ -717,7 +720,7 @@ table.items.riwayat td .btn { white-space: nowrap; }
 .edge-actions { gap: 8px; flex-wrap: wrap; }
 .edge-preview { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 .edge-preview figure { margin: 0; background: #111; border-radius: 10px; overflow: hidden; aspect-ratio: 16/9; position: relative; }
-.edge-preview img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.edge-preview img, .edge-preview video { width: 100%; height: 100%; object-fit: contain; display: block; }
 .edge-preview .empty { color: #aaa; font-size: 12px; display: grid; place-items: center; height: 100%; }
 .edge-preview figcaption { position: absolute; left: 6px; bottom: 4px; color: #fff; font-size: 11px; text-shadow: 0 1px 2px #000; }
 .edge-config { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
@@ -1473,7 +1476,7 @@ body.has-appnav .grid3.grid4 { grid-template-columns: repeat(4, minmax(0, 1fr)) 
 /* camera with a weight badge (scale card): the scale camera is shown whole (contain) so the LCD
    digits stay visible, and the weight box sits compact in the bottom-right corner of the picture */
 .panel.has-overlay { display: flex; flex-direction: column; align-items: stretch; place-items: stretch; }
-.panel.has-overlay > img { position: relative; inset: auto; flex: 1 1 0; min-height: 0; height: auto; width: 100%; object-fit: contain; background: #000; }
+.panel.has-overlay > img, .panel.has-overlay > video { position: relative; inset: auto; flex: 1 1 0; min-height: 0; height: auto; width: 100%; object-fit: contain; background: #000; }
 .panel.has-overlay > .empty { flex: 1 1 0; display: grid; place-items: center; min-height: 0; padding: 8px 8px 64px; }
 .panel.has-overlay > .overlay { position: absolute; inset: auto 8px 8px auto; max-width: calc(100% - 16px); padding: 0; display: flex; justify-content: flex-end; pointer-events: none; }
 .panel.has-overlay .badge { width: auto; padding: 6px 12px; text-align: right; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
@@ -2966,7 +2969,7 @@ html body .display .btn:not(.ghost):not(.gold):not(.danger):not(:disabled):hover
 .air-cs-uji { position: absolute; top: 10px; left: 10px; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: rgba(15, 5, 44, .72); color: #fff; font-size: 12px; font-weight: 600; }
 .air-cs-uji .dot { width: 8px; height: 8px; border-radius: 50%; background: #ff5a5a; animation: pulse 1s infinite; }
 .air-saved-foto { width: 100%; max-height: 140px; object-fit: contain; border-radius: 8px; background: #000; }
-.panel.air-display.air-hasil > img { width: 100%; height: 100%; object-fit: contain; background: #000; }
+.panel.air-display.air-hasil > img, .panel.air-display.air-hasil > video { width: 100%; height: 100%; object-fit: contain; background: #000; }
 .air-hasil .badge b { font-size: 26px; line-height: 32px; }
 .xrf-reveal.air-reveal > .panel.air-display.air-hasil { height: 260px; min-height: 260px; }
 .air-hasil-daftar { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }

@@ -5,9 +5,10 @@
 //
 //   node apps/server/scripts/loadtest-frames.mjs \
 //     --servers https://staging.example/ \          (one or more, comma-separated: each screen/edge picks one in turn)
-//     --tokens counters.csv \                        (one line per counter: <agent_token>,<display_token>)
+//     --tokens counters.csv \                        (one line per counter: <agent_token>,<display_token>[,<group>];
+//                                                     results are also given per group, e.g. the counter's frame shard)
 //     --cams 4 --fps 10 --kb 60 --viewers 2 --seconds 60 \
-//     --redis redis://… (optional: bytes in/out of Redis during the run)
+//     --redis redis://… (optional, comma-separated: bytes in/out of each Redis during the run)
 //     --json (edges send base64 JSON like edge Linux ≤ 1.7.6 and Android; default binary like 1.7.7+)
 //
 // Edges stream all the time (a real edge only while serving a customer), so this is the worst case per counter.
@@ -33,7 +34,7 @@ const kb = Number(arg('kb', 60));
 const viewers = Number(arg('viewers', 2));
 const seconds = Number(arg('seconds', 60));
 const json = flag('json');
-const redisUrl = arg('redis', '');
+const redisUrls = String(arg('redis', '')).split(',').map((s) => s.trim()).filter(Boolean);
 
 const wsUrl = (base, p) => base.replace(/^http/, 'ws') + p;
 let turn = 0;
@@ -51,9 +52,14 @@ function picture() {
 
 const sent = { frames: 0, bytes: 0 };
 const got = { frames: 0, bytes: 0, delays: [] };
+/** Per counter: pictures sent and arrived, only those sent while everything was connected and could still arrive. */
+const hitung = new Map(pairs.map((p) => [p[1], { kelompok: p[2] ?? '', kirim: 0, sampai: 0, jeda: [] }]));
+const mulai = Date.now() + 5000;
+const akhir = Date.now() + (seconds - 2) * 1000;
+const dihitung = (at) => at >= mulai && at < akhir;
 const sockets = [];
 
-function edge(agentToken) {
+function edge(agentToken, h) {
   const ws = new WebSocket(wsUrl(nextServer(), '/ws/agent'), { headers: { 'x-agent-token': agentToken } });
   sockets.push(ws);
   let timer;
@@ -64,6 +70,7 @@ function edge(agentToken) {
         const p = picture();
         const msg = json ? JSON.stringify({ type: 'frame', cam, data: p.toString('base64') }) : Buffer.concat([Buffer.from([cam.length]), Buffer.from(cam), p]);
         ws.send(msg, { binary: !json });
+        if (dihitung(p.readDoubleBE(2))) h.kirim++;
         sent.frames++;
         sent.bytes += msg.length;
       }
@@ -73,7 +80,7 @@ function edge(agentToken) {
   ws.on('error', (e) => console.warn('edge:', e.message));
 }
 
-function viewer(displayToken) {
+function viewer(displayToken, h) {
   const ws = new WebSocket(wsUrl(nextServer(), `/ws/display?token=${encodeURIComponent(displayToken)}&biner=1&lihat=${CAMS.join(',')}`));
   sockets.push(ws);
   ws.on('message', (data, isBinary) => {
@@ -82,13 +89,16 @@ function viewer(displayToken) {
     const jpeg = data.subarray(1 + n);
     got.frames++;
     got.bytes += data.length;
-    if (jpeg.length >= 10 && jpeg[0] === 0xff && jpeg[1] === 0xd8) got.delays.push(Date.now() - jpeg.readDoubleBE(2));
+    if (jpeg.length >= 10 && jpeg[0] === 0xff && jpeg[1] === 0xd8) {
+      const at = jpeg.readDoubleBE(2);
+      got.delays.push(Date.now() - at);
+      if (dihitung(at)) h.sampai++, h.jeda.push(Date.now() - at);
+    }
   });
   ws.on('error', (e) => console.warn('layar:', e.message));
 }
 
-async function redisStats() {
-  if (!redisUrl) return null;
+async function redisStats(redisUrl) {
   const { default: Redis } = await import('ioredis');
   const r = new Redis(redisUrl, { lazyConnect: true, maxRetriesPerRequest: 1 });
   await r.connect();
@@ -100,21 +110,35 @@ async function redisStats() {
 }
 
 const mib = (b) => (b / 1024 / 1024).toFixed(1);
-const before = await redisStats();
+const semuaRedis = () => Promise.all(redisUrls.map((u) => redisStats(u).catch(() => null)));
+const before = await semuaRedis();
 for (const [agentToken, displayToken] of pairs) {
-  edge(agentToken);
-  for (let i = 0; i < viewers; i++) viewer(displayToken);
+  const h = hitung.get(displayToken);
+  edge(agentToken, h);
+  for (let i = 0; i < viewers; i++) viewer(displayToken, h);
 }
 console.log(`${pairs.length} counter · ${CAMS.length} kamera · ${fps} gbr/dtk · ${kb} KB · ${viewers} layar/counter · ${servers.length} server · ${json ? 'JSON base64' : 'binary'} · ${seconds} dtk`);
 await new Promise((r) => setTimeout(r, seconds * 1000));
-const after = await redisStats();
+const after = await semuaRedis();
 for (const ws of sockets) ws.terminate();
 
-const d = got.delays.sort((a, b) => a - b);
-const pct = (p) => (d.length ? d[Math.min(d.length - 1, Math.floor((d.length * p) / 100))] : NaN);
+const persentil = (d, p) => (d.length ? d.sort((a, b) => a - b)[Math.min(d.length - 1, Math.floor((d.length * p) / 100))] : NaN);
+const pct = (p) => persentil(got.delays, p);
 console.log(`edge → server: ${sent.frames} gambar, ${mib(sent.bytes / seconds)} MiB/dtk`);
 console.log(`server → layar: ${got.frames} gambar, ${mib(got.bytes / seconds)} MiB/dtk; jeda p50 ${pct(50)} ms, p95 ${pct(95)} ms`);
-if (before && after) {
-  console.log(`Redis masuk ${mib((after.inBytes - before.inBytes) / seconds)} MiB/dtk, keluar ${mib((after.outBytes - before.outBytes) / seconds)} MiB/dtk (fan-out ${((after.outBytes - before.outBytes) / Math.max(1, after.inBytes - before.inBytes)).toFixed(1)}×), channel frame aktif ${before.frameChannels}→${after.frameChannels}`);
+const kelompok = new Map();
+for (const h of hitung.values()) kelompok.set(h.kelompok, [...(kelompok.get(h.kelompok) ?? []), h]);
+for (const [nama, hs] of [...kelompok].sort()) {
+  const bagian = (h) => (h.kirim ? (100 * h.sampai) / (h.kirim * viewers) : 0);
+  const kirim = hs.reduce((n, h) => n + h.kirim * viewers, 0);
+  const sampai = hs.reduce((n, h) => n + h.sampai, 0);
+  console.log(
+    `${nama ? `kelompok ${nama}` : 'semua'}: ${hs.length} counter, sampai ${((100 * sampai) / Math.max(1, kirim)).toFixed(1)}% (counter terendah ${Math.min(...hs.map(bagian)).toFixed(1)}%), p95 ${persentil(hs.flatMap((h) => h.jeda), 95)} ms`,
+  );
 }
+redisUrls.forEach((_, i) => {
+  const [a, b] = [before[i], after[i]];
+  if (!a || !b) return console.log(`Redis ${i}: tidak terbaca`);
+  console.log(`Redis ${i}: masuk ${mib((b.inBytes - a.inBytes) / seconds)} MiB/dtk, keluar ${mib((b.outBytes - a.outBytes) / seconds)} MiB/dtk (fan-out ${((b.outBytes - a.outBytes) / Math.max(1, b.inBytes - a.inBytes)).toFixed(1)}×), channel frame aktif ${a.frameChannels}→${b.frameChannels}`);
+});
 process.exit(0);

@@ -2,13 +2,14 @@
 //
 // The server decides the target version (EDGE_OTA_VERSION, else the newest edge-v* release on GitHub, or a staging
 // manifest) and, when an edge reports an older version while its counter is idle, sends it {type: "edge_update",
-// version, url, sha256} over the edge's own authenticated socket. The edge (edge Linux 1.7.8+, apps/agent) checks
+// targetVersion, packageUrl, sha256} over the edge's own authenticated socket. The edge (edge Linux 1.7.8+, apps/agent) checks
 // again that the counter is idle, hands the job to a root updater (debian/ota-update.sh) that downloads the package
 // only from the allowed release address, checks the SHA-256 from here, installs it, and rolls back by itself when
 // the new version does not start and reconnect. The edge reports every step (edge_update_result); the reports are
 // kept in edge_updates for the /edge page and the DevOps watcher (/api/ops/edge-versions).
 //
-// EDGE_OTA=off (default) | pilot (EDGE_OTA_PILOT: counter ids or branch codes) | on.
+// EDGE_OTA=off (default) | pilot (EDGE_OTA_PILOT: counter ids or branch codes) | on | perintah (the server never starts an
+// update by itself; it waits for POST /api/ops/edge-update, see docs/n8n).
 import type { FastifyInstance } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
 import { env } from './env.ts';
@@ -43,10 +44,13 @@ export function setTargetUntukTes(t: EdgeTarget | null | undefined) {
   cache = null;
 }
 
-/** Target from GitHub releases (asset digest = SHA-256) or a manifest, cached 10 minutes. */
+/**
+ * Target from GitHub releases (asset digest = SHA-256) or a manifest, cached 30 minutes: every server process asks for
+ * itself, and GitHub answers at most 60 anonymous requests an hour per address.
+ */
 export async function targetEdge(): Promise<EdgeTarget | null> {
   if (override !== undefined) return override;
-  if (cache && Date.now() - cache.at < 10 * 60_000) return cache.target;
+  if (cache && Date.now() - cache.at < 30 * 60_000) return cache.target;
   let target: EdgeTarget | null = null;
   let error: string | null = null;
   try {
@@ -106,8 +110,8 @@ export function archDari(platform: unknown): Arch | null {
   return /arm64|aarch64/.test(p) ? 'arm64' : /x64|x86_64|amd64/.test(p) ? 'amd64' : null;
 }
 
-async function bolehOta(counterIds: string[]): Promise<boolean> {
-  if (env.edgeOta === 'on') return true;
+async function bolehOta(counterIds: string[], diminta: boolean): Promise<boolean> {
+  if (env.edgeOta === 'on' || (env.edgeOta === 'perintah' && diminta)) return true;
   if (env.edgeOta !== 'pilot' || !env.edgeOtaPilot.length) return false;
   const rows = await q<{ id: string; kode: string }>('SELECT c.id, lower(b.kode) AS kode FROM counters c JOIN branches b ON b.id = c.branch_id WHERE c.id = ANY($1)', [counterIds]);
   return rows.some((r) => env.edgeOtaPilot.includes(r.id.toLowerCase()) || env.edgeOtaPilot.includes(r.kode));
@@ -141,12 +145,14 @@ const JEDA_GAGAL_JAM = 6;
  */
 export async function cekUpdateEdge(counterId: string, status: Record<string, any>, paksa = false): Promise<string> {
   const ids = edgeRooms(counterId);
-  if (!ids.length || ids[0] !== counterId) return 'bukan edge utama';
+  if (!ids.length) return 'bukan edge utama';
+  // asked for another counter of a Head Store edge: the same device, handled through its main counter
+  if (ids[0] !== counterId) return paksa ? cekUpdateEdge(ids[0], room(ids[0]).edgeStatus ?? status, true) : 'bukan edge utama';
   const key = ids.join(',');
   if (!paksa && Date.now() - (terakhir.get(key) ?? 0) < CEK_SETIAP_MS) return 'baru dicek';
   terakhir.set(key, Date.now());
   if (!status.ota) return 'edge belum mendukung update jarak jauh (pasang 1.7.8 manual sekali)';
-  if (!(await bolehOta(ids))) return `EDGE_OTA=${env.edgeOta}`;
+  if (!(await bolehOta(ids, paksa))) return `EDGE_OTA=${env.edgeOta}`;
   const target = await targetEdge();
   if (!target) return 'versi target belum ada';
   const versi = String(status.version ?? '');
@@ -169,13 +175,24 @@ export async function cekUpdateEdge(counterId: string, status: Record<string, an
   if (!room(counterId).agent) return 'edge tidak tersambung ke proses ini';
   // recorded first: the edge's own reports (mulai, …) come after it
   await catat(counterId, { host: status.host, dari: versi, ke: target.version, status: 'dikirim', alasan: null });
-  if (!sendToAgent(counterId, { type: 'edge_update', version: target.version, url: aset.url, sha256: aset.sha256, arch })) {
+  if (!sendToAgent(counterId, perintahUpdate(target.version, aset, arch))) {
     await catat(counterId, { host: status.host, dari: versi, ke: target.version, status: 'ditunda', alasan: 'edge terputus saat perintah dikirim' });
     return 'edge terputus';
   }
   console.log(`[edge-ota] ${status.host ?? counterId}: update ${versi} → ${target.version} dikirim`);
   return 'dikirim';
 }
+
+/** targetVersion/packageUrl are the protocol's names; version/url the ones edge 1.7.8 and 1.7.9 read. */
+export const perintahUpdate = (versi: string, aset: { url: string; sha256: string }, arch: Arch) => ({
+  type: 'edge_update',
+  targetVersion: versi,
+  packageUrl: aset.url,
+  sha256: aset.sha256,
+  arch,
+  version: versi,
+  url: aset.url,
+});
 
 async function catat(counterId: string, r: { host?: unknown; dari?: unknown; ke: string; status: string; alasan?: unknown }) {
   const s = (v: unknown, n: number) => (v == null || v === '' ? null : String(v).slice(0, n));
@@ -198,15 +215,25 @@ onBackplane((ev) => {
 });
 
 const STATUS_EDGE = ['ditunda', 'ditolak', 'mulai', 'sukses', 'gagal', 'rollback'];
-// Reports of the edge: {type: "edge_update_result", status, from, to, reason}
+/**
+ * A report of the edge: {type: "edge_update_result", fromVersion, toVersion, status: "success" | …, error} (edge 1.8.0+), or
+ * {status: "sukses" | …, from, to, reason} (1.7.8, 1.7.9). Kept with the older status words, which /edge and the watcher read.
+ */
+export function bacaHasilUpdate(msg: any): { status: string; dari: unknown; ke: string; alasan: unknown } | null {
+  if (msg?.type !== 'edge_update_result') return null;
+  const status = msg.status === 'success' ? 'sukses' : msg.status === 'failed' ? 'gagal' : msg.status;
+  if (!STATUS_EDGE.includes(status)) return null;
+  return { status, dari: msg.fromVersion ?? msg.from, ke: String(msg.toVersion ?? msg.to ?? '?'), alasan: msg.error ?? msg.reason };
+}
 onEdgeMessage((counterId, msg) => {
-  if (msg?.type !== 'edge_update_result' || !STATUS_EDGE.includes(msg.status)) return false;
+  const h = bacaHasilUpdate(msg);
+  if (!h) return false;
   const ids = edgeRooms(counterId);
   if (ids.length && ids[0] !== counterId) return true; // a Head Store edge: once, for its main counter
   const host = room(counterId).edgeStatus?.host;
-  void catat(counterId, { host, dari: msg.from, ke: String(msg.to ?? '?'), status: msg.status, alasan: msg.reason });
-  const log = msg.status === 'gagal' || msg.status === 'rollback' ? console.warn : console.log;
-  log(`[edge-ota] ${host ?? counterId}: ${msg.status} ${msg.from ?? '?'} → ${msg.to ?? '?'}${msg.reason ? ` (${msg.reason})` : ''}`);
+  void catat(counterId, { host, ...h });
+  const log = h.status === 'gagal' || h.status === 'rollback' ? console.warn : console.log;
+  log(`[edge-ota] ${host ?? counterId}: ${h.status} ${h.dari ?? '?'} → ${h.ke}${h.alasan ? ` (${h.alasan})` : ''}`);
   return true;
 });
 

@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
+import { GST, PemotongAu, argumenGst, keluaranFfmpeg } from './h264.js';
 
 /**
  * ffmpeg: FFMPEG env, else the system ffmpeg (Linux / Orange Pi: apt install ffmpeg — can use
@@ -43,8 +44,12 @@ const EOI = Buffer.from([0xff, 0xd9]);
  * avf:0 (macOS webcam), lavfi:… (simulation).
  */
 export class Camera {
-  constructor(role, url, { fps = 1, width = 960, onFrame, log = console }) {
-    Object.assign(this, { role, url, fps, width, onFrame, log });
+  constructor(role, url, { fps = 1, width = 960, onFrame, onH264, onH264Gagal, log = console }) {
+    Object.assign(this, { role, url, fps, width, onFrame, onH264, onH264Gagal, log });
+    /** H.264 asked for by the server: { encoder, width, fps, bitrate, gop }, or null (JPEG only). */
+    this.h264 = null;
+    this.h264Gagal = 0;
+    this.gst = null;
     this.proc = null;
     this.running = false;
     this.buf = Buffer.alloc(0);
@@ -66,12 +71,35 @@ export class Camera {
 
   stop() {
     this.running = false;
+    this.matikan();
+  }
+
+  matikan() {
     this.proc?.kill('SIGKILL');
-    this.proc = null;
+    this.gst?.kill('SIGKILL');
+    this.proc = this.gst = null;
+  }
+
+  /**
+   * H.264 next to the JPEG pictures on (parameters from the server) or off. The camera can be opened only once, so
+   * ffmpeg starts again with or without the second output: the picture pauses for about a second.
+   */
+  setH264(p) {
+    if (JSON.stringify(p) === JSON.stringify(this.h264)) return;
+    this.h264 = p;
+    this.h264Gagal = 0;
+    if (!this.running) return;
+    const lama = this.proc;
+    this.matikan();
+    // a webcam is free again only when the old process has really ended
+    const mulai = () => this.running && !this.proc && this.spawn();
+    if (lama && lama.exitCode == null) lama.once('exit', () => setTimeout(mulai, 50));
+    else mulai();
   }
 
   spawn() {
     const u = this.url;
+    const h = this.h264;
     const input = u.startsWith('lavfi:')
       ? ['-re', '-f', 'lavfi', '-i', u.slice(6)]
       : u.startsWith('v4l2:')
@@ -79,20 +107,45 @@ export class Camera {
           // bus run out of bandwidth), and only a webcam without MJPEG gets its own default format
           // -framerate: a UVC webcam reserves USB bandwidth for its frame rate (30 fps by default) although
           // the edge usually needs 1–4 pictures a second; asking for 5 (or the rate that is set, up to 20) lets several webcams share one USB 2.0 bus
-          ['-f', 'v4l2', '-framerate', String(Math.max(5, Math.ceil(this.fps))), ...V4L2_STEPS[Math.min(this.v4l2Step ?? 0, V4L2_STEPS.length - 1)], '-i', u.slice(5)]
+          ['-f', 'v4l2', '-framerate', String(Math.max(5, Math.ceil(this.fps), Math.ceil(this.h264?.fps ?? 0))), ...V4L2_STEPS[Math.min(this.v4l2Step ?? 0, V4L2_STEPS.length - 1)], '-i', u.slice(5)]
         : u.startsWith('avf:')
           ? ['-f', 'avfoundation', '-framerate', '30', '-i', u.slice(4)]
           : ['-rtsp_transport', 'tcp', '-timeout', '5000000', '-i', u];
     const args = [
       '-hide_banner', '-loglevel', 'error',
       ...input,
+      ...(h ? ['-map', '0:v:0'] : []),
       '-an',
       '-vf', `fps=${this.fps},scale=${this.width}:-2`,
       '-q:v', '6',
       '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1',
+      ...(h ? keluaranFfmpeg(h.encoder, h) : []),
     ];
-    const p = spawn(ffmpegPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let gstErr = '';
+    let gst = null;
+    if (h?.encoder.gst) {
+      gst = spawn(GST, argumenGst(h.encoder, h), { stdio: ['pipe', 'ignore', 'pipe', 'pipe'] });
+      gst.stderr.on('data', (d) => (gstErr = (gstErr + d).slice(-1000)));
+      gst.on('error', (e) => (gstErr = e.message));
+      gst.stdin.on('error', () => {});
+      this.gst = gst;
+    }
+    // GStreamer reads ffmpeg's raw pictures from the pipe directly: they never pass through this process
+    const p = spawn(ffmpegPath, args, { stdio: ['ignore', 'pipe', 'pipe', ...(gst?.pid ? [gst.stdin] : h ? ['pipe'] : [])] });
+    if (gst?.pid) gst.stdin.destroy();
     this.proc = p;
+    let auMasuk = false;
+    if (h) {
+      const potong = new PemotongAu((au, key) => {
+        auMasuk = true;
+        this.h264Gagal = 0;
+        this.onH264?.(au, key);
+      });
+      const keluar = gst ? gst.stdio[3] : p.stdio[3];
+      keluar.on('data', (d) => this.proc === p && potong.push(d));
+      keluar.on('error', () => {});
+    }
+    p.on('error', (e) => (this.lastError = e.message));
     this.startedAt = Date.now();
     this.buf = Buffer.alloc(0);
     p.stdout.on('data', (chunk) => this.onData(chunk));
@@ -113,14 +166,24 @@ export class Camera {
       this.log.warn(`[cam ${this.role}] ${text}`);
     });
     p.on('exit', (code) => {
-      if (this.proc === p) this.proc = null;
+      gst?.kill('SIGKILL');
+      if (this.proc !== p) return; // stopped or replaced on purpose
+      this.proc = this.gst = null;
       // No picture at all from this try, and not a missing / wrong / forbidden device: step down the format
       // (MJPEG 1280x720 → 640x480 → 320x240 → the webcam's own format). USB bandwidth errors stop at the
       // last MJPEG step — the uncompressed default needs far more bandwidth.
       const step = this.v4l2Step ?? 0;
       const deviceProblem = /Inappropriate ioctl|Permission denied|No such file|No such device/i.test(errText);
       const bandwidth = /No space left on device/i.test(errText);
-      if (u.startsWith('v4l2:') && this.lastFrameAt < (this.startedAt ?? 0) && !deviceProblem && step < (bandwidth ? V4L2_LAST_MJPEG : V4L2_STEPS.length - 1)) {
+      // the encoder, not the camera: try twice, then go on with JPEG only and tell the server
+      const encoderProblem = !!h && !auMasuk && !deviceProblem && !bandwidth && (!!gstErr || /rkmpp|mpp|encod|h264|pipe:3|Broken pipe/i.test(errText));
+      if (encoderProblem && ++this.h264Gagal >= 2) {
+        const alasan = (gstErr || errText).trim().split('\n').at(-1).slice(0, 200);
+        this.h264 = null;
+        this.log.warn(`[cam ${this.role}] encoder H.264 gagal, kembali ke JPEG: ${alasan}`);
+        this.onH264Gagal?.(alasan);
+      }
+      if (!encoderProblem && u.startsWith('v4l2:') && this.lastFrameAt < (this.startedAt ?? 0) && !deviceProblem && step < (bandwidth ? V4L2_LAST_MJPEG : V4L2_STEPS.length - 1)) {
         this.v4l2Step = step + 1;
         this.log.warn(`[cam ${this.role}] webcam: format ${V4L2_LABEL[step]} gagal — dicoba ${V4L2_LABEL[step + 1]}`);
       }

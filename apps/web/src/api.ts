@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ScaleReading, ScaleSource, Transaction } from '@rajaemas/shared';
+import { JalurVideo } from './video';
 
 export const getToken = () => localStorage.getItem('re_token');
 export const setToken = (t: string | null) => {
@@ -88,8 +89,13 @@ export interface UnassignedXrf {
 export class FrameFeed {
   latest: Record<string, string> = {};
   private subs = new Map<string, Set<(src: string) => void>>();
+  /** The same cameras as WebRTC video, when the counter's edge can encode H.264 (see video.ts). */
+  readonly video = new JalurVideo(this);
+  /** Staff screens show which path a camera uses now (WebRTC or JPEG). */
+  tandai = false;
   push(cam: string, src: string) {
     this.latest[cam] = src;
+    this.video.jpeg(cam);
     this.subs.get(cam)?.forEach((fn) => fn(src));
   }
   subscribe(cam: string, fn: (src: string) => void) {
@@ -188,6 +194,7 @@ export function useCounterLive(path: string | null, opts: { kamera?: boolean } =
     airRun: null,
   });
   const kamera = !!opts.kamera;
+  feed.tandai = !kamera;
 
   useEffect(() => {
     if (!path) return;
@@ -220,8 +227,16 @@ export function useCounterLive(path: string | null, opts: { kamera?: boolean } =
       ws.binaryType = 'arraybuffer';
       ref.current = ws;
       let sapa = kamera; // the first message means the server has joined us: tell it the cameras again (may have changed meanwhile)
-      ws.onopen = () => setS((p) => ({ ...p, connected: true }));
+      ws.onopen = () => {
+        feed.video.pasang((msg) => {
+          if (ws.readyState !== WebSocket.OPEN) return false;
+          ws.send(JSON.stringify(msg));
+          return true;
+        });
+        setS((p) => ({ ...p, connected: true }));
+      };
       ws.onclose = () => {
+        if (ref.current === ws) feed.video.pasang(null);
         setS((p) => ({ ...p, connected: false }));
         if (!stop) timer = window.setTimeout(open, 2000);
       };
@@ -238,6 +253,8 @@ export function useCounterLive(path: string | null, opts: { kamera?: boolean } =
           return;
         }
         const m = JSON.parse(e.data);
+        if (m.type === 'video_jalur') return feed.video.aturJalur(m.cams ?? [], m.iceServers ?? []);
+        if (m.type === 'webrtc') return feed.video.pesan(m);
         if (m.type === 'scale_live') {
           clearTimeout(liveTimer);
           if (m.reading) liveTimer = window.setTimeout(() => setS((p) => ({ ...p, scaleLive: null })), 3500);
@@ -287,6 +304,7 @@ export function useCounterLive(path: string | null, opts: { kamera?: boolean } =
       stop = true;
       clearTimeout(timer);
       clearTimeout(liveTimer);
+      feed.video.pasang(null);
       ref.current?.close();
       for (const url of new Set([...Object.values(urlTerbaru), ...Object.values(urlState)])) if (url.startsWith('blob:')) URL.revokeObjectURL(url);
     };

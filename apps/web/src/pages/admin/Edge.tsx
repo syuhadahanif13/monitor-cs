@@ -27,6 +27,8 @@ interface EdgeStatus {
   uptimeSec?: number;
   /** Edge Linux ≥ 1.7.8 installed from the .deb: the server can update it. */
   ota?: boolean;
+  /** Edge Linux ≥ 1.8: hardware H.264 encoder of the board, or why there is none; the videos it sends now. */
+  h264?: { encoder: string | null; alasan: string | null; stream: { cam: string; kbps: number; fps: number }[] };
   config: { cameras: Record<Role, string>; fps: number; width: number; xrf: { mode: string; host: string }; scale?: ScaleCfg; airScale?: ScaleCfg & { alat?: string } };
   videoDevices: string[];
   /** Edge ≥ 1.5.6: label per webcam path (name · USB port), the path being /dev/v4l/by-path/…-video-index0. */
@@ -248,6 +250,20 @@ function EdgeCard({ c, run, target }: { c: EdgeCounter; run: (fn: () => Promise<
                 <div className="muted">Belum ada kamera diatur.</div>
               )}
             </div>
+            {e.h264 && (
+              <div className="edge-xrf">
+                <b>Video H.264</b>{' '}
+                {!e.h264.encoder ? (
+                  <span className="muted">tidak tersedia, kamera dikirim sebagai JPEG ({e.h264.alasan ?? 'encoder tidak ada'})</span>
+                ) : e.h264.stream.length ? (
+                  <span className="ok">
+                    {e.h264.encoder} · {e.h264.stream.map((v) => `${v.cam} ${v.kbps} kbps ${v.fps} gbr/dtk`).join(' · ')}
+                  </span>
+                ) : (
+                  <span className="ok">{e.h264.encoder} · tidak ada yang menonton, encoder berhenti</span>
+                )}
+              </div>
+            )}
             <div className="edge-xrf">
               <b>Alat XRF</b>{' '}
               {e.xrf.mode === 'off' ? (

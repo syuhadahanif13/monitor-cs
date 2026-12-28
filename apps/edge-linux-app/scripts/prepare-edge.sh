@@ -18,6 +18,7 @@ esac
 rm -rf "$OUT"
 mkdir -p "$OUT/bin"
 cp -r "$AGENT/src" "$OUT/src"
+rm -f "$OUT"/src/*.test.js
 cp "$AGENT/package.json" "$OUT/package.json"
 cp "$AGENT/linux/icon.png" "$OUT/icon.png"
 
