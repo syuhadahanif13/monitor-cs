@@ -18,6 +18,7 @@ import {
   XRF_POINTS,
   XRF_SETELAH_BONGKAR,
   airSetelahBongkar,
+  airDilewati,
   bongkarSetuju,
   itemSelesai,
   perluBongkar,
@@ -1952,7 +1953,7 @@ function tahapItem(item: Item, phase: Phase, xrfJalan: boolean) {
     xrf: xrf1 >= XRF_POINTS[phase] && !(xrfJalan && !bongkarSetuju(p)),
     bongkar: bongkarSetuju(p),
     xrf2: xrfSetelahBongkar(p).length >= XRF_SETELAH_BONGKAR && !xrfJalan,
-    air: (bongkar ? airSetelahBongkar(p) : p.airs ?? []).length > 0,
+    air: (bongkar ? airSetelahBongkar(p) : p.airs ?? []).length > 0 || airDilewati(p),
   };
   const urutan: Tahap[] = bongkar ? ['foto', 'berat', 'xrf', 'bongkar', 'xrf2', 'air'] : ['foto', 'berat', 'xrf', 'air'];
   // the water scale is optional for some items: the stages are complete once everything required is saved
@@ -2023,7 +2024,7 @@ function TahapPeriksa({
     xrf: `${xrf1} titik · min. ${XRF_POINTS[phase]}`,
     bongkar: p.bongkar?.status === 'setuju' ? 'disetujui pelanggan' : done.xrf ? 'menunggu jawaban pelanggan di tablet' : 'setelah uji XRF 1',
     xrf2: `${xrfSetelahBongkar(p).length} titik · min. ${XRF_SETELAH_BONGKAR}`,
-    air: wajib && !done.air ? `wajib · ${item.jenis} barang solid` : `${(bongkar ? airSetelahBongkar(p) : p.airs ?? []).length} pengukuran`,
+    air: p.airLewat ? `dilewati · ${p.airLewat.alasan}` : wajib && !done.air ? `wajib · ${item.jenis} barang solid` : `${(bongkar ? airSetelahBongkar(p) : p.airs ?? []).length} pengukuran`,
   };
   const panelBongkar = (
     <div className="cs-bongkar">
@@ -2083,7 +2084,7 @@ function TahapPeriksa({
                   {t === 'air' && !wajib && !bongkar && <small> (opsional)</small>}
                   {bongkar && (t === 'xrf2' || t === 'air') && <small className="cs-tahap-sub">Setelah bongkar</small>}
                 </span>
-                <span className="cs-tahap-status">{done[t] ? 'Tersimpan' : tahap === t ? 'Sekarang' : 'Belum'}</span>
+                <span className="cs-tahap-status">{t === 'air' && p.airLewat ? 'Dilewati' : done[t] ? 'Tersimpan' : tahap === t ? 'Sekarang' : 'Belum'}</span>
               </button>
             </li>
           ))}

@@ -10,6 +10,7 @@ import {
   siapTanyaBongkar,
   xrfSetelahBongkar,
   airSetelahBongkar,
+  airDilewati,
   XRF_SETELAH_BONGKAR,
   XRF_POINTS,
   labelAcuan,
@@ -320,12 +321,12 @@ export function stepGuard(tx: Transaction, to: StepKey) {
     for (const it of tx.items) {
       need(it.awal.berat != null, `Item ${it.no}: berat belum ditetapkan`);
       need(it.awal.xrf.length > 0 || !!it.awal.airs?.length, `Item ${it.no}: belum ada hasil XRF / timbangan air`);
-      if (!tx.demo) need(!wajibAir(it.jenis) || !!it.awal.airs?.length, `Item ${it.no}: ${it.jenis} (barang solid) wajib diuji timbangan air`);
+      if (!tx.demo) need(!wajibAir(it.jenis) || !!it.awal.airs?.length || airDilewati(it.awal), `Item ${it.no}: ${it.jenis} (barang solid) wajib diuji timbangan air`);
       if (!tx.demo && perluBongkar(it.jenis, 'awal')) {
         // jewellery: XRF 1 → customer agrees to take it apart → XRF 2 → water scale
         need(bongkarSetuju(it.awal), `Item ${it.no}: ${siapTanyaBongkar(it.awal) ? 'menunggu persetujuan bongkar dari pelanggan di tablet' : `uji XRF pertama belum ${XRF_POINTS.awal} titik`}`);
         need(xrfSetelahBongkar(it.awal).length >= XRF_SETELAH_BONGKAR, `Item ${it.no}: uji XRF kedua (setelah dibongkar) belum ada`);
-        need(airSetelahBongkar(it.awal).length > 0, `Item ${it.no}: timbangan air setelah dibongkar belum ada`);
+        need(airSetelahBongkar(it.awal).length > 0 || airDilewati(it.awal), `Item ${it.no}: timbangan air setelah dibongkar belum ada`);
       }
       need(kadarAcuan(it.awal) != null, `Item ${it.no}: pilih pengukuran yang dipakai untuk ${cek ? 'hasil' : 'harga'} (${labelAcuan(it.awal)})`);
       if (cek) continue; // no price in Cek Emas

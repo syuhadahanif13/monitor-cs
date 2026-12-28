@@ -5,6 +5,7 @@ import {
   XRF_POINTS,
   XRF_SETELAH_BONGKAR,
   airSetelahBongkar,
+  airDilewati,
   bongkarSetuju,
   perluBongkar,
   xrfSebelumBongkar,
@@ -215,7 +216,7 @@ export function TahapanPemeriksaan({
           { key: 'xrf2' as const, label: 'Uji XRF 2', selesai: xrfSetelahBongkar(p).length >= XRF_SETELAH_BONGKAR && !xrfJalan, jalan: xrfJalan && bongkarSetuju(p) },
         ]
       : []),
-    { key: 'air', label: 'Timbangan air', selesai: airs.length > 0 && !airJalan, jalan: airJalan, opsional: !wajib && !bongkar },
+    { key: 'air', label: 'Timbangan air', selesai: (airs.length > 0 || airDilewati(p)) && !airJalan, jalan: airJalan, opsional: !wajib && !bongkar },
   ];
   const cari = (k: Tahap) => tahap.find((t) => t.key === k);
   // the stage running now, else the first one not finished (an optional water test does not hold it), else the last one
@@ -249,7 +250,7 @@ export function TahapanPemeriksaan({
               <button type="button" className={`${t.key === aktif ? 'on' : ''} ${t.selesai ? 'done' : ''}`} onClick={() => setPilih(t.key)}>
                 <span className="tt-no">{i + 1}</span>
                 <span className="tt-label">{t.label}</span>
-                <span className={`tt-st ${t.selesai ? 'ok' : ''}`}>{t.selesai ? 'Selesai' : t.jalan || t.key === otomatis ? 'Berjalan' : t.opsional ? 'Bila diperlukan' : 'Belum dimulai'}</span>
+                <span className={`tt-st ${t.selesai ? 'ok' : ''}`}>{t.key === 'air' && t.selesai && !airs.length ? 'Dilewati' : t.selesai ? 'Selesai' : t.jalan || t.key === otomatis ? 'Berjalan' : t.opsional ? 'Bila diperlukan' : 'Belum dimulai'}</span>
                 <span className="ms tt-cam" aria-hidden>photo_camera</span>
               </button>
             </li>

@@ -17,6 +17,7 @@ function phase(row: any, prefix: 'awal' | 'val', xrf: XrfPoint[]): PhaseData {
     // water-scale readings: an array (older rows may hold a single object)
     airs: ((v) => (Array.isArray(v) ? v : v ? [{ id: 'lama', ...v }] : []))(row[`${prefix}_air`]).map((a: any) => (a.foto ? { ...a, foto: fileUrl(a.foto) } : a)),
     acuan: row[`${prefix}_acuan`] ?? null,
+    airLewat: row[`${prefix}_air_lewat`] ?? null,
     ...(prefix === 'awal' ? { bongkar: row.awal_bongkar ?? null } : {}),
   };
 }
@@ -383,6 +384,12 @@ function buildTimeline(logs: any[], items: Item[], jenis: Transaction['jenis']):
         break;
       case 'item.air_hapus':
         push('koreksi', `Satu hasil timbangan air item ${noOf(d.itemId)}${fase(d.phase)} dibatalkan petugas`);
+        break;
+      case 'item.air_lewat':
+        push('info', `Timbangan air item ${noOf(d.itemId)}${fase(d.phase)} dilewati petugas${d.alasan ? ` — ${d.alasan}` : ''}; kadar memakai hasil XRF`);
+        break;
+      case 'item.air_lewat_batal':
+        push('koreksi', `Lewati timbangan air item ${noOf(d.itemId)}${fase(d.phase)} dibatalkan petugas — timbangan air dilakukan`);
         break;
       case 'tx.rating':
         push('pelanggan', `Anda memberi penilaian ${'★'.repeat(Number(d.rating) || 0)}`);

@@ -151,6 +151,21 @@ export function AirReveal({ item, phase, live, feed, running, since }: { item: I
         catatan="Emas ditimbang di udara dan di dalam air untuk mengukur kepadatannya. Hasil tampil setelah petugas menyimpannya."
       />
     );
+  // CS skipped the water scale: the customer sees that, and that the kadar comes from the XRF test
+  if (p?.airLewat && !shown)
+    return (
+      <div className="xrf-reveal air-reveal">
+        <div className="panel air-display has-overlay">
+          <div className="empty">Timbangan air dilewati — {p.airLewat.alasan}. Kadar emas Anda memakai hasil uji XRF.</div>
+          <div className="overlay">
+            <div className="badge">
+              <small>TIMBANGAN AIR</small>
+              <b>Dilewati</b>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
   // CS saved a result: the customer sees it (kadar, karat and the photo of the device display, if any)
   if (shown && !fresh) {
     const no = airs.indexOf(shown) + 1;

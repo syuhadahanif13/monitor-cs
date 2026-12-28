@@ -4,7 +4,23 @@
 // visible the whole time, the last AI reading stays after saving, and a saved result also shows on the customer tablet.
 // Each recorded result can be chosen as the kadar for the price (AcuanPicker).
 import { useEffect, useRef, useState } from 'react';
-import { kadar, kadarAcuan, karat, karatAcuan, labelAcuan, perluBongkar, perluPilihKadar, persen, turunSatuKarat, type AirReading, type Item, type Phase, type ScaleRoi } from '@rajaemas/shared';
+import {
+  ALASAN_LEWATI_AIR,
+  bolehLewatiAir,
+  kadar,
+  kadarAcuan,
+  karat,
+  karatAcuan,
+  labelAcuan,
+  perluBongkar,
+  perluPilihKadar,
+  persen,
+  turunSatuKarat,
+  type AirReading,
+  type Item,
+  type Phase,
+  type ScaleRoi,
+} from '@rajaemas/shared';
 import { api, fmtTime, type CounterLive } from '../../api';
 import { LiveImg, RunClock } from '../../components/ui';
 import { tandaiDicatat, useBacaOtomatis } from './airAuto';
@@ -47,6 +63,8 @@ export function AirScalePanel({
   const [diketik, setDiketik] = useState(false);
   // the AI reading that was just saved: it stays on screen (marked saved) until the AI reads the display again
   const [tersimpan, setTersimpan] = useState<string | null>(null);
+  // the "Skip" form (skip the water test with a reason) is open
+  const [skip, setSkip] = useState(false);
   const itemKey = `${item.id}:${phase}`;
   const keyRef = useRef(itemKey);
   keyRef.current = itemKey;
@@ -61,6 +79,8 @@ export function AirScalePanel({
   };
   // what is typed or read for one item is never saved on another one
   useEffect(kosongkan, [itemKey]);
+  // a new item, or the skip was saved: the form closes
+  useEffect(() => setSkip(false), [itemKey, !!item[phase].airLewat]);
   const ketik = (k: string, kt: string) => {
     gen.current++;
     setKadarIn(k);
@@ -152,6 +172,27 @@ export function AirScalePanel({
               ? 'Angka di layar ini sudah dibaca untuk item lain. Ukur item ini di alat.'
               : 'AI membaca otomatis setiap angka di layar berubah.';
   const r = baca?.itemKey === itemKey ? baca.r : null;
+  const lewat = item[phase].airLewat;
+  const bisaSkip = bolehLewatiAir(item[phase], phase, item.jenis);
+  if (lewat)
+    return (
+      <div className="air-panel">
+        <div className="air-saved on" role="status">
+          <span className="pill live">Dilewati</span> <b>Timbangan air item {item.no} dilewati</b>
+          <div className="muted" style={{ fontSize: 13, width: '100%' }}>
+            Alasan: {lewat.alasan} · {lewat.oleh} · {fmtTime(lewat.at)}. Kadar untuk {cek ? 'hasil' : 'harga'} memakai hasil XRF; tablet pelanggan menampilkan
+            tahap ini sebagai "Dilewati".
+          </div>
+          <button
+            type="button"
+            className="btn ghost sm"
+            onClick={() => run(() => api(`/api/items/${item.id}/air-lewat`, { body: { phase, batal: true } }), `Timbangan air item ${item.no} tidak jadi dilewati — lakukan uji timbangan air`)}
+          >
+            Batalkan skip
+          </button>
+        </div>
+      </div>
+    );
 
   return (
     <div className="air-panel" ref={kartu}>
@@ -173,14 +214,27 @@ export function AirScalePanel({
             <button type="button" className="btn ghost sm" onClick={() => setUji(false)}>
               ■ Batal
             </button>
+            {bisaSkip && (
+              <button type="button" className="btn ghost sm" style={{ whiteSpace: 'nowrap' }} onClick={() => setSkip(true)}>
+                ⏭ Skip
+              </button>
+            )}
           </>
         ) : (
-          <button type="button" className="btn gold" onClick={() => setUji(true)}>
-            ▶ {airs.length ? 'Uji timbangan air ulang' : 'Mulai uji timbangan air'}
-            {jalan ? ` item ${item.no}` : ''}
-          </button>
+          <>
+            <button type="button" className="btn gold" onClick={() => setUji(true)}>
+              ▶ {airs.length ? 'Uji timbangan air ulang' : 'Mulai uji timbangan air'}
+              {jalan ? ` item ${item.no}` : ''}
+            </button>
+            {bisaSkip && (
+              <button type="button" className="btn ghost" style={{ whiteSpace: 'nowrap', flex: 'none' }} onClick={() => setSkip(true)}>
+                ⏭ Skip
+              </button>
+            )}
+          </>
         )}
       </div>
+      {skip && bisaSkip && <LewatiAir item={item} phase={phase} run={run} cek={cek} onTutup={() => setSkip(false)} />}
       <div className="air-cam-take" style={{ marginTop: 0 }}>
         <span className="muted" role="status" style={{ fontSize: 13 }}>
           {status}
@@ -268,6 +322,44 @@ export function AirScalePanel({
           </button>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** "Skip": CS skips a required water test (with a reason); the kadar then comes from the XRF result. */
+function LewatiAir({ item, phase, run, cek, onTutup }: { item: Item; phase: Phase; run: Run; cek?: boolean; onTutup: () => void }) {
+  const [alasan, setAlasan] = useState('');
+  const ok = alasan.trim().length > 0;
+  const kirim = () =>
+    ok && run(() => api(`/api/items/${item.id}/air-lewat`, { body: { phase, alasan: alasan.trim() } }), `Timbangan air item ${item.no} di-skip — kadar memakai hasil XRF`);
+  return (
+    <div className="air-saved" style={{ marginTop: 0, marginBottom: 10 }}>
+      <b style={{ width: '100%' }}>Skip timbangan air item {item.no}?</b>
+      <span className="muted" style={{ fontSize: 13, width: '100%' }}>
+        Kadar untuk {cek ? 'hasil' : 'harga'} memakai hasil XRF. Alasan tercatat di riwayat dan tampil di tablet pelanggan.
+      </span>
+      {ALASAN_LEWATI_AIR.map((a) => (
+        <button key={a} type="button" className={`btn sm ${alasan === a ? 'gold' : 'ghost'}`} onClick={() => setAlasan(a)}>
+          {a}
+        </button>
+      ))}
+      <input
+        className="in"
+        style={{ width: '100%' }}
+        maxLength={120}
+        placeholder="Alasan lain…"
+        value={alasan}
+        onChange={(e) => setAlasan(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && kirim()}
+      />
+      <div className="row" style={{ gap: 6 }}>
+        <button type="button" className="btn gold sm" disabled={!ok} onClick={kirim}>
+          ⏭ Skip timbangan air
+        </button>
+        <button type="button" className="btn ghost sm" onClick={onTutup}>
+          Batal
+        </button>
+      </div>
     </div>
   );
 }

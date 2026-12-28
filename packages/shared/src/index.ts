@@ -346,11 +346,26 @@ export interface PhaseData {
   xrf: XrfPoint[];
   /** Water-scale measurements for this phase (the test can be repeated). */
   airs?: AirReading[];
+  /** CS skipped the water-scale test of this phase (with a reason): the item is done without a water reading. */
+  airLewat?: AirLewat | null;
   /** The measurement CS chose for the price ("rata" = the XRF average); null = not chosen, the XRF average counts. */
   acuan?: AcuanPilihan;
   /** Jewellery, first check: the customer's answer on the tablet to taking the piece apart (null = not asked yet). */
   bongkar?: Bongkar | null;
 }
+
+/** The water-scale test of one item was skipped by CS (e.g. the device is broken): who, when and why. */
+export interface AirLewat {
+  at: string;
+  oleh: string;
+  alasan: string;
+}
+/** Quick reasons on the console for skipping the water scale (CS may also type another one). */
+export const ALASAN_LEWATI_AIR: readonly string[] = [
+  'Timbangan air rusak / tidak tersedia',
+  'Barang tidak bisa dicelup ke air',
+  'Pelanggan tidak bersedia',
+];
 
 /** Customer's answer to taking a jewellery piece apart after the first XRF test. "tolak" ends the transaction. */
 export interface Bongkar {
@@ -856,6 +871,18 @@ export const XRF_SETELAH_BONGKAR = 1;
 export const xrfSebelumBongkar = (p: PhaseData) => p.xrf.filter((x) => !x.setelahBongkar);
 export const xrfSetelahBongkar = (p: PhaseData) => p.xrf.filter((x) => x.setelahBongkar);
 export const airSetelahBongkar = (p: PhaseData) => (p.airs ?? []).filter((a) => a.setelahBongkar);
+/** The water-scale readings that count for this stage (jewellery, first check: only those after taking it apart). */
+export const airTahap = (p: PhaseData, phase: Phase, jenis?: string | null) => (perluBongkar(jenis, phase) ? airSetelahBongkar(p) : (p.airs ?? []));
+/** The item waits for the water scale in this phase: solid pieces and jewellery (after taking it apart), first check. */
+export const airDiwajibkan = (jenis: string | null | undefined, phase: Phase) => phase === 'awal' && (wajibAir(jenis) || perluBongkar(jenis, phase));
+/** CS skipped the water scale of this phase (the stage shows "Dilewati"). */
+export const airDilewati = (p: PhaseData) => !!p.airLewat;
+/**
+ * CS may skip a required water test: there is an XRF result to price from, no water reading of this stage yet, and
+ * (jewellery) the customer agreed to take the piece apart, since the water scale comes after that.
+ */
+export const bolehLewatiAir = (p: PhaseData, phase: Phase, jenis?: string | null) =>
+  airDiwajibkan(jenis, phase) && !airDilewati(p) && p.xrf.length > 0 && !airTahap(p, phase, jenis).length && (!perluBongkar(jenis, phase) || bongkarSetuju(p));
 /** XRF 1 is complete: the tablet asks the customer about taking the piece apart. */
 export const siapTanyaBongkar = (p: PhaseData) => p.berat != null && xrfSebelumBongkar(p).length >= XRF_POINTS.awal;
 export const bongkarSetuju = (p: PhaseData) => p.bongkar?.status === 'setuju';
@@ -889,11 +916,11 @@ export function itemSelesai(p: PhaseData, phase: Phase, jenis?: string): boolean
       siapTanyaBongkar(p) &&
       bongkarSetuju(p) &&
       xrfSetelahBongkar(p).length >= XRF_SETELAH_BONGKAR &&
-      airSetelahBongkar(p).length > 0 &&
+      (airSetelahBongkar(p).length > 0 || airDilewati(p)) &&
       !perluPilihKadar(p) &&
       kadarAcuan(p) != null
     );
-  if (phase === 'awal' && jenis && wajibAir(jenis) && !p.airs?.length) return false;
+  if (phase === 'awal' && jenis && wajibAir(jenis) && !p.airs?.length && !airDilewati(p)) return false;
   return p.airs?.length ? !perluPilihKadar(p) : p.xrf.length >= XRF_POINTS[phase] && kadarAcuan(p) != null;
 }
 
