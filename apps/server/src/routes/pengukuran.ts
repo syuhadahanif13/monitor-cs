@@ -30,6 +30,8 @@ import {
   publishUnassigned,
   unassignedXrf,
   room,
+  timbanganBasi,
+  timbanganDipakai,
   setXrfRun,
   xrfInUse,
   publishXrfRun,
@@ -265,13 +267,25 @@ export async function pengukuranRoutes(app: FastifyInstance) {
   });
 
   // ---------- Weighing (camera-read scale) ----------
+  const timbanganBebas = async (cid: string) => {
+    const lain = timbanganDipakai(cid);
+    if (!lain) return;
+    const c = await one<{ nama: string }>('SELECT nama FROM counters WHERE id = $1', [lain]);
+    throw new HttpError(409, `Timbangan sedang dipakai ${c?.nama ?? 'counter lain'}: tunggu sampai beratnya ditetapkan atau dibatalkan`);
+  };
+
   app.post('/api/counters/:cid/weighing', async (req) => {
     const s = staffOf(req);
     const { cid } = req.params as { cid: string };
     await counterForStaff(s, cid);
     const { on } = req.body as { on: boolean };
-    if (on) startWeighing(cid);
-    else stopWeighing(cid);
+    if (on) {
+      // One scale shared through one edge (a Head Store edge): another counter's weighing must finish first.
+      await timbanganBebas(cid);
+      // a weighing left open too long on the same scale is stopped, so its counter takes no weight meant for this one
+      for (const lain of timbanganBasi(cid)) stopWeighing(lain);
+      startWeighing(cid);
+    } else stopWeighing(cid);
     return { ok: true };
   });
 
@@ -286,6 +300,8 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     // Proof photo: the very frame the camera reading came from (so photo and number always match);
     // a manual entry gets the latest frame.
     const fromScale = body.source === 'kamera' || body.source === 'rs232';
+    // the shared scale is weighing for another counter: its weight is not this counter's (typing it stays possible)
+    if (fromScale) await timbanganBebas(it.counter_id);
     const frame = (fromScale && frameForReading(it.counter_id, value)) || (await frameTerbaru(it.counter_id, 'timbangan'));
     if (!frame) throw bad('Kamera timbangan tidak mengirim gambar. Cek agent di laptop counter.');
     // The reading CS confirmed: from the RS232 cable (checked against what the cable sent) or the camera.

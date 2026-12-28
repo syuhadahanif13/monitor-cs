@@ -183,6 +183,8 @@ interface Room {
   /** The counter's edge is connected to another process (presence heartbeat, expires by itself). */
   remoteAgentUntil: number;
   remoteAgentConnId: string | null;
+  /** The physical edge behind a remote agent (one Head Store edge serves several counters: they share its devices). */
+  remoteEdgeKey: string | null;
   /** Takes the local agent off this room only (an edge shared by the branch keeps its other counters). */
   agentDetach: (() => void) | null;
   /** This counter wants the cameras on (last 'active' sent): a shared edge streams while any of its counters does. */
@@ -193,6 +195,8 @@ interface Room {
   frames: Map<CamRole, Frame>;
   scale: ScaleReading | null;
   weighing: boolean;
+  /** When the current weighing started (0 = not weighing): a weighing left open stops holding a shared scale. */
+  weighingAt: number;
   previewUntil: number; // cameras on without a transaction (e.g. KTP photo)
   previewTimer?: NodeJS.Timeout;
   /** Last status reported by the edge app (Linux edge ≥ 1.1), for the /edge panel. */
@@ -222,7 +226,7 @@ const rooms = new Map<string, Room>();
 export function room(counterId: string): Room {
   let r = rooms.get(counterId);
   if (!r) {
-    r = { clients: new Set(), agent: null, agentConnId: null, agentDetach: null, activeOn: false, remoteAgentUntil: 0, remoteAgentConnId: null, deviceCams: new Set(), remoteDeviceCamsUntil: 0, frames: new Map(), scale: null, weighing: false, previewUntil: 0, edgeStatus: null, edgeAt: 0, deviceScale: null, deviceAir: null, deviceAirFoto: null, airCam: null, xrfRun: null, xrfRunOrigin: null, airRun: null, airRunOrigin: null };
+    r = { clients: new Set(), agent: null, agentConnId: null, agentDetach: null, activeOn: false, remoteAgentUntil: 0, remoteAgentConnId: null, remoteEdgeKey: null, deviceCams: new Set(), remoteDeviceCamsUntil: 0, frames: new Map(), scale: null, weighing: false, weighingAt: 0, previewUntil: 0, edgeStatus: null, edgeAt: 0, deviceScale: null, deviceAir: null, deviceAirFoto: null, airCam: null, xrfRun: null, xrfRunOrigin: null, airRun: null, airRunOrigin: null };
     rooms.set(counterId, r);
   }
   return r;
@@ -283,6 +287,41 @@ function agentCommand(counterId: string, msg: unknown, agentOnly = false) {
   publish({ t: 'agent_cmd', counterId, msg, agentOnly });
 }
 
+/** One key per edge connection: counters served by the same (Head Store) edge share its scale and cameras. */
+const edgeKeys = new WeakMap<WebSocket, string>();
+function edgeKeyOfWs(ws: WebSocket): string {
+  let k = edgeKeys.get(ws);
+  if (!k) edgeKeys.set(ws, (k = randomUUID()));
+  return k;
+}
+/** The edge serving this counter (on this process or another one); null when none. */
+export function edgeKeyOf(counterId: string): string | null {
+  const r = room(counterId);
+  if (r.agent) return edgeKeyOfWs(r.agent);
+  return r.remoteAgentUntil > Date.now() ? r.remoteEdgeKey : null;
+}
+
+/** A weighing left open this long no longer holds a shared scale (CS forgot Batal / Tetapkan). */
+export const TIMBANGAN_KUNCI_MS = Number(process.env.TIMBANGAN_KUNCI_MS) || 3 * 60_000;
+/**
+ * The other counter weighing now with the same scale: counters served by one edge (a Head Store edge serves the whole
+ * branch) share its scale, so one counter weighs at a time, from "Mulai uji timbangan" until the weight is saved or
+ * the weighing is cancelled. Counters with their own edge never wait for each other.
+ */
+export function timbanganDipakai(counterId: string): string | null {
+  const key = edgeKeyOf(counterId);
+  if (!key) return null;
+  for (const [id, r] of rooms)
+    if (id !== counterId && r.weighing && Date.now() - r.weighingAt < TIMBANGAN_KUNCI_MS && edgeKeyOf(id) === key) return id;
+  return null;
+}
+/** Weighings left open too long on counters sharing this counter's scale: stopped when another counter weighs. */
+export function timbanganBasi(counterId: string): string[] {
+  const key = edgeKeyOf(counterId);
+  if (!key) return [];
+  return [...rooms].filter(([id, r]) => id !== counterId && r.weighing && edgeKeyOf(id) === key).map(([id]) => id);
+}
+
 const agentPresent = (r: Room) => !!r.agent || r.remoteAgentUntil > Date.now();
 /** The counter's edge is connected, on this process or another one (for status pages). */
 export const edgeOnline = (counterId: string) => agentPresent(room(counterId));
@@ -291,7 +330,7 @@ export const edgeOnline = (counterId: string) => agentPresent(room(counterId));
 // the others treat it as present for 25 s, so a dead process stops claiming it by itself.
 setInterval(() => {
   for (const [counterId, r] of rooms) {
-    if (r.agent) publish({ t: 'agent_presence', counterId, connId: r.agentConnId });
+    if (r.agent) publish({ t: 'agent_presence', counterId, connId: r.agentConnId, edgeKey: edgeKeyOfWs(r.agent) });
     if (r.deviceCams.size) publish({ t: 'devicecam_presence', counterId });
   }
 }, 10_000).unref?.();
@@ -325,6 +364,7 @@ onBackplane((ev) => {
       // The edge reconnected elsewhere: retire the socket held here, exactly like a local replacement.
       r.remoteAgentConnId = ev.connId;
       r.remoteAgentUntil = Date.now() + 25_000;
+      r.remoteEdgeKey = ev.edgeKey ?? null;
       retireAgent(r);
       r.agent = null;
       r.agentConnId = null;
@@ -332,11 +372,13 @@ onBackplane((ev) => {
     case 'agent_presence':
       r.remoteAgentConnId = ev.connId;
       r.remoteAgentUntil = Date.now() + 25_000;
+      r.remoteEdgeKey = ev.edgeKey ?? null;
       break;
     case 'agent_leave':
       if (r.remoteAgentConnId === ev.connId) {
         r.remoteAgentUntil = 0;
         r.remoteAgentConnId = null;
+        r.remoteEdgeKey = null;
         r.edgeStatus = null;
         lastSource.delete(counterId);
       }
@@ -366,6 +408,7 @@ function applyRemoteState(counterId: string, r: Room, key: string, value: any) {
       r.weighing = !!value.weighing;
       break;
     case 'weighing':
+      if (!!value !== r.weighing) r.weighingAt = value ? Date.now() : 0;
       r.weighing = !!value;
       break;
     case 'deviceScale':
@@ -703,7 +746,7 @@ export function joinAgent(counterId: string, ws: WebSocket, shared = false): boo
   r.agentConnId = randomUUID();
   r.remoteAgentUntil = 0;
   r.remoteAgentConnId = null;
-  publish({ t: 'agent_join', counterId, connId: r.agentConnId });
+  publish({ t: 'agent_join', counterId, connId: r.agentConnId, edgeKey: edgeKeyOfWs(ws) });
   broadcast(counterId, { type: 'agent', online: true });
   void publishTx(counterId);
   if (!shared) {
@@ -1012,7 +1055,9 @@ export function setScale(counterId: string, reading: ScaleReading | null) {
 
 /** Weighing on/off for a counter, replicated so the leader's device-scale hook sees it. */
 export function setWeighing(counterId: string, on: boolean) {
-  room(counterId).weighing = on;
+  const r = room(counterId);
+  r.weighingAt = on ? Date.now() : 0;
+  r.weighing = on;
   publish({ t: 'state', counterId, key: 'weighing', value: on });
 }
 
