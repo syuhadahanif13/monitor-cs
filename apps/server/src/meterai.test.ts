@@ -119,13 +119,15 @@ test('antrean e-meterai', { skip: !DB }, async (t) => {
   const st = await one<{ id: string }>(`INSERT INTO staff (branch_id, nama, username, pin_hash, role) VALUES ($1, 'CS', $2, 'x', 'cs') RETURNING id`, [br!.id, 'met-' + suf]);
   let no = 0;
   /** ttdCs: the CS already signed the nota (the stamped letter carries that signature). */
-  const surat = async (demo = false, ttdCs = true) => {
+  const surat = async (demo = false, ttdCs = true, nilai = 6_000_000) => {
     no++;
     const tx = await one<{ id: string }>(
       `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, jenis, demo, cs_ttd_path, cs_ttd_nama, cs_ttd_at)
-       VALUES ($1,$2,$3,$4,$5,2000000,'jual',$6,$7,$8,CASE WHEN $7::text IS NULL THEN NULL ELSE now() END) RETURNING id`,
+       VALUES ($1,$2,$3,$4,$5,2000000,'beli',$6,$7,$8,CASE WHEN $7::text IS NULL THEN NULL ELSE now() END) RETURNING id`,
       [`RE/${suf}/${no}`, br!.id, co!.id, st!.id, JSON.stringify({ nama: 'PELANGGAN UJI', nik: '3201010101010001' }), demo, ttdCs ? 'ttd/uji.png' : null, ttdCs ? 'CS SAKSI' : null],
     );
+    // the letter's value decides whether it needs an e-meterai (from Rp5.000.000): one bar of [nilai]
+    await q(`INSERT INTO beli_items (tx_id, no, sku, nama, berat, harga) VALUES ($1, 1, 'LM-UJI', 'LM UJI', 1, $2)`, [tx!.id, nilai]);
     const c = content(`SKK/${suf}/${no}`);
     const d = await one<{ id: string }>(
       `INSERT INTO documents (tx_id, kind, no, content, signature_path, content_hash) VALUES ($1,'kepemilikan',$2,$3,'ttd/uji.png','h') RETURNING id`,
@@ -189,6 +191,23 @@ test('antrean e-meterai', { skip: !DB }, async (t) => {
     await webhookMeterai(m.external_id);
     await tunggu(s.doc.id, (x) => x.status === 'selesai');
     assert.equal((await loadDocument(s.doc.id))!.saksi!.diPdf, true);
+  });
+
+  await t.test('di bawah Rp5.000.000: tidak dibubuhi e-meterai', async () => {
+    const { notaDitandatangani } = await import('./meterai.ts');
+    const s = await surat(false, false, 4_999_999);
+    await antreMeterai({ demo: false }, s.doc); // queued from the estimate, before the final value
+    await q(`UPDATE transactions SET cs_ttd_path = 'ttd/uji.png', cs_ttd_nama = 'CS SAKSI', cs_ttd_at = now() WHERE id = $1`, [s.txId]);
+    const n = uploads.length;
+    await notaDitandatangani(s.txId);
+    for (let i = 0; i < 3; i++) await kerjakan();
+    assert.equal(await row(s.doc.id), null, 'antrean dihapus: nilai akhir di bawah Rp5 juta');
+    assert.equal(uploads.length, n, 'tidak ada yang dikirim ke ezMeterai');
+    await assert.rejects(ulangiMeterai((await loadTx(s.txId))!), /tidak memerlukan e-meterai/);
+    // the value rose to the limit during validation: queued when the CS signs
+    await q(`UPDATE beli_items SET harga = 5000000 WHERE tx_id = $1`, [s.txId]);
+    await notaDitandatangani(s.txId);
+    assert.equal((await row(s.doc.id))?.status, 'antre');
   });
 
   await t.test('jawaban hilang: tidak pernah membayar dua kali', async () => {

@@ -218,7 +218,8 @@ test('Cek Emas: hasil tanpa harga, tidak masuk Finance/Head Store, tercatat "che
   assert.equal(visit.totals.nota_total, null);
   assert.equal(visit.totals.stamp_duty, 0, 'cek emas: tanpa biaya materai');
 
-  // Jual: Rp12.000 e-meterai fee taken off the total paid to the seller (MOM: materai dipotong dari total nota).
+  // Jual: Rp12.000 e-meterai fee taken off the total paid to the seller (MOM: materai dipotong dari total nota),
+  // only from a gold value of Rp5.000.000 (below it the letter needs no e-meterai).
   assert.equal((await call(cs, 'POST', `/api/counters/${counter!.id}/close`, {})).statusCode, 200);
   const jual = await buat('3201010101010003');
   assert.equal(jual.statusCode, 200, jual.body);
@@ -232,6 +233,15 @@ test('Cek Emas: hasil tanpa harga, tidak masuk Finance/Head Store, tercatat "che
   const { nilaiEmasTx } = await import('@rajaemas/shared');
   assert.equal(tj.biayaMeterai, 12_000);
   assert.ok(nilaiEmasTx(tj, 'final') > 12_000, 'nilai emas terisi');
-  assert.equal(totalTx(tj, 'final'), nilaiEmasTx(tj, 'final') - 12_000, 'total = nilai emas − materai');
-  assert.equal(totalTx({ ...tj, items: [] }, 'final'), 0, 'tanpa barang: tidak minus');
+  // below Rp5.000.000: no e-meterai, so no fee (demo-fill weighs at random: the price sets the side of the limit)
+  await one(`UPDATE transactions SET harga_murni = 500000 WHERE id = $1`, [jualId]);
+  const tjKecil = (await call(cs, 'GET', `/api/tx/${jualId}`)).json();
+  assert.ok(nilaiEmasTx(tjKecil, 'final') < 5_000_000, 'nilai emas di bawah Rp5 juta');
+  assert.equal(totalTx(tjKecil, 'final'), nilaiEmasTx(tjKecil, 'final'), 'di bawah Rp5 juta: tanpa potongan materai');
+  // from Rp5.000.000: the fee is taken off
+  await one(`UPDATE transactions SET harga_murni = 5000000 WHERE id = $1`, [jualId]);
+  const tj5 = (await call(cs, 'GET', `/api/tx/${jualId}`)).json();
+  assert.ok(nilaiEmasTx(tj5, 'final') >= 5_000_000, 'nilai emas Rp5 juta atau lebih');
+  assert.equal(totalTx(tj5, 'final'), nilaiEmasTx(tj5, 'final') - 12_000, 'total = nilai emas − materai');
+  assert.equal(totalTx({ ...tj5, items: [] }, 'final'), 0, 'tanpa barang: tidak minus');
 });

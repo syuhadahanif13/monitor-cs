@@ -18,6 +18,8 @@ import {
   kadarAcuan,
   labelAcuan,
   cekSurvei,
+  nilaiEmasTx,
+  perluMeterai,
   type SurveiLayanan,
 } from '@rajaemas/shared';
 import { audit, one, pool, q, urutCounter } from '../db.ts';
@@ -440,8 +442,9 @@ export async function tabletRoutes(app: FastifyInstance) {
       });
       await q('UPDATE transactions SET approved_at = now() WHERE id = $1', [tx.id]);
       await audit(tx.id, 'pelanggan', 'tx.approve', { estimasi: totalTx(tx, 'awal'), skk: doc.no, kepemilikan: own });
-      // E-meterai in the background; a problem there never stops the sale.
-      await antreMeterai(tx, doc).catch((e) => req.log.error(e, 'antrean e-meterai'));
+      // E-meterai in the background; a problem there never stops the sale. Below BATAS_METERAI the letter needs
+      // none (looked at again with the final value when the CS signs the nota).
+      if (perluMeterai(nilaiEmasTx(tx, 'awal'))) await antreMeterai(tx, doc).catch((e) => req.log.error(e, 'antrean e-meterai'));
     } else {
       const b = await batalkan(tx, cleanAlasan(tx.jenis, req.body, false), 'pelanggan', null);
       await audit(tx.id, 'pelanggan', 'tx.decline', { ...b, alasan: teksPembatalan(b), estimasi: totalTx(tx, 'awal') });

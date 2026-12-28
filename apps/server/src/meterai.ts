@@ -6,14 +6,16 @@
 //
 // Every stamp costs money. A letter keeps ONE external_id until ezMeterai itself says that stamping failed, and
 // ezMeterai refuses a second request with the same external_id (409), so a timeout or a restart cannot pay twice.
-// Demo transactions are never queued.
+// Demo transactions are never queued, nor transactions worth less than BATAS_METERAI (Rp5.000.000): those need no
+// e-meterai. The value is looked at again with the final figures when the CS signs the nota.
 import crypto from 'node:crypto';
-import type { Transaction } from '@rajaemas/shared';
+import { nilaiEmasTx, perluMeterai, type Transaction } from '@rajaemas/shared';
 import { audit, one, q } from './db.ts';
 import { env } from './env.ts';
 import { publishTx } from './realtime.ts';
 import { saveFile, readStored } from './storage.ts';
 import { suratKepemilikanPdf, type MeteraiBox } from './suratpdf.ts';
+import { loadTx } from './txview.ts';
 
 const EMETERAI = 1; // product_id
 
@@ -105,6 +107,7 @@ export async function ulangiMeterai(tx: Transaction): Promise<void> {
   if (m?.status === 'selesai') throw new Error('Surat sudah bermeterai');
   if (!(await one('SELECT 1 FROM transactions WHERE id = $1 AND cs_ttd_path IS NOT NULL', [tx.id])))
     throw new Error('CS belum menandatangani nota: e-meterai dibubuhkan otomatis setelah nota ditandatangani');
+  if (!m && !perluMeterai(nilaiEmasTx(tx, 'final'))) throw new Error('Transaksi di bawah Rp5.000.000 tidak memerlukan e-meterai');
   if (!m) return antreMeterai(tx, { id: d.id, no: d.no });
   if (m.status === 'proses') {
     await q('UPDATE meterai SET next_at = now() WHERE doc_id = $1', [d.id]);
@@ -123,6 +126,16 @@ export async function ulangiMeterai(tx: Transaction): Promise<void> {
 /** The CS signed the nota: the ownership letter waiting for that signature can be stamped now. */
 export async function notaDitandatangani(txId: string) {
   if (!meteraiEnabled()) return;
+  // The final value decides: a letter not stamped yet is dropped below BATAS_METERAI, and queued when the
+  // value rose to it during validation.
+  const tx = await loadTx(txId);
+  if (!tx) return;
+  if (!perluMeterai(nilaiEmasTx(tx, 'final'))) {
+    await q(`DELETE FROM meterai WHERE status = 'antre' AND file_key IS NULL AND doc_id IN (SELECT id FROM documents WHERE tx_id = $1)`, [txId]);
+    return;
+  }
+  const d = await one(`SELECT id, no FROM documents WHERE tx_id = $1 AND kind = 'kepemilikan'`, [txId]);
+  if (d) await antreMeterai(tx, d);
   await q(`UPDATE meterai SET next_at = now() WHERE status = 'antre' AND doc_id IN (SELECT id FROM documents WHERE tx_id = $1)`, [txId]);
   void kerjakan();
 }

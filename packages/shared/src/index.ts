@@ -965,13 +965,22 @@ export function nilaiEmasTx(tx: Transaction, phase: Phase | 'final'): number {
   }, 0);
 }
 
-/** E-meterai fee of this transaction (jual only). */
-export const potonganMeterai = (tx: Pick<Transaction, 'jenis' | 'biayaMeterai'>) => (tx.jenis === 'jual' ? (tx.biayaMeterai ?? 0) : 0);
+/** From this value (Rp) a transaction needs an e-meterai on its letter (and, for jual, its fee); below it neither. */
+export const BATAS_METERAI = 5_000_000;
+export const perluMeterai = (nilai: number) => nilai >= BATAS_METERAI;
+
+/** E-meterai fee for a transaction of this kind and gold value: jual only, from BATAS_METERAI on. */
+export const biayaMeteraiUntuk = (jenis: Transaction['jenis'], biaya: number | undefined, nilai: number) =>
+  jenis === 'jual' && biaya && perluMeterai(nilai) ? biaya : 0;
+
+/** E-meterai fee of this transaction (jual only, and only when the gold is worth at least BATAS_METERAI). */
+export const potonganMeterai = (tx: Transaction, phase: Phase | 'final' = 'final') =>
+  tx.jenis === 'jual' && tx.biayaMeterai ? biayaMeteraiUntuk(tx.jenis, tx.biayaMeterai, nilaiEmasTx(tx, phase)) : 0;
 
 /** What changes hands: jual = gold value minus the e-meterai fee (paid to the seller); beli = price of the bars. */
 export function totalTx(tx: Transaction, phase: Phase | 'final'): number {
   const nilai = nilaiEmasTx(tx, phase);
-  const m = potonganMeterai(tx);
+  const m = potonganMeterai(tx, phase);
   return m && nilai > 0 ? Math.max(0, nilai - m) : nilai;
 }
 

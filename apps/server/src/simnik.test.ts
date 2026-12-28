@@ -87,10 +87,13 @@ test('SIM bernomor NIK diverifikasi Dukcapil; SIM lama tidak', { skip: TEST_DATA
   assert.match(lama.tx.idv.alasan, /nomor belum NIK/);
 
   // E-meterai fee: jual only (the amount is set when a jual starts; the subtraction is checked in cek.test.ts)
-  const { BIAYA_METERAI, potonganMeterai } = await import('@rajaemas/shared');
+  const { BIAYA_METERAI, BATAS_METERAI, biayaMeteraiUntuk, perluMeterai } = await import('@rajaemas/shared');
   assert.equal(BIAYA_METERAI, 12_000);
+  assert.equal(BATAS_METERAI, 5_000_000);
   const cekTx = (await app.inject({ url: `/api/tx/${sudah.body.id}`, headers: { authorization: `Bearer ${token}` } })).json();
   assert.equal(cekTx.biayaMeterai, 0, 'cek emas: tanpa biaya materai');
-  assert.equal(potonganMeterai({ jenis: 'jual', biayaMeterai: 12_000 }), 12_000);
-  assert.equal(potonganMeterai({ jenis: 'beli', biayaMeterai: 12_000 }), 0, 'beli: tanpa potongan');
+  assert.equal(biayaMeteraiUntuk('jual', 12_000, 5_000_000), 12_000, 'jual Rp5 juta: dipotong');
+  assert.equal(biayaMeteraiUntuk('jual', 12_000, 4_999_999), 0, 'jual di bawah Rp5 juta: tanpa potongan');
+  assert.equal(biayaMeteraiUntuk('beli', 12_000, 20_000_000), 0, 'beli: tanpa potongan');
+  assert.ok(perluMeterai(5_000_000) && !perluMeterai(4_999_999), 'e-meterai mulai Rp5 juta');
 });

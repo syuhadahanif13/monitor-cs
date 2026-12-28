@@ -742,6 +742,13 @@ surat kepemilikan, surat persetujuan/pembelian, dan di API CRM (`address`).
 
 Aktif bila `EZMETERAI_API_KEY` diisi. Kode: `apps/server/src/meterai.ts` (antrean & API) dan `suratpdf.ts` (PDF surat).
 
+**Hanya transaksi bernilai Rp5.000.000 ke atas** (`BATAS_METERAI` di `packages/shared`) yang dibubuhi e-meterai, dan hanya
+transaksi Jual seperti itu yang dipotong biaya materai Rp12.000 dari total pelanggan. Di bawah Rp5.000.000 surat tetap
+ditandatangani tetapi tanpa e-meterai, nota menulis biaya materai Rp0, dan CRM menerima `stamp_duty` 0. Saat pelanggan
+menyetujui, nilai estimasi menentukan surat masuk antrean atau tidak. Saat CS menandatangani nota, nilai akhir diperiksa
+lagi: surat yang belum terkirim dikeluarkan dari antrean bila nilainya turun di bawah batas, dan dimasukkan bila naik
+mencapai batas.
+
 1. Pelanggan menandatangani Surat Keterangan Kepemilikan di tablet → surat masuk antrean (tabel `meterai`). Transaksi
    langsung lanjut; gangguan ezMeterai tidak pernah menahan penjualan.
 2. Surat **menunggu CS menandatangani nota** (setelah BAST, sebelum validasi Head Store, yang memang mewajibkannya).
