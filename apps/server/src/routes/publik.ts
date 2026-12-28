@@ -142,7 +142,7 @@ export async function publikRoutes(app: FastifyInstance) {
       `SELECT count(*) FILTER (WHERE status IN ('antre','proses'))::int AS antre, count(*) FILTER (WHERE status = 'gagal')::int AS gagal,
               count(*) FILTER (WHERE status = 'selesai')::int AS selesai FROM meterai`,
     );
-    const base = { aktif: meteraiEnabled(), webhook: !!env.ezMeteraiWebhookToken, webhookUrl: env.publicWebUrl + '/api/webhooks/ezmeterai', ...n };
+    const base = { aktif: meteraiEnabled(), dimatikan: !env.ezMeteraiAktif, webhook: !!env.ezMeteraiWebhookToken, webhookUrl: env.publicWebUrl + '/api/webhooks/ezmeterai', ...n };
     if (!base.aktif) return { ...base, kuota: null, error: null };
     try {
       return { ...base, kuota: await kuotaMeterai(), error: null };

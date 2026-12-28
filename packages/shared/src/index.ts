@@ -613,6 +613,8 @@ export interface Transaction {
   biayaMeterai?: number;
   /** Jual: CS chose to have the ownership letter signed on paper with a physical meterai instead of e-meterai. */
   meteraiKertas?: boolean;
+  /** E-meterai is switched off on the server: no choice to offer, letters are signed on paper. */
+  emeteraiMati?: boolean;
   /** Jual: bank admin fee (Rp) for a transfer to a non-BCA account under BATAS_BIAYA_TRANSFER, fixed at start; 0 = none. */
   biayaTransfer?: number;
   hargaMurni: number;            // Rp per gram of 100% Au (K24*); legacy linear pricing when hargaTabel is null

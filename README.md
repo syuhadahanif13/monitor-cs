@@ -21,7 +21,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 |---|---|---|
 | PO (pre-order) beli LM | LM yang belum ada di store dipesan dan **dibayar lunas** sekarang (harga dikunci, tanpa DP, tidak bisa dibatalkan setelah dibayar). Tunai cukup divalidasi Head Store; ada transfer → Finance memverifikasi. Head Store menandai **Barang tiba** di menu **PO** (`/po`), pelanggan dikabari WhatsApp, lalu CS memulai pengambilan dengan **Ambil PO** di konsol (store yang sama), mengisi nomor seri, pelanggan TTD serah terima. Migrasi `0036_po_beli.sql` | [6a](#6a-alur-beli-emas) |
 | Biaya admin transfer selain BCA | Jual di bawah Rp20.000.000 yang ditransfer ke rekening selain BCA dipotong biaya admin bank Rp6.500 (tunai, BCA, dan Rp20 juta ke atas tidak); tablet menampilkannya saat bank dipilih, nota menulisnya di *Biaya Adm Bank & Materai*, Finance membayar total setelah potongan. Migrasi `0037_biaya_transfer.sql` | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
-| E-meterai atau TTD kertas | CS memilih surat kepemilikan dibubuhi e-meterai (bawaan) atau ditandatangani di kertas dengan meterai tempel, sampai CS menandatangani nota. Migrasi `0038_meterai_kertas.sql` | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
+| E-meterai atau TTD kertas | **E-meterai sedang dimatikan (`EZMETERAI_AKTIF`), semua surat TTD kertas.** Bila menyala: CS memilih surat kepemilikan dibubuhi e-meterai (bawaan) atau ditandatangani di kertas dengan meterai tempel, sampai CS menandatangani nota. Migrasi `0038_meterai_kertas.sql` | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
 | Edge akun CS bergantian | Edge yang login dengan akun CS dipakai semua CS cabang, satu transaksi bergantian: tetap di counter yang transaksinya berjalan, pindah ke transaksi yang paling lama menunggu begitu selesai, kembali ke counter tablet akun bila tidak ada transaksi. Hanya di server, edge tidak perlu diperbarui | [8](#edge-linux-orange-pi--mini-pc--laptop) |
 | Harga per store oleh CS / Head Store | Menu **Harga** (`/harga`): CS, Head Store, dan admin cabang mengubah harga Jual (Harga per Karat, Harga Kami Beli LM) dan harga jual LM untuk Beli khusus store-nya, 0,5×–2× harga pusat, berlaku sampai harga pusat produk itu berubah; tercatat di audit. Migrasi `0034_harga_manual.sql` | [7](#7-aturan-bisnis-berat-kadar-karat-harga) |
 | Skip timbangan air | CS bisa melewati timbangan air yang wajib (⏭ *Skip* + alasan); item selesai dengan hasil XRF, tablet menampilkan *Dilewati*, bisa dibatalkan selama fase masih terbuka. Migrasi `0035_air_lewat.sql` | [5.4b](#54b-timbangan-air-alfa-mirage--matsuhaku-tws-153) |
@@ -53,6 +53,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 | E-meterai dengan TTD petugas | Surat kepemilikan dibubuhi setelah CS menandatangani nota; PDF bermeterai memuat TTD petugas di samping TTD pelanggan | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
 | SIM ber-NIK | SIM yang nomornya NIK diverifikasi ke Dukcapil seperti KTP; SIM lama tanpa Dukcapil | [5.8](#58-identitas-pelanggan-ktp--verifikasi-dukcapil-atau-sim--paspor) |
 | XRF satu alat per cabang | Selama satu counter menguji, counter lain menunggu; hasil alat masuk ke counter yang sedang menguji | [5.5a](#55a-alat-xrf-truex-lanscientific--tablet-edge--xrf_device_readings) |
+| Timbangan edge Head Store bergantian | Counter yang dilayani satu edge Head Store berbagi timbangannya: satu counter menimbang pada satu waktu, dari *Mulai uji timbangan* sampai berat ditetapkan atau dibatalkan; counter lain mendapat *Timbangan sedang dipakai Counter N*. Seperti XRF yang sudah bergantian | [8](#edge-linux-orange-pi--mini-pc--laptop) |
 | Edge akun Head Store | Edge yang login dengan akun Head Store terpasang di satu counter dan melayani semua CS di sana | [8](#edge-linux-orange-pi--mini-pc--laptop) |
 | Bongkar perhiasan | Setelah XRF 1, pelanggan menyetujui pembongkaran di tablet, lalu XRF 2 dan timbangan air; tolak = tidak jadi | [6](#6-alur-kerja-di-counter-8-tahap) |
 | Pelanggan lama IONBIT | Pelanggan dari CRM IONBIT dikenali; No. HP dan status ulasan Google terisi | [5.8](#58-identitas-pelanggan-ktp--verifikasi-dukcapil-atau-sim--paspor) |
@@ -806,7 +807,12 @@ surat kepemilikan, surat persetujuan/pembelian, dan di API CRM (`address`).
 
 ### 5.9a E-meterai surat kepemilikan (ezMeterai)
 
-Aktif bila `EZMETERAI_API_KEY` diisi. Kode: `apps/server/src/meterai.ts` (antrean & API) dan `suratpdf.ts` (PDF surat).
+> **Sedang dimatikan (sejak 28 Desember 2026).** E-meterai hanya berjalan bila `EZMETERAI_AKTIF=1` diisi di server. Selama mati,
+> surat baru tidak dikirim ke ezMeterai dan memakai **meterai tempel di kertas**: pilihan di konsol CS disembunyikan, konsol
+> menampilkan *Meterai tempel di kertas*, dan transaksi Jual dicatat `meterai_kertas` saat CS menandatangani nota. Biaya materai
+> Rp12.000 tetap dipotong. Surat yang sudah telanjur dikirim tetap diselesaikan, dan surat yang sudah bermeterai tetap bisa dibuka.
+
+Aktif bila `EZMETERAI_AKTIF=1` dan `EZMETERAI_API_KEY` diisi. Kode: `apps/server/src/meterai.ts` (antrean & API) dan `suratpdf.ts` (PDF surat).
 
 **Hanya transaksi bernilai Rp5.000.000 ke atas** (`BATAS_METERAI` di `packages/shared`) yang dibubuhi e-meterai, dan hanya
 transaksi Jual seperti itu yang dipotong biaya materai Rp12.000 dari total pelanggan. Di bawah Rp5.000.000 surat tetap
@@ -1202,6 +1208,15 @@ terpasang di sana. Bila lebih, edge menunggu sampai Head Store (atau admin) memi
 (`POST /api/edge/headstore/:id/counter`, `edge_logins.counter_id`). Satu counter hanya untuk satu edge, dan hanya
 counter di cabang yang sama. Head Store tidak melihat token agent counter.
 
+**Alat bergantian antar counter.** Edge Head Store melayani semua counter cabang yang tidak punya edge sendiri, jadi
+counter-counter itu berbagi alatnya:
+- **XRF**: satu counter menguji pada satu waktu (*Mulai uji XRF* → *Selesai*), lihat 5.5a.
+- **Timbangan**: satu counter menimbang pada satu waktu, dari *Mulai uji timbangan* sampai berat **ditetapkan** atau
+  **dibatalkan**. Counter lain yang menekan *Mulai uji timbangan*, atau menetapkan berat dari timbangan, ditolak (409)
+  dengan *Timbangan sedang dipakai Counter N*; mengetik berat manual tetap bisa. Penimbangan yang terbuka lebih dari
+  3 menit (`TIMBANGAN_KUNCI_MS`) tidak menahan timbangan lagi dan dihentikan saat counter lain mulai menimbang. Counter
+  dengan edge sendiri tidak pernah menunggu (`timbanganDipakai` di `realtime.ts`, kunci per edge `edgeKeyOf`).
+
 Server: `POST /api/edge/login {username, pin, host}` → token `edl_…` (tabel `edge_logins`); `POST /api/edge/logout`.
 Di WebSocket `/ws/agent` server mengirim `edge_assign {account, counter, reason}`; saat tablet akun dipasang ulang,
 koneksi edge akun itu ditutup (kode 4005) dan tersambung lagi ke counter baru. Aplikasi Linux terbuka sebagai
@@ -1479,6 +1494,7 @@ File `apps/server/.env` (tidak ikut git). Contoh di `apps/server/.env.example`.
 | `WA_TEMPLATE_LANG` | `id` | Bahasa semua template |
 | `WA_WEBHOOK_URL` | – | Gateway WhatsApp lain (dipakai bila `WA_DIAL_*` belum lengkap); server mengirim `POST {"to":"628…","message":"…"}` |
 | `WA_WEBHOOK_TOKEN` | – | Dikirim sebagai `Authorization: Bearer …` ke gateway |
+| `EZMETERAI_AKTIF` | – | `1` = e-meterai menyala. Selain itu mati: surat memakai meterai tempel di kertas |
 | `EZMETERAI_API_KEY`, `EZMETERAI_CLIENT_ID` | – | E-meterai surat kepemilikan ([5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai)). Kosong = surat tanpa e-meterai |
 | `EZMETERAI_WEBHOOK_TOKEN` | – | Webhook token dari ezMeterai; tanpa ini webhook ditolak dan status diperiksa berkala |
 | `EZMETERAI_BASE_URL` | `https://api.ezmeterai.id` | Ganti untuk sandbox |

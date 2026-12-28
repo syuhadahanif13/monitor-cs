@@ -19,7 +19,10 @@ import { loadTx } from './txview.ts';
 
 const EMETERAI = 1; // product_id
 
-export const meteraiEnabled = () => !!env.ezMeteraiKey;
+/** An ezMeterai account is set: letters already sent there are still finished, also while e-meterai is switched off. */
+const adaAkun = () => !!env.ezMeteraiKey;
+/** New letters get an e-meterai (EZMETERAI_AKTIF=1 and an account). */
+export const meteraiEnabled = () => env.ezMeteraiAktif && adaAkun();
 
 class EzError extends Error {
   constructor(
@@ -99,7 +102,8 @@ const externalId = (doc: { id: string; no: string }, n = 1) =>
 
 /** Staff pressed "Bubuhkan" / "Coba lagi". */
 export async function ulangiMeterai(tx: Transaction): Promise<void> {
-  if (!meteraiEnabled()) throw new Error('E-meterai belum diaktifkan (EZMETERAI_API_KEY)');
+  if (!env.ezMeteraiAktif) throw new Error('E-meterai sedang dimatikan: surat memakai meterai tempel di kertas');
+  if (!adaAkun()) throw new Error('E-meterai belum diaktifkan (EZMETERAI_API_KEY)');
   if (tx.demo) throw new Error('Transaksi demo tidak dibubuhi e-meterai');
   if (tx.meteraiKertas) throw new Error('Surat transaksi ini ditandatangani di kertas dengan meterai tempel');
   const d = await one(`SELECT id, no FROM documents WHERE tx_id = $1 AND kind = 'kepemilikan'`, [tx.id]);
@@ -126,6 +130,17 @@ export async function ulangiMeterai(tx: Transaction): Promise<void> {
 
 /** The CS signed the nota: the ownership letter waiting for that signature can be stamped now. */
 export async function notaDitandatangani(txId: string) {
+  if (!env.ezMeteraiAktif) {
+    // Switched off: this letter is a paper one for good, also when e-meterai is switched on again later.
+    const kirim = await one(
+      `SELECT 1 FROM meterai m JOIN documents d ON d.id = m.doc_id WHERE d.tx_id = $1 AND (m.status IN ('proses', 'selesai') OR m.file_key IS NOT NULL)`,
+      [txId],
+    );
+    if (kirim) return;
+    await q(`UPDATE transactions SET meterai_kertas = true WHERE id = $1 AND jenis = 'jual'`, [txId]);
+    await q(`DELETE FROM meterai WHERE status = 'antre' AND doc_id IN (SELECT id FROM documents WHERE tx_id = $1)`, [txId]);
+    return;
+  }
   if (!meteraiEnabled()) return;
   // The final value decides: a letter not stamped yet is dropped below BATAS_METERAI, and queued when the
   // value rose to it during validation.
@@ -148,6 +163,7 @@ export async function notaDitandatangani(txId: string) {
 export async function pilihMeteraiKertas(tx: Transaction, kertas: boolean): Promise<void> {
   if (tx.jenis !== 'jual') throw new Error('Hanya transaksi jual yang memakai meterai');
   if (tx.status !== 'aktif') throw new Error('Transaksi sudah tidak berjalan');
+  if (!kertas && !env.ezMeteraiAktif) throw new Error('E-meterai sedang dimatikan: surat memakai meterai tempel di kertas');
   if (tx.ttdCs) throw new Error('Nota sudah ditandatangani CS: pilihan meterai terkunci');
   const m = await one(
     `SELECT m.status FROM meterai m JOIN documents d ON d.id = m.doc_id WHERE d.tx_id = $1 AND (m.status IN ('proses', 'selesai') OR m.file_key IS NOT NULL)`,
@@ -188,7 +204,7 @@ let jalan = false;
 let lagi = false;
 /** Works through everything that is due. One run at a time in this process; rows are claimed, so two servers are safe too. */
 export async function kerjakan(): Promise<void> {
-  if (!meteraiEnabled()) return;
+  if (!adaAkun()) return;
   if (jalan) {
     lagi = true;
     return;
@@ -200,15 +216,16 @@ export async function kerjakan(): Promise<void> {
       for (;;) {
         // Claim for 5 minutes: longer than one step can take, so nobody else works on the same letter.
         // A letter not sent yet waits for the CS signature on the nota (it goes into the stamped PDF), and is never sent
-        // when the CS chose a paper letter with a physical meterai.
+        // when the CS chose a paper letter with a physical meterai or while e-meterai is switched off.
         const row = await one(
           `UPDATE meterai SET next_at = now() + interval '5 minutes', percobaan = percobaan + 1
             WHERE doc_id = (SELECT m.doc_id FROM meterai m
                              WHERE m.next_at <= now()
                                AND (m.status = 'proses'
-                                    OR m.status = 'antre' AND EXISTS (SELECT 1 FROM documents d JOIN transactions t ON t.id = d.tx_id
+                                    OR m.status = 'antre' AND $1 AND EXISTS (SELECT 1 FROM documents d JOIN transactions t ON t.id = d.tx_id
                                                                       WHERE d.id = m.doc_id AND t.cs_ttd_path IS NOT NULL AND NOT t.meterai_kertas))
                              ORDER BY m.next_at LIMIT 1 FOR UPDATE OF m SKIP LOCKED) RETURNING *`,
+          [env.ezMeteraiAktif],
         );
         if (!row) break;
         await satu(row);
@@ -336,7 +353,7 @@ async function unduh(extId: string): Promise<Buffer> {
 }
 
 export function startMeterai() {
-  if (!meteraiEnabled()) return;
+  if (!adaAkun()) return;
   void kerjakan();
   setInterval(() => void kerjakan(), 10_000).unref();
 }

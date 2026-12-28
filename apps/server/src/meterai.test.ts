@@ -48,6 +48,7 @@ const fake = http.createServer(async (req, res) => {
 });
 await new Promise<void>((ok) => fake.listen(0, '127.0.0.1', ok));
 process.env.EZMETERAI_BASE_URL = `http://127.0.0.1:${(fake.address() as any).port}`;
+process.env.EZMETERAI_AKTIF = '1';
 process.env.EZMETERAI_API_KEY = 'kunci-uji';
 process.env.EZMETERAI_CLIENT_ID = 'klien-uji';
 process.env.EZMETERAI_WEBHOOK_TOKEN = 'token-uji';
@@ -300,6 +301,47 @@ test('antrean e-meterai', { skip: !DB }, async (t) => {
     const m = await tunggu(s.doc.id, (x) => x.status === 'gagal');
     assert.match(m.error, /tanda tangan/);
     assert.equal(uploads.length, n);
+  });
+
+  await t.test('e-meterai dimatikan: surat baru di kertas, yang sudah dikirim tetap selesai', async () => {
+    const { env } = await import('./env.ts');
+    const { meteraiEnabled, notaDitandatangani, pilihMeteraiKertas } = await import('./meterai.ts');
+    const jual = (id: string) => q(`UPDATE transactions SET jenis = 'jual' WHERE id = $1`, [id]);
+    const terkirim = await surat();
+    await antreMeterai({ demo: false }, terkirim.doc);
+    const m = await tunggu(terkirim.doc.id, (x) => x.status === 'proses');
+    const antre = await surat(false, false); // queued before the switch, nota not signed yet
+    await antreMeterai({ demo: false }, antre.doc);
+    await jual(antre.txId);
+    const n = uploads.length;
+    env.ezMeteraiAktif = false;
+    try {
+      assert.equal(meteraiEnabled(), false);
+      const baru = await surat(false, false);
+      await antreMeterai({ demo: false }, baru.doc);
+      assert.equal(await row(baru.doc.id), null, 'surat baru tidak masuk antrean');
+      const tx = (await loadTx(antre.txId))!;
+      assert.equal(tx.meteraiKertas, true);
+      assert.equal(tx.emeteraiMati, true);
+      assert.equal(tx.documents[0].meterai, null);
+      await assert.rejects(pilihMeteraiKertas(tx, false), /dimatikan/);
+      await assert.rejects(ulangiMeterai(tx), /dimatikan/);
+      await q(`UPDATE transactions SET cs_ttd_path = 'ttd/uji.png', cs_ttd_nama = 'CS SAKSI', cs_ttd_at = now() WHERE id = $1`, [antre.txId]);
+      await sekarang(antre.doc.id);
+      for (let i = 0; i < 3; i++) await kerjakan();
+      assert.equal((await row(antre.doc.id))?.status, 'antre', 'tidak dikirim');
+      await notaDitandatangani(antre.txId);
+      assert.equal(await row(antre.doc.id), null);
+      assert.equal(uploads.length, n, 'tidak ada yang dikirim ke ezMeterai');
+      // already sent (and paid): still finished
+      stamped.get(m.external_id)!.status = 'success';
+      await sekarang(terkirim.doc.id);
+      await tunggu(terkirim.doc.id, (x) => x.status === 'selesai');
+      assert.equal((await loadTx(terkirim.txId))!.meteraiKertas, false);
+    } finally {
+      env.ezMeteraiAktif = true;
+    }
+    assert.equal((await loadTx(antre.txId))!.meteraiKertas, true, 'tetap kertas setelah dinyalakan lagi');
   });
 
   await t.test('demo tidak pernah dibubuhi', async () => {

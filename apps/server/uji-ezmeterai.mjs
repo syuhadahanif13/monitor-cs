@@ -29,6 +29,7 @@ const env = {
   ...dasar,
   ...kosong,
   ...meterai,
+  EZMETERAI_AKTIF: '1',
   NODE_ENV: 'development',
   PORT: '8788',
   DATABASE_URL: 'postgres://rajaemas:rajaemas@localhost:5433/rajaemas_uji',

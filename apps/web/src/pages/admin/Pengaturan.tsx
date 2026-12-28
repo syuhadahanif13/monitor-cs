@@ -104,6 +104,7 @@ const ROLE_NAMA: Record<string, string> = {
 
 interface MeteraiStatusInfo {
   aktif: boolean;
+  dimatikan: boolean;
   webhook: boolean;
   webhookUrl: string;
   antre: number;
@@ -123,11 +124,17 @@ function MeteraiCard() {
     <div className="card">
       <header>
         E-meterai surat kepemilikan
-        {d && <span className={`pill ${!d.aktif ? 'wait' : d.error ? 'bad' : 'ok'}`}>{!d.aktif ? 'belum aktif' : d.error ? 'bermasalah' : 'aktif'}</span>}
+        {d && <span className={`pill ${!d.aktif ? 'wait' : d.error ? 'bad' : 'ok'}`}>{d.dimatikan ? 'dimatikan' : !d.aktif ? 'belum aktif' : d.error ? 'bermasalah' : 'aktif'}</span>}
       </header>
       <div className="body">
         {!d && <div className="muted">Memeriksa ezMeterai…</div>}
-        {d && !d.aktif && (
+        {d?.dimatikan && (
+          <p className="muted" style={{ margin: 0 }}>
+            E-meterai sedang dimatikan: surat ditandatangani di kertas dengan meterai tempel. Untuk menyalakan lagi, isi <code>EZMETERAI_AKTIF=1</code> di
+            server.
+          </p>
+        )}
+        {d && !d.aktif && !d.dimatikan && (
           <p className="muted" style={{ margin: 0 }}>
             Isi <code>EZMETERAI_CLIENT_ID</code>, <code>EZMETERAI_API_KEY</code>, dan <code>EZMETERAI_WEBHOOK_TOKEN</code> di server. Tanpa itu surat terbit
             tanpa e-meterai.

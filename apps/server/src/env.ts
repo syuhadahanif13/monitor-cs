@@ -105,6 +105,8 @@ export const env = {
   waWebhookUrl: process.env.WA_WEBHOOK_URL || '',
   waWebhookToken: process.env.WA_WEBHOOK_TOKEN || '',
   // E-meterai for the Surat Kepemilikan (ezmeterai.id → Integrasi). Without EZMETERAI_API_KEY the letter has no e-meterai.
+  // Switched off for now (2026-12-28): only EZMETERAI_AKTIF=1 stamps new letters; otherwise they get a physical meterai.
+  ezMeteraiAktif: process.env.EZMETERAI_AKTIF === '1',
   ezMeteraiUrl: (process.env.EZMETERAI_BASE_URL || 'https://api.ezmeterai.id').replace(/\/$/, ''),
   ezMeteraiClientId: process.env.EZMETERAI_CLIENT_ID || '',
   ezMeteraiKey: process.env.EZMETERAI_API_KEY || '',

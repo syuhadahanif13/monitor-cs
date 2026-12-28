@@ -56,9 +56,10 @@ export function parseDocSlug(slug: string): string | null {
 }
 export const docUrl = (id: string) => `/dokumen/${docSlug(id)}`;
 
-/** E-meterai state of a letter as customers may see it (the reason of a failure is staff-only). null = not stamped. */
+/** E-meterai state of a letter as customers may see it (the reason of a failure is staff-only). null = not stamped,
+ * also while e-meterai is switched off and the letter was not sent yet. */
 export const meteraiRef = (id: string, status: MeteraiStatus | null, selesai: Date | null): DocRef['meterai'] =>
-  status ? { status, at: selesai?.toISOString() ?? null, pdfUrl: status === 'selesai' ? `/api/public/dokumen/${docSlug(id)}/pdf` : null } : null;
+  status && (env.ezMeteraiAktif || status === 'proses' || status === 'selesai') ? { status, at: selesai?.toISOString() ?? null, pdfUrl: status === 'selesai' ? `/api/public/dokumen/${docSlug(id)}/pdf` : null } : null;
 
 /** JSON with sorted keys — jsonb does not keep key order, so the hash must not depend on it. */
 function canonical(v: unknown): string {

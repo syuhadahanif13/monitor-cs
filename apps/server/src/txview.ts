@@ -1,6 +1,7 @@
 import type { BeliItem, Item, PhaseData, TimelineEntry, Transaction, XrfPoint } from '@rajaemas/shared';
 import { METODE_BAYAR_LABEL, gram, rekeningBeli, hasNota, karat, maskNik, persen, rupiah, stepLabel, tanggalPanjang } from '@rajaemas/shared';
 import { q } from './db.ts';
+import { env } from './env.ts';
 import { fileUrl } from './storage.ts';
 import { notaSlug, reportSlug } from './auth.ts';
 import { docUrl, meteraiRef } from './documents.ts';
@@ -168,7 +169,9 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     hargaMurni: t.harga_murni,
     biayaMeterai: Number(t.biaya_meterai ?? 0),
     biayaTransfer: Number(t.biaya_transfer ?? 0),
-    meteraiKertas: !!t.meterai_kertas,
+    // e-meterai switched off: paper, except a letter already sent to ezMeterai
+    meteraiKertas: !!t.meterai_kertas || (!env.ezMeteraiAktif && !docRows.some((d) => d.m_status === 'proses' || d.m_status === 'selesai')),
+    emeteraiMati: !env.ezMeteraiAktif,
     hargaTabel: t.harga_tabel ?? null,
     approvedAt: t.approved_at?.toISOString() ?? null,
     bank: t.bank,
