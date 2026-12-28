@@ -104,8 +104,9 @@ export async function edgeRoutes(app: FastifyInstance) {
     const b = (req.body ?? {}) as any;
     const cam = (v: unknown) => {
       const t = String(v ?? '').trim();
-      // "tablet" = kamera belakang tablet edge Android; v4l2: = webcam USB di edge Linux.
-      if (t && t !== 'tablet' && !/^(rtsp:\/\/|v4l2:)/i.test(t)) throw bad('Sumber kamera: rtsp://…, v4l2:/dev/videoN, atau kamera tablet');
+      // "tablet" = kamera belakang tablet edge Android; v4l2: = webcam USB di edge Linux;
+      // adb:layar = layar alat XRF TrueX lewat ADB (edge Linux 1.7.9+).
+      if (t && t !== 'tablet' && t !== 'adb:layar' && !/^(rtsp:\/\/|v4l2:)/i.test(t)) throw bad('Sumber kamera: rtsp://…, v4l2:/dev/videoN, layar alat XRF, atau kamera tablet');
       return t.slice(0, 500);
     };
     const mode = ['usb', 'wifi', 'off'].includes(b.xrf?.mode) ? b.xrf.mode : 'off';

@@ -17,12 +17,13 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { Camera, ffmpegPath } from './camera.js';
 import { XrfPuller, DEFAULT_XRF_PATH, alasanFetch } from './xrf.js';
+import { SCREEN_URL, XrfScreen } from './xrfscreen.js';
 import { BAUDS, DEFAULT_SCALE, ScaleReader, listSerialPorts } from './scale.js';
 import { AIR_DEVICES, AirScaleReader, DEFAULT_AIR_SCALE } from './airscale.js';
 import { LcdThread } from './lcdthread.js';
 import { createOta, otaSupported } from './ota.js';
 
-const VERSION = '1.7.8';
+const VERSION = '1.7.9';
 // cameras: tray, scale, XRF device, water scale (density meter)
 const ROLES = ['baki', 'timbangan', 'xrf', 'air'];
 const argi = process.argv.indexOf('--config');
@@ -35,7 +36,8 @@ function writeConfig(cfg) {
   fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), { mode: 0o600 });
 }
 
-const CAM_RE = /^(rtsp:\/\/|v4l2:|avf:|lavfi:)/i;
+// adb:layar = the TrueX analyzer's own screen over ADB (xrfscreen.js)
+const CAM_RE = /^(rtsp:\/\/|v4l2:|avf:|lavfi:|adb:layar$)/i;
 const cleanUrl = (u) => {
   const s = String(u ?? '').trim();
   if (!s) return '';
@@ -124,7 +126,7 @@ function configFromForm(b, old) {
   const cameras = {};
   for (const r of ROLES) {
     const v = String(b.cameras?.[r] ?? '').trim();
-    if (v && !CAM_RE.test(v)) throw new Error(`Sumber kamera ${r} tidak dikenal: pakai rtsp://… atau v4l2:/dev/videoN`);
+    if (v && !CAM_RE.test(v)) throw new Error(`Sumber kamera ${r} tidak dikenal: pakai rtsp://…, v4l2:/dev/videoN, atau ${SCREEN_URL} (layar alat XRF)`);
     cameras[r] = v;
   }
   const mode = ['usb', 'wifi', 'off'].includes(b.xrf?.mode) ? b.xrf.mode : 'off';
@@ -504,9 +506,12 @@ function applyConfig() {
   const keep = [];
   for (const w of want) {
     const c = cameras.find((x) => x.role === w.role && x.url === w.url && x.fps === w.fps && x.width === w.width);
-    if (c) keep.push(c);
-    else {
-      keep.push(new Camera(w.role, w.url, { fps: w.fps, width: w.width, log, onFrame: (b) => onFrame(w.role, b) }));
+    if (c) {
+      if (c instanceof XrfScreen) c.xrf = cfg.xrf; // Wi-Fi address may have changed; used from the next session
+      keep.push(c);
+    } else {
+      const opts = { fps: w.fps, width: w.width, log, onFrame: (b) => onFrame(w.role, b) };
+      keep.push(w.url === SCREEN_URL ? new XrfScreen(w.role, w.url, { ...opts, xrf: cfg.xrf }) : new Camera(w.role, w.url, opts));
       if (!first) changed.push(`kamera ${w.role}`);
     }
   }

@@ -29,6 +29,18 @@ PRE="$OUT/node_modules/better-sqlite3-multiple-ciphers/prebuilds"
 [ -f "$PRE/linux-$ARCH.node" ] || { echo "modul SQLCipher linux-$ARCH tidak ada di $PRE"; exit 1; }
 find "$PRE" -name '*.node' ! -name "linux-$ARCH.node" -delete   # only this CPU's binary in the package
 
+echo "==> scrcpy-server (layar alat XRF)"
+# Java (dex) server of scrcpy, the same for every CPU: the edge pushes it to the TrueX analyzer over
+# ADB to show the analyzer's screen live (src/xrfscreen.js). Version pinned with its SHA-256; when
+# changing it, change SCRCPY_VERSION in src/xrfscreen.js too.
+SCRCPY_VER="5.2"
+SCRCPY_SHA="24c077cb675b72adfa759e9d46a561585201a999fba172e196de85c71aae7e56"
+mkdir -p "$OUT/vendor"
+curl -fsSL "https://github.com/Genymobile/scrcpy/releases/download/v${SCRCPY_VER}/scrcpy-server-v${SCRCPY_VER}" -o "$OUT/vendor/scrcpy-server"
+SHA_CHECK="sha256sum"; command -v sha256sum >/dev/null || SHA_CHECK="shasum -a 256"
+echo "$SCRCPY_SHA  $OUT/vendor/scrcpy-server" | $SHA_CHECK -c -
+printf 'scrcpy-server %s — https://github.com/Genymobile/scrcpy — Apache License 2.0\n' "$SCRCPY_VER" > "$OUT/vendor/SCRCPY-LICENSE"
+
 echo "==> Node.js $NODE_MAJOR ($ARCH)"
 BASE="https://nodejs.org/dist/latest-v${NODE_MAJOR}.x"
 TMP="$(mktemp -d)"

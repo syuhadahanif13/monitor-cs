@@ -106,7 +106,7 @@ const md5 = (buf) => crypto.createHash('md5').update(buf).digest('hex');
 let lastAdbRestart = 0; // at most one adb server restart per minute
 
 /** Serial of the analyzer: USB = the LANSCIENTIFIC device (or the only device); Wi-Fi = host:port. */
-async function findDevice(xrf) {
+export async function findDevice(xrf) {
   if (xrf.mode === 'wifi') {
     const target = xrf.host.includes(':') ? xrf.host : `${xrf.host}:5555`;
     const out = await adb(['connect', target], 15_000);

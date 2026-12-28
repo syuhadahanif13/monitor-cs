@@ -64,7 +64,7 @@ jobs:
           cp "$SRC" "dist/rajaemas-edge_${VERSION}_${{ matrix.arch }}.deb"
           cp "$SRC" "dist/rajaemas-edge_${{ matrix.arch }}.deb"
           dpkg-deb --info "dist/rajaemas-edge_${{ matrix.arch }}.deb"
-          dpkg-deb --contents "dist/rajaemas-edge_${{ matrix.arch }}.deb" | grep -E 'usr/bin/|opt/rajaemas-edge/(bin/node|src/index.js|src/gui.html)|rajaemas-edge.service|autostart'
+          dpkg-deb --contents "dist/rajaemas-edge_${{ matrix.arch }}.deb" | grep -E 'usr/bin/|opt/rajaemas-edge/(bin/node|src/index.js|src/gui.html|src/xrfscreen.js|vendor/scrcpy-server)|rajaemas-edge.service|autostart'
           # the bundled Node.js must run on this CPU
           dpkg-deb -x "dist/rajaemas-edge_${{ matrix.arch }}.deb" /tmp/deb && /tmp/deb/opt/rajaemas-edge/bin/node -v
           /tmp/deb/opt/rajaemas-edge/bin/node -e "require('/tmp/deb/opt/rajaemas-edge/node_modules/better-sqlite3-multiple-ciphers'); console.log('SQLCipher ok')"

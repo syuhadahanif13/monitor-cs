@@ -443,6 +443,9 @@ function EdgeConfig({ c, e, run, done }: { c: EdgeCounter; e: EdgeStatus; run: (
   const canScale = !e.tabletCamera; // RS232 only on the Linux edge
   const [major = 0, minor = 0] = e.version.split('.').map(Number);
   const fast = !e.tabletCamera && (major > 1 || (major === 1 && minor >= 6)); // edge Linux ≥ 1.6: 3 too
+  const [, , patch = 0] = e.version.split('.').map(Number);
+  // edge Linux ≥ 1.7.9 can show the TrueX analyzer's own screen (over ADB) as the XRF camera
+  const layarXrf = !e.tabletCamera && (major > 1 || (major === 1 && (minor > 7 || (minor === 7 && patch >= 9))));
   // Edge Linux: webcam USB yang terdeteksi; tablet edge Android: kamera belakang tablet.
   const devices = e.tabletCamera ? [] : e.videoDevices.length ? e.videoDevices : ['/dev/video0'];
 
@@ -463,6 +466,7 @@ function EdgeConfig({ c, e, run, done }: { c: EdgeCounter; e: EdgeStatus; run: (
             <option value="">Mati</option>
             <option value="rtsp">Kamera Tapo (RTSP)</option>
             {e.tabletCamera && <option value="tablet">Kamera tablet ini</option>}
+            {r.key === 'xrf' && (layarXrf || sel[r.key] === 'adb:layar') && <option value="adb:layar">Layar alat XRF (lewat ADB)</option>}
             {/* the node set now, even if it is not offered any more (e.g. a webcam's metadata node) */}
             {sel[r.key].startsWith('v4l2:') && !devices.includes(sel[r.key].slice(5)) && <option value={sel[r.key]}>{sel[r.key].slice(5)} (tidak terdeteksi sekarang)</option>}
             {devices.map((d) => (
@@ -470,7 +474,7 @@ function EdgeConfig({ c, e, run, done }: { c: EdgeCounter; e: EdgeStatus; run: (
                 {e.videoNames?.[d] ? `Webcam ${e.videoNames[d]}` : `Webcam USB ${d}`}
               </option>
             ))}
-            {sel[r.key] && sel[r.key] !== 'rtsp' && sel[r.key] !== 'tablet' && !devices.some((d) => `v4l2:${d}` === sel[r.key]) && <option value={sel[r.key]}>{sel[r.key]}</option>}
+            {sel[r.key] && sel[r.key] !== 'rtsp' && sel[r.key] !== 'tablet' && sel[r.key] !== 'adb:layar' && !devices.some((d) => `v4l2:${d}` === sel[r.key]) && <option value={sel[r.key]}>{sel[r.key]}</option>}
           </select>
           {sel[r.key] === 'rtsp' && (
             <input
