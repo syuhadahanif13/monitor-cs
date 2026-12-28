@@ -6,6 +6,7 @@ import {
   kadarAcuan,
   wajibAir,
   kodeLmItem,
+  lmInfoKurang,
   lmPakaiKode,
   perluBongkar,
   bongkarSetuju,
@@ -347,8 +348,11 @@ export function stepGuard(tx: Transaction, to: StepKey) {
   if (to === 'persetujuan' || (cek && to === 'selesai')) {
     need(tx.items.length > 0, 'Tambahkan minimal 1 item');
     for (const it of tx.items) {
-      // jual of a logam mulia: its code (serial + photo + weight on the bar) instead of XRF and water scale
-      const kode = kodeLmItem(it);
+      // jual of a logam mulia: brand and condition first; ANTAM / other brand in good condition by its code (serial +
+      // photo + weight on the bar), LM REI and damaged bars by XRF and water scale (items from before the rule: no brand)
+      const kode = kodeLmItem(it) && (lmPakaiKode(tx.jenis, it) || !it.lmMerek);
+      const kurangLm = it.lmMerek || !kodeLmItem(it) ? lmInfoKurang(tx.jenis, it) : null;
+      if (kurangLm) need(false, `Item ${it.no}: ${kurangLm}`);
       if (lmPakaiKode(tx.jenis, it) && !kode && !it.awal.xrf.length && !it.awal.airs?.length) need(false, `Item ${it.no}: catat kode LM (nomor seri, berat, foto kode)`);
       need(it.awal.berat != null, `Item ${it.no}: berat belum ditetapkan`);
       need(kode || it.awal.xrf.length > 0 || !!it.awal.airs?.length, `Item ${it.no}: belum ada hasil XRF / timbangan air`);

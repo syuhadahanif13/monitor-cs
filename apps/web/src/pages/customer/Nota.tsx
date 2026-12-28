@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { DOC_SHORT, laporanPdfUrl, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rincianBayar, nilaiEmasTx, potonganTx, rupiah, teksSni, terbilang, totalTx, tahapXrf, itemSelesai, karatAcuan, type Item, type Phase, type PhaseData, jumlahSplit, type Ownership, type Transaction, identitas, tanggalPanjang } from '@rajaemas/shared';
+import { DOC_SHORT, LM_KONDISI_LABEL, LM_MEREK_LABEL, laporanPdfUrl, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rincianBayar, nilaiEmasTx, potonganTx, rupiah, teksSni, terbilang, totalTx, tahapXrf, itemSelesai, karatAcuan, type Item, type Phase, type PhaseData, jumlahSplit, type Ownership, type Transaction, identitas, tanggalPanjang } from '@rajaemas/shared';
 import { api, fmtDate } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
 import { COMPANY } from '../../config';
@@ -148,6 +148,8 @@ function NotaJual({ tx }: { tx: NotaTx }) {
                     <span className="nota-kadar-singkat"> · {persen(kadarAcuan(p))} · SNI {teksSni(kadarAcuan(p))}</span>
                     <small className="muted">
                       {' '}
+                      {it.lmMerek && it.lmKondisi ? ` · ${LM_MEREK_LABEL[it.lmMerek]} (${LM_KONDISI_LABEL[it.lmKondisi].toLowerCase()})` : ''}
+                      {it.lmMerek === 'rei' && it.lmSerial ? ` · no. seri ${it.lmSerial}` : ''}
                       {it.awal.acuan?.sumber === 'lm' ? ` · no. seri ${it.awal.acuan.serial} · tanpa uji XRF` : ''}
                       · kadar {persen(kadarAcuan(p))} · kode SNI {teksSni(kadarAcuan(p))} · berat {it.awal.acuan?.sumber === 'lm' ? 'tertera' : 'kotor'} {gram(p.berat)}
                       {p.nonEmas > 0 ? ` · non-emas ${gram(p.nonEmas)}` : ''}

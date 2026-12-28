@@ -18,12 +18,12 @@ if (TEST_DATABASE_URL) {
 
 test('ketik hasil uji, turun 1 karat, titik utama (tanpa database)', async () => {
   const { turunSatuKarat, titikUtama, kadarAcuan, karatAcuan, kelasKarat, kodeSni, labelAcuan } = await import('@rajaemas/shared');
-  // 18K → 17K: the band floor, rounded up so karat, SNI code and price class agree
-  assert.equal(turunSatuKarat(76.5), 70.84);
-  assert.equal(kelasKarat(70.84), 'K17');
-  assert.equal(kodeSni(70.84)?.karat, '17K');
-  assert.equal(turunSatuKarat(99.95), 95.84);
-  assert.equal(kelasKarat(95.84), 'K23');
+  // 18K → 17K: the band floor of SNI 8880:2025, so karat, SNI code and price class agree
+  assert.equal(turunSatuKarat(76.5), 70.83);
+  assert.equal(kelasKarat(70.83), 'K17');
+  assert.equal(kodeSni(70.83)?.karat, '17K');
+  assert.equal(turunSatuKarat(99.95), 95.83);
+  assert.equal(kelasKarat(95.83), 'K23');
   assert.equal(turunSatuKarat(null), null);
 
   const x = (au: number, setelahBongkar = false) => ({ id: randomUUID(), pointNo: 1, au, elements: { Au: au }, method: null, measuredAt: '', pdfUrl: null, fotoUrl: null, setelahBongkar });

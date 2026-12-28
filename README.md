@@ -30,7 +30,8 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 | Lampiran di dokumen gabungan | `/berkas/<slug>` menambah halaman *Lampiran* (foto identitas, foto uang tunai) khusus petugas yang masuk dan berhak; link pelanggan tetap tanpa lampiran | [5.9](#59-dokumen-dan-arsip) |
 | Foto uang tunai di Riwayat | Kolom Total di Riwayat menampilkan thumbnail foto uang tunai (Beli tunai, tunai + transfer, split, Jual tunai) | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | E-meterai mulai Rp5 juta | Di bawah Rp5.000.000 surat kepemilikan tidak dibubuhi e-meterai dan Jual tidak dipotong biaya materai | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
-| Jual LM cek kode, tanpa XRF | Logam mulia di transaksi Jual tidak diuji XRF, ditimbang, atau diuji timbangan air: CS mencatat nomor seri dan berat yang tertera di LM lalu memotret kodenya; kadar dihitung 99,99%, harga dari produk LM. Cek Emas tetap menguji | [5.5b](#55b-jual-logam-mulia-cek-kode-lm-tanpa-xrf) |
+| Jual LM per merek dan kondisi | Sesuai cheatsheet pelatihan REI: CS memilih merek (LM Raja Emas / ANTAM / brand lain) dan kondisi (bagus / rusak) tiap logam mulia di Jual. ANTAM dan brand lain kondisi bagus cukup dicek kodenya (nomor seri, berat tertera, foto); LM Raja Emas (nomor seri dicocokkan dengan invoice) dan LM rusak diuji XRF dan timbangan air. Brand lain bagus K24\* + Rp10.000/g; LM rusak dihargai dari hasil uji (K24\* + Rp10.000, K24\*, atau K23 dengan konfirmasi Leader Area). Migrasi `0039_lm_merek.sql` | [5.5b](#55b-jual-logam-mulia-merek-kondisi-dan-cek-kode-lm) |
+| Kode SNI 8880:2025 | Pita karat dan cap kode mengikuti tabel *Standard Cap Kode* SNI 8880:2025 (cheatsheet pelatihan): 916 = K21, 875 = K20, 833 = K19, 750 = K17, 700 = K16, 420 = K9, 375 = K8, 300 = K6; 99,00–99,89% = K23, 99,90% ke atas K24, 99,99% emas murni | [7](#7-aturan-bisnis-berat-kadar-karat-harga) |
 | Beli LM tunai tanpa Finance | Beli yang dibayar tunai saja (tunai, atau split yang semua bagiannya tunai) cukup divalidasi Head Store: begitu divalidasi transaksi `dibayar` dan langsung ke serah terima, tidak masuk *Uang masuk* Finance. Ada transfer → tetap Head Store lalu Finance | [6a](#6a-alur-beli-emas) |
 | Beli LM tanpa batas tunai | Tunai berapa pun untuk Beli (juga bagian tunai di split / tunai + transfer); batas tunai Rp10 juta tetap untuk Jual | [6a](#6a-alur-beli-emas) |
 | Update jarak jauh edge Linux (OTA) | Server mengirim perintah update (versi target, alamat paket, SHA-256) ke edge Linux lewat koneksinya sendiri saat loket idle; edge mengecek lagi, pemasang root mengunduh hanya dari rilis edge, mencocokkan checksum, memasang, dan kembali ke versi lama sendiri bila versi baru tidak jalan atau tidak tersambung dalam 150 detik (juga setelah listrik mati di tengah update). Hasil tercatat di `edge_updates`, tampil di panel `/edge`, dan dibaca watcher DevOps lewat `/api/ops/edge-versions`. `EDGE_OTA` bawaan mati. Butuh edge Linux 1.7.8 yang dipasang manual sekali | [Update jarak jauh](#update-jarak-jauh-edge-linux-ota) |
@@ -491,10 +492,26 @@ pelanggan; konsol dan tablet menampilkan tahap *Timbangan air* sebagai **Dilewat
 skip** (`{phase, batal: true}`, audit `item.air_lewat_batal`) bisa selama fase masih terbuka, dan hasil timbangan air
 yang disimpan sesudahnya menggantikan skip.
 
-### 5.5b Jual logam mulia: cek kode LM, tanpa XRF
+### 5.5b Jual logam mulia: merek, kondisi, dan cek kode LM
 
-Item **Logam mulia** di transaksi **Jual** (juga tukar lama) tidak diuji XRF, tidak ditimbang, dan tidak diuji
-timbangan air. Di konsol, tahap pemeriksaannya hanya **Kode LM**: CS mengetik **nomor seri** (huruf besar, 3–40
+Mengikuti *Pengecekan Logam Mulia* di cheatsheet pelatihan REI. Untuk setiap item **Logam mulia** di transaksi
+**Jual** (juga tukar lama), tahap pertama di konsol adalah **Merek & kondisi LM**: CS memilih merek (**LM Raja Emas**,
+**LM ANTAM**, **LM brand lain**) dan kondisi (**Bagus** / **Rusak**) lewat `POST /api/items/:id/lm-info {merek: rei|antam|lain,
+kondisi: bagus|rusak, serial}` (`items.lm_merek`, `lm_kondisi`, `lm_serial`, migrasi 0039; audit `item.lm_info`). Pindah ke
+persetujuan ditolak selama merek dan kondisi belum dipilih.
+
+| Merek, kondisi | Cara cek | Harga per gram |
+|---|---|---|
+| LM Raja Emas (bagus atau rusak) | XRF dan timbangan air; **nomor seri wajib** dicatat dan dicocokkan dengan invoice | produk LM (buyback LM Raja Emas), juga bila kemasan terbuka atau rusak |
+| ANTAM, bagus | kode LM (di bawah) | produk LM ANTAM yang dipilih CS |
+| Brand lain (UBS, King Halim, Lotus Archi, Galeri 24, Hartadinata, …), bagus | kode LM | K24\* + Rp10.000 (`LM_TAMBAH_K24`) |
+| ANTAM atau brand lain, rusak | XRF dan timbangan air | `hargaLmRusak`: rata-rata XRF ≥ 99,99% dan timbangan air ≥ 99,99% → K24\* + Rp10.000; XRF > 99,90% dan timbangan air > 99,50% → K24\*; selain itu K23. K24\* dan K23 tertulis *konfirmasi Leader Area*. Bila timbangan air dilewati, XRF saja yang menentukan |
+
+Kode LM tercatat yang berubah menjadi tidak berlaku (merek diganti ke LM Raja Emas, atau kondisi ke rusak) dihapus
+bersama beratnya, dan item harus diuji. Item yang dicek kodenya sebelum aturan ini (tanpa merek) tetap berlaku. Nota
+menulis merek dan kondisi, serta nomor seri LM Raja Emas.
+
+Untuk LM yang dicek kodenya, tahap pemeriksaannya **Kode LM**: CS mengetik **nomor seri** (huruf besar, 3–40
 karakter) dan **berat yang tertera** di LM, memilih **produk LM**, lalu **memotret kodenya** (kamera perangkat atau
 unggah). `POST /api/items/:id/kode-lm {serial, berat, image}` menyimpannya sebagai pengukuran untuk harga
 (`items.awal_acuan = {sumber: 'lm', serial, foto}`, berat `manual`; foto kode juga menjadi foto barang bila belum ada),
@@ -1163,7 +1180,11 @@ memakai `RajaEmas-CSMonitor/1.0`. Bila diblokir (log `[harga] gagal … HTTP 403
 host di Cloudflare → Security → WAF. `HARGA_API_URL` kosong = mode lama: admin mengisi harga emas
 murni manual dan nilai = `berat bersih × kadar × harga murni`. Transaksi lama tetap dihitung dengan rumus lama.
 
-> Pita karat perlu dicocokkan dengan teks **SNI 8880:2025** sebelum produksi.
+> Pita karat dan cap kode mengikuti tabel *Standard Cap Kode* **SNI 8880:2025** dari cheatsheet pelatihan REI
+> (`KODE_SNI` di `packages/shared`): batas bawah tiap karat (K24 99,90%, K23 95,83%, K22 91,67%, K21 87,50% … K6
+> 25,00%) dan cap kode 916 (K21), 875 (K20), 833 (K19), 750 (K17), 700 (K16), 420 (K9), 375 (K8), 300 (K6); karat
+> lain tanpa cap kode. 99,99% ditulis *Emas murni*. Kelas harga per karat (`kelasKarat`) dan *turun 1 karat* memakai
+> pita yang sama.
 
 ## 8. Perangkat edge: pilihan & pemasangan
 
@@ -1573,7 +1594,8 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | POST | `/api/items/:id/photo` | `{phase}` foto dari kamera baki, atau `{phase, image}` dari kamera perangkat/unggah |
 | POST | `/api/items/:id/xrf-pdf` | `{phase, fileName, pdf(base64)}` upload & baca PDF PEDX |
 | POST | `/api/xrf/:mid/exclude` | `{alasan}` batalkan satu titik XRF |
-| POST | `/api/items/:id/kode-lm` | Jual logam mulia: `{serial, berat, image}` catat kode LM (nomor seri, berat tertera, foto kode) sebagai ganti XRF dan timbangan; `{hapus: true}` hapus; hanya saat cek emas |
+| POST | `/api/items/:id/lm-info` | Jual logam mulia: `{merek: rei\|antam\|lain, kondisi: bagus\|rusak, serial}` merek, kondisi, dan nomor seri LM Raja Emas; kode LM yang tidak berlaku lagi dihapus; hanya saat cek emas |
+| POST | `/api/items/:id/kode-lm` | Jual logam mulia ANTAM / brand lain kondisi bagus: `{serial, berat, image}` catat kode LM (nomor seri, berat tertera, foto kode) sebagai ganti XRF dan timbangan; `{hapus: true}` hapus; hanya saat cek emas |
 | POST | `/api/items/:id/air-lewat` | Lewati timbangan air yang wajib: `{phase, alasan}`; `{phase, batal: true}` batalkan skip (selama fase masih terbuka) |
 | POST | `/api/items/:id/air` | Timbangan air: `{phase, from:'device'}` (hasil alat terakhir) atau `{phase, from:'manual', beratUdara?, beratAir?, densitas?, kadar?}`; `{phase, hapus: id}` batalkan satu hasil |
 | GET | `/api/admin/latih-air` | Admin pusat: foto latih timbangan air `?status=belum\|cs\|benar\|buang&before=id`; `.tar` di `/api/admin/latih-air.tar` |
@@ -1880,6 +1902,7 @@ Migrasi sesudah baseline:
 | `0036_po_beli.sql` | `transactions.po`, `po_estimasi`, `po_dipesan_at`, `po_tiba_at/_nama`, `po_ambil_at/_nama` (PO beli LM) |
 | `0037_biaya_transfer.sql` | `transactions.biaya_transfer` (biaya admin bank Rp6.500 untuk transfer selain BCA di bawah Rp20 juta) |
 | `0038_meterai_kertas.sql` | `transactions.meterai_kertas` (surat kepemilikan di kertas dengan meterai tempel, bukan e-meterai) |
+| `0039_lm_merek.sql` | `items.lm_merek`, `lm_kondisi`, `lm_serial` (logam mulia di Jual: merek, kondisi, nomor seri LM Raja Emas) |
 
 Status transaksi jual: `aktif` → `menunggu_validasi` (Head Store) → `menunggu_pembayaran` → `lunas`, atau `batal`.
 Revisi mengembalikan `menunggu_pembayaran` ke `menunggu_validasi` selama belum dibayar.
@@ -2084,7 +2107,7 @@ fallback ke `index.html` — rute halaman bukan file sungguhan.
 4. Isi `apps/web/src/config.ts`: alamat perusahaan, model/no. seri/kalibrasi XRF, dan salin logo
    ke `apps/web/public/`.
 5. Kirim beberapa PDF asli PEDX untuk menyetel parser `apps/server/src/xrfpdf.ts`.
-6. Cocokkan pita karat dengan SNI 8880:2025.
+6. Pita karat sudah mengikuti tabel SNI 8880:2025 dari cheatsheet pelatihan (bagian 7); cocokkan lagi bila standarnya berubah.
 7. Buat APK rilis bertanda tangan untuk tablet edge dan tablet pelanggan
    (`apps/customer-android`, lihat README-nya), lalu distribusikan lewat MDM.
 7a. Impor cabang (`npm -w apps/server run seed:cabang -- --out=…`) dan bagikan PIN admin cabang dari

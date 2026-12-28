@@ -24,6 +24,13 @@ import {
   itemBeres,
   kodeLmItem,
   lmPakaiKode,
+  lmJual,
+  lmInfoKurang,
+  LM_MEREK_LABEL,
+  LM_KONDISI_LABEL,
+  LM_TAMBAH_K24,
+  type LmMerek,
+  type LmKondisi,
   perluBongkar,
   wajibAir,
   beratBersih,
@@ -1633,6 +1640,7 @@ function ActiveTx({
       beratSub={scaleSourceText(live.scaleSource, live.scaleLive, scaleOcr)}
       xrf={<XrfUpload item={item} phase={phase} run={run} live={live} />}
       kodeLm={<KodeLm tx={tx} item={item} phase={phase} run={run} />}
+      lmInfo={<LmInfo tx={tx} item={item} run={run} />}
       air={
         <>
           <AirScalePanel item={item} phase={phase} run={run} cek={cek} live={live} counterId={counterId} ai={scaleOcr} roi={airRoi} />
@@ -1955,20 +1963,29 @@ function ActiveTx({
 }
 
 
-type Tahap = 'foto' | 'berat' | 'xrf' | 'bongkar' | 'xrf2' | 'air' | 'kode';
+type Tahap = 'merek' | 'foto' | 'berat' | 'xrf' | 'bongkar' | 'xrf2' | 'air' | 'kode';
 /** The check stages of one item and which are saved. Jewellery, first check: XRF 1 → the customer agrees on the
  *  tablet to take it apart → XRF 2 → water scale. */
 /** Jual of a logam mulia: checked by its code (serial, weight, photo) in the first check; nothing in Validasi. */
 const pakaiKodeLm = (tx: Transaction, item: Item, phase: Phase) => (phase === 'awal' ? lmPakaiKode(tx.jenis, item) : kodeLmItem(item));
 function tahapItem(tx: Transaction, item: Item, phase: Phase, xrfJalan: boolean) {
   const p = item[phase];
+  // Jual of a logam mulia: brand and condition first (items checked by code before this rule have none and keep it)
+  const merek = phase === 'awal' && lmJual(tx.jenis, item) && !(kodeLmItem(item) && !item.lmMerek);
+  const merekOk = !merek || !lmInfoKurang(tx.jenis, item);
+  if (!merekOk) {
+    const done = { merek: false, foto: false, berat: false, xrf: false, bongkar: false, xrf2: false, air: false, kode: false };
+    return { bongkar: false, xrf1: 0, done, urutan: ['merek'] as Tahap[], lengkap: false };
+  }
+  const awalan: Tahap[] = merek ? ['merek'] : [];
   if (pakaiKodeLm(tx, item, phase)) {
-    const done = { foto: false, berat: false, xrf: false, bongkar: false, xrf2: false, air: false, kode: kodeLmItem(item) } as Record<Tahap, boolean>;
-    return { bongkar: false, xrf1: 0, done, urutan: ['kode'] as Tahap[], lengkap: done.kode };
+    const done = { merek: true, foto: false, berat: false, xrf: false, bongkar: false, xrf2: false, air: false, kode: kodeLmItem(item) } as Record<Tahap, boolean>;
+    return { bongkar: false, xrf1: 0, done, urutan: [...awalan, 'kode'] as Tahap[], lengkap: done.kode };
   }
   const bongkar = perluBongkar(item.jenis, phase);
   const xrf1 = bongkar ? xrfSebelumBongkar(p).length : p.xrf.length;
   const done: Record<Tahap, boolean> = {
+    merek: true,
     foto: !!p.foto,
     berat: p.berat != null,
     xrf: xrf1 >= XRF_POINTS[phase] && !(xrfJalan && !bongkarSetuju(p)),
@@ -1977,7 +1994,7 @@ function tahapItem(tx: Transaction, item: Item, phase: Phase, xrfJalan: boolean)
     air: (bongkar ? airSetelahBongkar(p) : p.airs ?? []).length > 0 || airDilewati(p),
     kode: false,
   };
-  const urutan: Tahap[] = bongkar ? ['foto', 'berat', 'xrf', 'bongkar', 'xrf2', 'air'] : ['foto', 'berat', 'xrf', 'air'];
+  const urutan: Tahap[] = [...awalan, ...((bongkar ? ['foto', 'berat', 'xrf', 'bongkar', 'xrf2', 'air'] : ['foto', 'berat', 'xrf', 'air']) as Tahap[])];
   // the water scale is optional for some items: the stages are complete once everything required is saved
   const wajibSemua = bongkar || (phase === 'awal' && wajibAir(item.jenis));
   const lengkap = urutan.every((t) => done[t] || (t === 'air' && !wajibSemua));
@@ -2000,6 +2017,7 @@ function TahapPeriksa({
   xrf,
   air,
   kodeLm,
+  lmInfo,
   kaki,
   pilihXrf1,
 }: {
@@ -2020,6 +2038,8 @@ function TahapPeriksa({
   air: ReactNode;
   /** logam mulia in a jual: serial number, weight and photo of the code instead of the measurements */
   kodeLm: ReactNode;
+  /** logam mulia in a jual: brand, condition and (LM REI) serial number */
+  lmInfo: ReactNode;
 }) {
   const p = item[phase];
   const wajib = phase === 'awal' && wajibAir(item.jenis);
@@ -2043,6 +2063,7 @@ function TahapPeriksa({
     xrf2: 'Uji XRF 2 (setelah bongkar)',
     air: bongkar ? 'Timbangan air (setelah bongkar)' : 'Timbangan air',
     kode: 'Kode LM',
+    merek: 'Merek & kondisi LM',
   };
   const sub: Record<Tahap, string> = {
     foto: `Barang ${item.no}`,
@@ -2051,6 +2072,7 @@ function TahapPeriksa({
     bongkar: p.bongkar?.status === 'setuju' ? 'disetujui pelanggan' : done.xrf ? 'menunggu jawaban pelanggan di tablet' : 'setelah uji XRF 1',
     xrf2: `${xrfSetelahBongkar(p).length} titik · min. ${XRF_SETELAH_BONGKAR}`,
     kode: item.awal.acuan?.sumber === 'lm' ? `No. seri ${item.awal.acuan.serial}` : 'tanpa XRF & timbangan',
+    merek: item.lmMerek && item.lmKondisi ? `${LM_MEREK_LABEL[item.lmMerek]} · ${LM_KONDISI_LABEL[item.lmKondisi].toLowerCase()}` : 'belum dipilih',
     air: p.airLewat ? `dilewati · ${p.airLewat.alasan}` : wajib && !done.air ? `wajib · ${item.jenis} barang solid` : `${(bongkar ? airSetelahBongkar(p) : p.airs ?? []).length} pengukuran`,
   };
   const panelBongkar = (
@@ -2078,7 +2100,7 @@ function TahapPeriksa({
           <header>
             {label[tahap]} <small>{sub[tahap]}</small>
           </header>
-          <div className="body">{{ foto, berat, xrf, bongkar: panelBongkar, xrf2: xrf, air, kode: kodeLm }[tahap]}</div>
+          <div className="body">{{ merek: lmInfo, foto, berat, xrf, bongkar: panelBongkar, xrf2: xrf, air, kode: kodeLm }[tahap]}</div>
         </div>
         {/* XRF 1 done, the customer has not answered yet: CS chooses the XRF 1 result shown on the tablet */}
         {bongkar && done.xrf && !p.bongkar && (tahap === 'xrf' || tahap === 'bongkar') && pilihXrf1}
@@ -3444,8 +3466,9 @@ function KodeLm({ tx, item, phase, run }: { tx: Transaction; item: Item; phase: 
   return (
     <div className="kode-lm">
       <p className="muted" style={{ marginTop: 0 }}>
-        Logam mulia tidak diuji XRF, ditimbang, atau diuji timbangan air: catat nomor seri dan berat yang tertera di LM, lalu foto
-        kodenya. Kadar dihitung {persen(LM_KADAR_KODE)}, harga dari produk LM.
+        {item.lmMerek ? LM_MEREK_LABEL[item.lmMerek] : 'Logam mulia'} kondisi bagus tidak diuji XRF, ditimbang, atau diuji timbangan
+        air: catat nomor seri dan berat yang tertera di LM, lalu foto kodenya. Kadar dihitung {persen(LM_KADAR_KODE)},{' '}
+        {item.lmMerek === 'lain' ? `harga K24* + ${rupiah(LM_TAMBAH_K24)}/g.` : 'harga dari produk LM.'}
       </p>
       {terkunci ? (
         <p>
@@ -3511,10 +3534,65 @@ function KodeLm({ tx, item, phase, run }: { tx: Transaction; item: Item; phase: 
   );
 }
 
+/**
+ * Logam mulia in a Jual: brand (LM REI / ANTAM / other) and condition, which decide the check (code or XRF + water
+ * scale) and the price; LM REI also needs its serial number, matched against the customer's invoice.
+ */
+function LmInfo({ tx, item, run }: { tx: Transaction; item: Item; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
+  const [serial, setSerial] = useState(item.lmSerial ?? '');
+  useEffect(() => setSerial(item.lmSerial ?? ''), [item.id, item.lmSerial]);
+  const terkunci = !(tx.step === 'welcome' || tx.step === 'cek') || tx.status !== 'aktif';
+  const simpan = (body: Record<string, unknown>, ok: string) => run(() => api(`/api/items/${item.id}/lm-info`, { body }), ok);
+  const aturan =
+    item.lmMerek === 'rei'
+      ? 'Diuji XRF dan timbangan air; nomor seri dicocokkan dengan invoice. Harga buyback LM Raja Emas, juga bila kemasan terbuka atau rusak.'
+      : item.lmKondisi === 'rusak'
+        ? `Diuji XRF dan timbangan air. XRF 99,99% dan timbangan air 99,99% → K24* + ${rupiah(LM_TAMBAH_K24)}/g; XRF > 99,90% dan timbangan air > 99,50% → K24*; selain itu K23. K24* dan K23 dikonfirmasi ke Leader Area.`
+        : item.lmMerek && item.lmKondisi
+          ? `Cukup dicek kodenya (nomor seri, berat tertera, foto). Harga ${item.lmMerek === 'antam' ? 'dari produk LM ANTAM' : `K24* + ${rupiah(LM_TAMBAH_K24)}/g`}.`
+          : 'Merek dan kondisi menentukan cara cek dan harganya.';
+  return (
+    <div className="kode-lm">
+      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+        {(Object.keys(LM_MEREK_LABEL) as LmMerek[]).map((m) => (
+          <button key={m} type="button" disabled={terkunci} className={`btn sm ${item.lmMerek === m ? 'gold' : 'ghost'}`} onClick={() => simpan({ merek: m }, `${LM_MEREK_LABEL[m]} dipilih`)}>
+            {LM_MEREK_LABEL[m]}
+          </button>
+        ))}
+      </div>
+      <div className="row" style={{ gap: 6, marginTop: 8 }}>
+        {(Object.keys(LM_KONDISI_LABEL) as LmKondisi[]).map((k) => (
+          <button key={k} type="button" disabled={terkunci} className={`btn sm ${item.lmKondisi === k ? 'gold' : 'ghost'}`} onClick={() => simpan({ kondisi: k }, `Kondisi ${LM_KONDISI_LABEL[k].toLowerCase()}`)}>
+            {LM_KONDISI_LABEL[k]}
+          </button>
+        ))}
+      </div>
+      {item.lmMerek === 'rei' && (
+        <div className="row" style={{ gap: 8, marginTop: 10, alignItems: 'flex-end' }}>
+          <label style={{ flex: 1 }}>
+            Nomor seri LM (cocokkan dengan invoice)
+            <input className="in" value={serial} disabled={terkunci} onChange={(e) => setSerial(e.target.value.toUpperCase())} placeholder="mis. REI123456" autoComplete="off" />
+          </label>
+          {!terkunci && (
+            <button type="button" className="btn gold sm" disabled={serial.trim().length < 3 || serial === (item.lmSerial ?? '')} onClick={() => simpan({ serial }, 'Nomor seri dicatat')}>
+              Simpan
+            </button>
+          )}
+        </div>
+      )}
+      <p className="muted" style={{ marginBottom: 0 }}>
+        {aturan}
+      </p>
+    </div>
+  );
+}
+
 /** Logam mulia (bars) are priced by product from the "Harga Kami Beli" table — CS picks which one. */
 function LmProduct({ tx, it, run }: { tx: Transaction; it: Item; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
   const lm = tx.hargaTabel?.lm;
   if (it.jenis !== LM_JENIS || !lm || tx.status !== 'aktif') return null;
+  // other brands and damaged ANTAM are priced by rule (K24* + Rp10.000, or by the test), not by a product
+  if (it.lmMerek === 'lain' || (it.lmMerek === 'antam' && it.lmKondisi === 'rusak')) return null;
   return (
     <div style={{ marginTop: 4 }} onClick={(e) => e.stopPropagation()}>
       <select

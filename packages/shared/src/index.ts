@@ -400,6 +400,10 @@ export interface Item {
   jenis: string;
   /** Logam mulia only: product from the "Harga Kami Beli" table (e.g. LM ANTAM BARU). */
   produkLm?: string | null;
+  /** Logam mulia in a Jual: brand and condition (they decide the check and the price), and the serial of an LM REI. */
+  lmMerek?: LmMerek | null;
+  lmKondisi?: LmKondisi | null;
+  lmSerial?: string | null;
   nama: string;
   kondisi: string;
   awal: PhaseData;
@@ -792,47 +796,58 @@ export function beratBersih(p: PhaseData): number | null {
 }
 
 /**
- * Karat class from Au %. Band n = [n/24, (n+1)/24), e.g. 18K = 75,00%–79,16%.
- * TODO: verify every band against the SNI 8880:2025 text before go-live.
+ * Standard cap kode SNI 8880:2025 (Raja Emas training cheatsheet): the lowest kadar (%) of each karat, and the code
+ * stamped on jewellery of that karat (null = the standard gives none). 99,99% is "emas murni" (24K).
  */
+export const KODE_SNI: { karat: number; min: number; kode: string | null }[] = [
+  { karat: 24, min: 99.9, kode: null },
+  { karat: 23, min: 95.83, kode: null },
+  { karat: 22, min: 91.67, kode: null },
+  { karat: 21, min: 87.5, kode: '916' },
+  { karat: 20, min: 83.33, kode: '875' },
+  { karat: 19, min: 79.17, kode: '833' },
+  { karat: 18, min: 75.0, kode: null },
+  { karat: 17, min: 70.83, kode: '750' },
+  { karat: 16, min: 66.67, kode: '700' },
+  { karat: 15, min: 62.5, kode: null },
+  { karat: 14, min: 58.33, kode: null },
+  { karat: 13, min: 54.16, kode: null },
+  { karat: 12, min: 50.0, kode: null },
+  { karat: 11, min: 45.83, kode: null },
+  { karat: 10, min: 41.67, kode: null },
+  { karat: 9, min: 37.5, kode: '420' },
+  { karat: 8, min: 33.33, kode: '375' },
+  { karat: 7, min: 29.16, kode: null },
+  { karat: 6, min: 25.0, kode: '300' },
+];
+/** Kadar of "emas murni" in SNI 8880:2025. */
+export const KADAR_EMAS_MURNI = 99.99;
+
+/** Karat of a gold content (SNI 8880:2025 bands, see KODE_SNI); below 6K: n/24 rounded down. */
 export function karat(kadarPct: number | null): number | null {
   if (kadarPct == null) return null;
-  if (kadarPct >= 99) return 24;
-  return Math.max(0, Math.min(23, Math.floor((kadarPct * 24) / 100 + 1e-9)));
+  const g = KODE_SNI.find((x) => kadarPct + 1e-9 >= x.min);
+  return g ? g.karat : Math.max(0, Math.floor((kadarPct * 24) / 100 + 1e-9));
 }
 
-/**
- * Gold codes (fineness in parts per thousand, as stamped on jewellery) for the grades of SNI 8880 "Barang-barang emas"
- * (8 K – 24 K). One table: adjust here if the standard document says otherwise.
- */
-export const KODE_SNI: { kode: string; karat: string; min: number }[] = [
-  { kode: '999', karat: '24K', min: 99.9 },
-  { kode: '990', karat: '24K', min: 99.0 },
-  { kode: '958', karat: '23K', min: 95.8 },
-  { kode: '916', karat: '22K', min: 91.6 },
-  { kode: '875', karat: '21K', min: 87.5 },
-  { kode: '833', karat: '20K', min: 83.3 },
-  { kode: '750', karat: '18K', min: 75.0 },
-  { kode: '700', karat: '17K', min: 70.0 },
-  { kode: '585', karat: '14K', min: 58.5 },
-  { kode: '500', karat: '12K', min: 50.0 },
-  { kode: '417', karat: '10K', min: 41.7 },
-  { kode: '375', karat: '9K', min: 37.5 },
-  { kode: '333', karat: '8K', min: 33.3 },
-];
-/** SNI code of a measured gold content: the highest grade it fully meets (a code never claims more gold than measured). */
-export function kodeSni(kadarPct: number | null | undefined): { kode: string; karat: string } | null {
+/** SNI 8880:2025 grade of a measured gold content: its karat and the code stamped for it (null when it has none). */
+export function kodeSni(kadarPct: number | null | undefined): { kode: string | null; karat: string } | null {
   if (kadarPct == null) return null;
   const g = KODE_SNI.find((x) => kadarPct + 1e-9 >= x.min);
-  return g ? { kode: g.kode, karat: g.karat } : null;
+  return g ? { kode: g.kode, karat: `${g.karat}K` } : null;
 }
 export const teksSni = (kadarPct: number | null | undefined) => {
   const k = kodeSni(kadarPct);
-  return k ? `${k.kode} (${k.karat})` : 'di bawah 8K';
+  if (!k) return 'di bawah 6K';
+  if (kadarPct != null && kadarPct + 1e-9 >= KADAR_EMAS_MURNI) return 'Emas murni (24K)';
+  return k.kode ? `${k.kode} (${k.karat})` : k.karat;
 };
 
+/** Kadar range (%) of a karat in SNI 8880:2025, e.g. 17 → [70.83, 74.99]. */
 export function karatRange(k: number): [number, number] {
-  if (k >= 24) return [99, 100];
+  const i = KODE_SNI.findIndex((x) => x.karat === k);
+  if (i === 0) return [KODE_SNI[0].min, 100];
+  if (i > 0) return [KODE_SNI[i].min, Math.round((KODE_SNI[i - 1].min - 0.01) * 100) / 100];
   return [Math.round((k / 24) * 10000) / 100, Math.floor(((k + 1) / 24) * 10000) / 100];
 }
 
@@ -870,7 +885,8 @@ export function kadarAcuan(p: PhaseData): number | null {
 export function turunSatuKarat(kadarPct: number | null | undefined): number | null {
   const n = karat(kadarPct ?? null);
   if (n == null || n <= 1) return null;
-  return Math.ceil((((n - 1) * 100) / 24) * 100) / 100;
+  const band = KODE_SNI.find((x) => x.karat === n - 1);
+  return band ? band.min : Math.ceil((((n - 1) * 100) / 24) * 100) / 100;
 }
 
 /**
@@ -1009,14 +1025,14 @@ export function labelAcuan(p: PhaseData): string {
 
 /**
  * Price class of a kadar in the "Harga per Karat" table:
- * ≥ 99.90% → K24*, 99.50–99.89% → K24 (99.5%), below that the karat band rounded DOWN
- * (n/24: K18 from 75.00%), never above K23. Below K5 the table has no price → null.
+ * ≥ 99.90% → K24*, 99.50–99.89% → K24 (99.5%), below that the SNI 8880:2025 karat band (KODE_SNI: K17 from
+ * 70.83%), never above K23. Below K5 the table has no price → null.
  */
 export function kelasKarat(kadarPct: number | null): string | null {
   if (kadarPct == null) return null;
   if (kadarPct >= 99.9) return 'K24*';
   if (kadarPct >= 99.5) return 'K24 (99.5%)';
-  const n = Math.min(23, Math.floor((kadarPct * 24) / 100 + 1e-9));
+  const n = Math.min(23, karat(kadarPct) ?? 0);
   return n >= 5 ? `K${n}` : null;
 }
 
@@ -1025,10 +1041,31 @@ export const LM_KADAR_MIN = 99.5;
 /** Kadar of a logam mulia checked by its code (no XRF): fine gold, priced as its LM product. */
 export const LM_KADAR_KODE = 99.99;
 /**
- * Jual (also old tukar) of a logam mulia: checked by its code (serial number + photo + weight printed on the bar) instead
- * of XRF, scale and water scale. Cek Emas still tests.
+ * Logam mulia in a Jual (training cheatsheet REI, "Pengecekan Logam Mulia"): CS records its brand and condition first.
+ * - LM REI: tested with XRF and the water scale, serial number checked against the invoice; buyback LM REI price
+ *   (also when the packaging is open or damaged).
+ * - ANTAM / other brand in good condition: checked by its code (serial, weight printed on it, photo); ANTAM priced by
+ *   its product, other brands K24 + Rp10.000/g.
+ * - ANTAM / other brand damaged: tested with XRF and the water scale, priced by the result (hargaLmRusak).
  */
-export const lmPakaiKode = (txJenis: TxJenis | null | undefined, it: Pick<Item, 'jenis'>) => (txJenis === 'jual' || txJenis === 'tukar') && it.jenis === LM_JENIS;
+export type LmMerek = 'rei' | 'antam' | 'lain';
+export const LM_MEREK_LABEL: Record<LmMerek, string> = { rei: 'LM Raja Emas', antam: 'LM ANTAM', lain: 'LM brand lain' };
+export type LmKondisi = 'bagus' | 'rusak';
+export const LM_KONDISI_LABEL: Record<LmKondisi, string> = { bagus: 'Bagus', rusak: 'Rusak' };
+/** Added to the K24 price per gram: other brands in good condition, and damaged bars testing 99,99%. */
+export const LM_TAMBAH_K24 = 10_000;
+/** A Jual (also old tukar) item that is a logam mulia: brand and condition are asked. Cek Emas still tests. */
+export const lmJual = (txJenis: TxJenis | null | undefined, it: Pick<Item, 'jenis'>) => (txJenis === 'jual' || txJenis === 'tukar') && it.jenis === LM_JENIS;
+/** What is still missing before the LM can be checked: brand and condition, and the serial of an LM REI. */
+export function lmInfoKurang(txJenis: TxJenis | null | undefined, it: Pick<Item, 'jenis' | 'lmMerek' | 'lmKondisi' | 'lmSerial'>): string | null {
+  if (!lmJual(txJenis, it)) return null;
+  if (!it.lmMerek || !it.lmKondisi) return 'pilih merek dan kondisi logam mulia';
+  if (it.lmMerek === 'rei' && !it.lmSerial) return 'catat nomor seri LM Raja Emas (dicocokkan dengan invoice)';
+  return null;
+}
+/** Checked by its code instead of XRF, scale and water scale: ANTAM or another brand in good condition. */
+export const lmPakaiKode = (txJenis: TxJenis | null | undefined, it: Pick<Item, 'jenis' | 'lmMerek' | 'lmKondisi'>) =>
+  lmJual(txJenis, it) && (it.lmMerek === 'antam' || it.lmMerek === 'lain') && it.lmKondisi === 'bagus';
 /** The item was checked by its LM code (in the first check; it is never measured again in Validasi). */
 export const kodeLmItem = (it: Pick<Item, 'awal'>) => it.awal.acuan?.sumber === 'lm';
 /** Item done in this phase: as itemSelesai, and an item checked by its LM code needs nothing in Validasi. */
@@ -1042,12 +1079,35 @@ export const serialLm = (v: unknown): string | null => {
 type Priced = Pick<Transaction, 'hargaMurni' | 'hargaTabel'>;
 
 /** How an item is priced: the table row used, and its Rp/gram. */
-export function hargaItem(tx: Priced, it: Pick<Item, 'jenis' | 'produkLm'>, p: PhaseData): { kelas: string | null; perGram: number | null } {
+type ItemHarga = Pick<Item, 'jenis' | 'produkLm'> & Partial<Pick<Item, 'lmMerek' | 'lmKondisi'>>;
+
+/**
+ * Damaged ANTAM / other-brand bar, by its test (training cheatsheet REI): XRF 99,99% and water scale 99,99% →
+ * K24 + Rp10.000; XRF > 99,90% and water scale > 99,50% → K24; otherwise K23. K24 and K23 need the Leader Area's
+ * confirmation. Without a water reading (skipped) the XRF alone decides. null = no XRF yet.
+ */
+export function hargaLmRusak(t: PriceTable, p: PhaseData): { kelas: string; perGram: number | null } | null {
+  const xrf = avg(p.xrf.map((x) => x.au));
+  if (xrf == null) return null;
+  const air = [...(p.airs ?? [])].reverse().find((a) => a.kadar != null)?.kadar ?? null;
+  const k24 = t.karat['K24*'] ?? null;
+  if (xrf + 1e-9 >= 99.99 && (air == null || air + 1e-9 >= 99.99))
+    return { kelas: 'LM rusak: K24* + Rp10.000', perGram: k24 != null ? k24 + LM_TAMBAH_K24 : null };
+  if (xrf > 99.9 && (air == null || air > 99.5)) return { kelas: 'LM rusak: K24* (konfirmasi Leader Area)', perGram: k24 };
+  return { kelas: 'LM rusak: K23 (konfirmasi Leader Area)', perGram: t.karat['K23'] ?? null };
+}
+
+export function hargaItem(tx: Priced, it: ItemHarga, p: PhaseData): { kelas: string | null; perGram: number | null } {
   const k = kadarAcuan(p);
   if (k == null) return { kelas: null, perGram: null };
   const t = tx.hargaTabel;
   // no price list: legacy transactions (kadar × harga murni), or Cek Emas (harga murni 0 = no price at all)
   if (!t) return { kelas: `${karat(k)}K`, perGram: tx.hargaMurni ? Math.round((k / 100) * tx.hargaMurni) : null };
+  if (it.jenis === LM_JENIS && (it.lmMerek === 'antam' || it.lmMerek === 'lain')) {
+    if (it.lmKondisi === 'rusak') return hargaLmRusak(t, p) ?? { kelas: null, perGram: null };
+    if (it.lmMerek === 'lain' && it.lmKondisi === 'bagus')
+      return { kelas: 'K24* + Rp10.000 (LM brand lain)', perGram: t.karat['K24*'] != null ? t.karat['K24*'] + LM_TAMBAH_K24 : null };
+  }
   // A real bar (kadar ≥ 99.5%) is priced by its product; until CS picks the product there is no
   // price, so a bar never silently gets the top K24* price. A "bar" below 99.5% is priced as jewellery.
   if (it.jenis === LM_JENIS && k >= LM_KADAR_MIN)
@@ -1057,12 +1117,12 @@ export function hargaItem(tx: Priced, it: Pick<Item, 'jenis' | 'produkLm'>, p: P
 }
 
 /** Rp/gram for this item in this phase. */
-export function hargaPerGram(tx: Priced, it: Pick<Item, 'jenis' | 'produkLm'>, p: PhaseData): number | null {
+export function hargaPerGram(tx: Priced, it: ItemHarga, p: PhaseData): number | null {
   return hargaItem(tx, it, p).perGram;
 }
 
 /** Value of one item in one phase: berat bersih × Rp/gram of its price class. */
-export function nilaiPhase(tx: Priced, it: Pick<Item, 'jenis' | 'produkLm'>, p: PhaseData): number | null {
+export function nilaiPhase(tx: Priced, it: ItemHarga, p: PhaseData): number | null {
   const b = beratBersih(p);
   const g = hargaPerGram(tx, it, p);
   if (b == null || g == null) return null;

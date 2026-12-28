@@ -14,6 +14,12 @@ import {
   kadarAcuan,
   labelAcuan,
   lmPakaiKode,
+  lmJual,
+  kodeLmItem,
+  LM_MEREK_LABEL,
+  LM_KONDISI_LABEL,
+  type LmMerek,
+  type LmKondisi,
   serialLm,
   type AirReading,
   type Phase,
@@ -227,6 +233,40 @@ export async function pengukuranRoutes(app: FastifyInstance) {
   // Jual of a logam mulia: checked by its code instead of XRF, scale and water scale. CS types the serial number and
   // the weight printed on the bar and takes a photo of the code; the kadar counts as fine gold and the price is the
   // LM product's. First check only (the bar is not measured again in Validasi). {hapus: true} takes it back.
+  // Logam mulia in a Jual: brand (rei / antam / lain), condition (bagus / rusak), and the serial of an LM REI. They
+  // decide whether it is checked by its code or tested (see lmPakaiKode); a code recorded before no longer counts when
+  // the bar now has to be tested, so it is removed.
+  app.post('/api/items/:id/lm-info', async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const it = await itemForStaff(s, id);
+    if (!phaseOpen(it.step, 'awal')) throw bad('Merek dan kondisi LM hanya bisa diubah saat cek emas');
+    const tx = (await loadTx(it.tx_id))!;
+    const item = tx.items.find((x) => x.id === id)!;
+    if (!lmJual(tx.jenis, item)) throw bad('Hanya untuk logam mulia di transaksi jual');
+    const b = (req.body ?? {}) as { merek?: unknown; kondisi?: unknown; serial?: unknown };
+    const merek = b.merek === undefined ? (item.lmMerek ?? null) : b.merek;
+    const kondisi = b.kondisi === undefined ? (item.lmKondisi ?? null) : b.kondisi;
+    if (merek !== null && !(typeof merek === 'string' && merek in LM_MEREK_LABEL)) throw bad('Merek LM: rei, antam, atau lain');
+    if (kondisi !== null && !(typeof kondisi === 'string' && kondisi in LM_KONDISI_LABEL)) throw bad('Kondisi LM: bagus atau rusak');
+    let serial = item.lmSerial ?? null;
+    if (b.serial !== undefined) {
+      serial = b.serial === null || b.serial === '' ? null : serialLm(b.serial);
+      if (b.serial && !serial) throw bad('Nomor seri LM: 3–40 huruf/angka');
+    }
+    const baru = { ...item, lmMerek: merek as LmMerek | null, lmKondisi: kondisi as LmKondisi | null };
+    const hapusKode = kodeLmItem(item) && !lmPakaiKode(tx.jenis, baru);
+    await q(
+      `UPDATE items SET lm_merek = $2, lm_kondisi = $3, lm_serial = $4
+         ${hapusKode ? ", awal_acuan = NULL, awal_berat = NULL, awal_berat_src = NULL" : ''}
+       WHERE id = $1`,
+      [id, merek, kondisi, serial],
+    );
+    await audit(it.tx_id, s.nama, 'item.lm_info', { itemId: id, merek, kondisi, serial, ...(hapusKode ? { kodeDihapus: true } : {}) });
+    await publishTx(it.counter_id);
+    return { ok: true };
+  });
+
   app.post('/api/items/:id/kode-lm', { bodyLimit: 20 * 1024 * 1024 }, async (req) => {
     const s = staffOf(req);
     const { id } = req.params as { id: string };
@@ -234,7 +274,9 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     if (!phaseOpen(it.step, 'awal')) throw bad('Kode LM hanya bisa diubah saat cek emas');
     const tx = (await loadTx(it.tx_id))!;
     const item = tx.items.find((x) => x.id === id)!;
-    if (!lmPakaiKode(tx.jenis, item)) throw bad('Kode LM hanya untuk logam mulia di transaksi jual');
+    if (!lmJual(tx.jenis, item)) throw bad('Kode LM hanya untuk logam mulia di transaksi jual');
+    if (!lmPakaiKode(tx.jenis, item))
+      throw bad(item.lmMerek ? 'LM Raja Emas dan LM rusak diuji XRF dan timbangan air, bukan dengan kode LM' : 'Pilih merek dan kondisi logam mulia dulu');
     const b = (req.body ?? {}) as { serial?: unknown; berat?: unknown; image?: string; hapus?: boolean };
     const lama = item.awal.acuan?.sumber === 'lm' ? (await one('SELECT awal_acuan FROM items WHERE id = $1', [id])).awal_acuan : null;
     if (b.hapus) {
