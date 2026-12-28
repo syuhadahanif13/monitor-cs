@@ -33,7 +33,7 @@ import {
   identitas,
   finalPhase,
   kadarAcuan,
-  phaseStarted, laporanPdfUrl, nilaiEmasTx, potonganMeterai, potonganTransfer, potonganTx, BATAS_BIAYA_TRANSFER } from '@rajaemas/shared';
+  phaseStarted, laporanPdfUrl, nilaiEmasTx, potonganMeterai, potonganTransfer, potonganTx, BATAS_BIAYA_TRANSFER, biayaTransferBank } from '@rajaemas/shared';
 import PdfHalaman from '../../components/PdfHalaman';
 import TidakJadi from '../../components/TidakJadi';
 import { api, useCounterLive } from '../../api';
@@ -667,7 +667,7 @@ function Review({ tx: txAsli, post, token }: { tx: Transaction; post: (p: string
   const [metode, setMetode] = useState<'transfer' | 'tunai'>('transfer');
   const r1 = useRekening(token, post, 1);
   // the bank being chosen decides the admin fee (transfer to a non-BCA account under Rp20 juta), shown before signing
-  const tx: Transaction = { ...txAsli, bank: metode === 'transfer' && r1.bankName ? { bank: r1.bankName, norek: r1.norek, atasNama: txAsli.customer.nama } : null };
+  const tx: Transaction = { ...txAsli, bank: metode === 'transfer' && r1.bankName ? { bank: r1.bankName, bankCode: r1.bankCode, norek: r1.norek, atasNama: txAsli.customer.nama } : null };
   const total = totalTx(tx, 'final');
   const rekeningSiap = metode === 'tunai' || (r1.ready && r1.ok);
   const rekeningBelumDicek = metode === 'transfer' && !rekeningSiap && r1.ready;
@@ -802,7 +802,8 @@ function Review({ tx: txAsli, post, token }: { tx: Transaction; post: (p: string
               </span>
               <div>
                 Transfer ke rekening <b>selain BCA</b> untuk transaksi di bawah {rupiah(BATAS_BIAYA_TRANSFER)} dikenai biaya admin bank{' '}
-                <b>{rupiah(tx.biayaTransfer)}</b>, dipotong dari dana yang Anda terima.
+                <b>{rupiah(tx.biayaTransfer)}</b> (blu dan BCA Syariah <b>{rupiah(biayaTransferBank(tx.biayaTransfer, 'blu'))}</b>), dipotong dari
+                dana yang Anda terima.
               </div>
             </div>
           )}

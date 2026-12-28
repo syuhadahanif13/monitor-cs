@@ -247,7 +247,7 @@ test('Cek Emas: hasil tanpa harga, tidak masuk Finance/Head Store, tercatat "che
 
   // Bank admin fee Rp6.500: payout to a non-BCA account, gold value under Rp20.000.000. Value is linear in harga_murni
   // here, so set it for about Rp10 juta and Rp30 juta.
-  const { potonganTransfer, bankBca } = await import('@rajaemas/shared');
+  const { potonganTransfer, bankBca, bankGrupBca } = await import('@rajaemas/shared');
   const n5 = nilaiEmasTx(tj5, 'final');
   const hargaUntuk = (nilai: number) => Math.round((5_000_000 * nilai) / n5);
   await one(`UPDATE transactions SET biaya_transfer = 6500, harga_murni = $2 WHERE id = $1`, [jualId, hargaUntuk(10_000_000)]);
@@ -263,6 +263,13 @@ test('Cek Emas: hasil tanpa harga, tidak masuk Finance/Head Store, tercatat "che
   assert.equal(potonganTransfer({ ...t10, bank: rek('BRI'), biayaTransfer: 0 }), 0, 'transaksi sebelum aturan: tanpa biaya admin');
   assert.equal(potonganTransfer({ ...t10, bank: rek('BRI'), jenis: 'beli' }), 0, 'beli: tanpa biaya admin');
   assert.ok(bankBca('BCA') && bankBca('Bank BCA') && bankBca(' bca ') && !bankBca('BCA Syariah') && !bankBca('BRI'));
+  // blu (Bank Digital BCA) and BCA Syariah: Rp2.500, by name or by bank code
+  for (const nama of ['BCA Syariah', 'Bank BCA Syariah', 'Blu', 'blu by BCA Digital', 'Bank Digital BCA', 'BCA Digital'])
+    assert.equal(potonganTransfer({ ...t10, bank: rek(nama) }), 2_500, nama);
+  assert.equal(potonganTransfer({ ...t10, bank: { ...rek('PT Bank X'), bankCode: 'bank_bca_syariah' } }), 2_500, 'kode bank BCA Syariah');
+  assert.equal(totalTx({ ...t10, bank: rek('BCA Syariah') }, 'final'), n10 - 12_000 - 2_500);
+  assert.equal(potonganTransfer({ ...t10, bank: rek('Blu'), biayaTransfer: 0 }), 0, 'transaksi sebelum aturan');
+  assert.ok(!bankGrupBca('BRI') && !bankGrupBca('BCA') && !bankGrupBca('Bank Bluebird'));
   await one(`UPDATE transactions SET harga_murni = $2 WHERE id = $1`, [jualId, hargaUntuk(30_000_000)]);
   const t30 = (await call(cs, 'GET', `/api/tx/${jualId}`)).json();
   assert.ok(nilaiEmasTx(t30, 'final') >= 20_000_000);

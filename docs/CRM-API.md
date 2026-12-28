@@ -960,7 +960,7 @@ Total kunjungan:
 - `estimate_value`: jumlah `value` tahap awal, yaitu estimasi yang disetujui pelanggan.
 - `final_value`: jumlah `value` final (nilai emas, sebelum potongan).
 - `stamp_duty`: jual: biaya e-meterai Rp12.000 yang dipotong dari nilai emas. `0` untuk beli, cek emas, transaksi jual di bawah Rp5.000.000, dan transaksi jual yang dimulai sebelum 22 Des 2026.
-- `bank_fee`: jual: biaya admin bank Rp6.500 bila dana ditransfer ke rekening selain BCA dan nilai emas di bawah Rp20.000.000 (`nota_total` = `final_value` − `stamp_duty` − `bank_fee`). `0` untuk tunai, rekening BCA, Rp20 juta ke atas, beli, cek emas, dan transaksi yang dimulai sebelum aturan ini.
+- `bank_fee`: jual: biaya admin bank bila dana ditransfer ke rekening selain BCA — Rp6.500, atau Rp2.500 ke blu (Bank Digital BCA) dan BCA Syariah — dan nilai emas di bawah Rp20.000.000 (`nota_total` = `final_value` − `stamp_duty` − `bank_fee`). `0` untuk tunai, rekening BCA, Rp20 juta ke atas, beli, cek emas, dan transaksi yang dimulai sebelum aturan ini.
 - `nota_total`: jumlah di nota yang dibayarkan, dikunci saat BAST ditandatangani. **Pakai `nota_total` untuk nilai transaksi di CRM.**
 
 `price_list` adalah daftar harga resmi Raja Emas (dari api-harga) yang **dibekukan saat kunjungan dibuat**: `source`, `updated_at`, `region_karat`, `region_bars`, `karat` (kelas → Rp/gram), dan `bars` (produk logam mulia → Rp/gram). Harga yang berubah setelahnya tidak memengaruhi kunjungan itu. `gold_price_per_gram` = harga `K24*` saat itu. Untuk item logam mulia, `items[].bar_product` berisi produk yang dipilih petugas.

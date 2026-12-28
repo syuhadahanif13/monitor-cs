@@ -20,7 +20,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 | Fitur | Ringkas | Bagian |
 |---|---|---|
 | PO (pre-order) beli LM | LM yang belum ada di store dipesan dan **dibayar lunas** sekarang (harga dikunci, tanpa DP, tidak bisa dibatalkan setelah dibayar). Tunai cukup divalidasi Head Store; ada transfer → Finance memverifikasi. Head Store menandai **Barang tiba** di menu **PO** (`/po`), pelanggan dikabari WhatsApp, lalu CS memulai pengambilan dengan **Ambil PO** di konsol (store yang sama), mengisi nomor seri, pelanggan TTD serah terima. Migrasi `0036_po_beli.sql` | [6a](#6a-alur-beli-emas) |
-| Biaya admin transfer selain BCA | Jual di bawah Rp20.000.000 yang ditransfer ke rekening selain BCA dipotong biaya admin bank Rp6.500 (tunai, BCA, dan Rp20 juta ke atas tidak); tablet menampilkannya saat bank dipilih, nota menulisnya di *Biaya Adm Bank & Materai*, Finance membayar total setelah potongan. Migrasi `0037_biaya_transfer.sql` | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
+| Biaya admin transfer selain BCA | Jual di bawah Rp20.000.000 yang ditransfer ke rekening selain BCA dipotong biaya admin bank Rp6.500, ke blu dan BCA Syariah Rp2.500 (tunai, BCA, dan Rp20 juta ke atas tidak); tablet menampilkannya saat bank dipilih, nota menulisnya di *Biaya Adm Bank & Materai*, Finance membayar total setelah potongan. Migrasi `0037_biaya_transfer.sql` | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | E-meterai atau TTD kertas | **E-meterai sedang dimatikan (`EZMETERAI_AKTIF`), semua surat TTD kertas.** Bila menyala: CS memilih surat kepemilikan dibubuhi e-meterai (bawaan) atau ditandatangani di kertas dengan meterai tempel, sampai CS menandatangani nota. Migrasi `0038_meterai_kertas.sql` | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
 | Edge akun CS bergantian | Edge yang login dengan akun CS dipakai semua CS cabang, satu transaksi bergantian: tetap di counter yang transaksinya berjalan, pindah ke transaksi yang paling lama menunggu begitu selesai, kembali ke counter tablet akun bila tidak ada transaksi. Hanya di server, edge tidak perlu diperbarui | [8](#edge-linux-orange-pi--mini-pc--laptop) |
 | Harga per store oleh CS / Head Store | Menu **Harga** (`/harga`): CS, Head Store, dan admin cabang mengubah harga Jual (Harga per Karat, Harga Kami Beli LM) dan harga jual LM untuk Beli khusus store-nya, 0,5×–2× harga pusat, berlaku sampai harga pusat produk itu berubah; tercatat di audit. Migrasi `0034_harga_manual.sql` | [7](#7-aturan-bisnis-berat-kadar-karat-harga) |
@@ -648,7 +648,8 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
    Status langsung → `lunas` (selesai) dan **WhatsApp** otomatis terkirim ke pelanggan (bila gateway aktif) dengan
    nota, laporan, dan keterangan dana sudah ditransfer / dibayar tunai. Server mencatat **siapa yang membayar** (`transactions.paid_by`, `paid_by_nama`).
    **Biaya admin transfer.** Jual dengan nilai emas di bawah Rp20.000.000 yang dibayar dengan transfer ke rekening
-   **selain BCA** dipotong biaya admin bank **Rp6.500** (`BIAYA_TRANSFER`, `BATAS_BIAYA_TRANSFER`, `potonganTransfer`
+   **selain BCA** dipotong biaya admin bank **Rp6.500**, dan ke **blu (Bank Digital BCA) atau BCA Syariah Rp2.500**
+   (`BIAYA_TRANSFER_GRUP_BCA`, `bankGrupBca` mengenali nama bank atau kode banknya; `BIAYA_TRANSFER`, `BATAS_BIAYA_TRANSFER`, `potonganTransfer`
    di `packages/shared`). Tunai, rekening BCA (bukan BCA Syariah), dan nilai Rp20 juta ke atas tidak dipotong. Biayanya
    dicatat per transaksi saat dimulai (`transactions.biaya_transfer`, migrasi 0037; transaksi lama 0). Tablet
    menampilkan potongannya begitu pelanggan memilih bank di surat persetujuan; total yang disimpan saat TTD BAST (dan

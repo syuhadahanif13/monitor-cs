@@ -1,5 +1,5 @@
-// Jual: biaya admin bank Rp6.500 dipotong bila dana ditransfer ke rekening selain BCA dan nilai emas di bawah
-// Rp20.000.000; tunai, BCA, dan Rp20 juta ke atas tanpa potongan. Needs TEST_DATABASE_URL (see cek.test.ts).
+// Jual: biaya admin bank Rp6.500 dipotong bila dana ditransfer ke rekening selain BCA (blu dan BCA Syariah Rp2.500) dan
+// nilai emas di bawah Rp20.000.000; tunai, BCA, dan Rp20 juta ke atas tanpa potongan. Needs TEST_DATABASE_URL (see cek.test.ts).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
@@ -78,6 +78,13 @@ test('biaya admin transfer selain BCA di bawah Rp20 juta', { skip: TEST_DATABASE
   const hb = await hasil(b.id);
   assert.equal(hb.total, 7_920_000 - 12_000);
   assert.equal(hb.surat.biaya_transfer, undefined);
+
+  // blu / BCA Syariah: Rp2.500.
+  const e = await jual(4);
+  await tandatangan(e.token, { metode: 'transfer', bank: 'BCA Syariah', norek: '7123456789' });
+  const he = await hasil(e.id);
+  assert.equal(he.total, 7_920_000 - 12_000 - 2_500);
+  assert.equal(he.surat.biaya_transfer, 2_500);
 
   // Cash: no admin fee.
   const c = await jual(4);

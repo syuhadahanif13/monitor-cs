@@ -1100,13 +1100,23 @@ export const BIAYA_TRANSFER = 6_500;
 export const BATAS_BIAYA_TRANSFER = 20_000_000;
 /** BCA itself ("BCA", "Bank BCA"); BCA Syariah and other banks are not. */
 export const bankBca = (bank: string | null | undefined) => /^\s*(bank\s+)?bca\s*$/i.test(bank ?? '');
+/** Jual: the lower bank admin fee for a payout to blu (Bank Digital BCA) or BCA Syariah under BATAS_BIAYA_TRANSFER. */
+export const BIAYA_TRANSFER_GRUP_BCA = 2_500;
+/** blu by BCA Digital / Bank Digital BCA, or BCA Syariah: by the bank's name or its api.co.id bank code. */
+export const bankGrupBca = (bank: string | null | undefined, bankCode?: string | null) =>
+  /bca\s*syariah|\bblu\b|digital\s*bca|bca\s*digital/i.test(bank ?? '') || /bca_?syariah|digital_?bca|bca_?digital|(^|_)blu(_|$)/i.test(bankCode ?? '');
+
+/** Bank admin fee for a payout to this bank under BATAS_BIAYA_TRANSFER: none for BCA, Rp2.500 for blu and BCA Syariah. */
+export const biayaTransferBank = (biaya: number, bank: string | null | undefined, bankCode?: string | null) =>
+  !biaya || bankBca(bank) ? 0 : bankGrupBca(bank, bankCode) ? Math.min(BIAYA_TRANSFER_GRUP_BCA, biaya) : biaya;
 
 /**
- * Bank admin fee of this transaction: jual paid by transfer to a non-BCA account, gold worth under
- * BATAS_BIAYA_TRANSFER. Cash, BCA, and transactions started before the rule (biayaTransfer 0) pay none.
+ * Bank admin fee of this transaction: jual paid by transfer, gold worth under BATAS_BIAYA_TRANSFER — Rp6.500 to other
+ * banks, Rp2.500 to blu (Bank Digital BCA) and BCA Syariah, none to BCA. Cash and transactions started before the rule
+ * (biayaTransfer 0) pay none.
  */
 export const potonganTransfer = (tx: Transaction, phase: Phase | 'final' = 'final') =>
-  tx.jenis === 'jual' && tx.biayaTransfer && tx.bank && !bankBca(tx.bank.bank) && nilaiEmasTx(tx, phase) < BATAS_BIAYA_TRANSFER ? tx.biayaTransfer : 0;
+  tx.jenis === 'jual' && tx.biayaTransfer && tx.bank && nilaiEmasTx(tx, phase) < BATAS_BIAYA_TRANSFER ? biayaTransferBank(tx.biayaTransfer, tx.bank.bank, tx.bank.bankCode) : 0;
 
 /** Everything taken off the gold value before paying the seller: e-meterai fee + bank admin fee. */
 export const potonganTx = (tx: Transaction, phase: Phase | 'final' = 'final') => potonganMeterai(tx, phase) + potonganTransfer(tx, phase);
