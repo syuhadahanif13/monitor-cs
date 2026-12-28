@@ -39,6 +39,8 @@ interface Row {
   ada_ktp: boolean;
   google_review: GoogleReview;
   googleReviewBuktiUrl?: string | null;
+  /** photos of the cash that changed hands (beli tunai / tunai + transfer / split cash parts, jual paid in cash) */
+  buktiTunai?: { url: string; jumlah: number | null }[];
   documents: { kind: string; no: string; url: string }[];
   xrf: { no: number; nama: string; url: string }[];
   /** items (or LM bars for beli emas) with fineness, price and tray photo */
@@ -547,6 +549,18 @@ export default function Riwayat() {
                     </td>
                     <td className="num" data-label="Total">
                       {r.jenis === 'cek' || r.status === 'batal' ? <span className="rw-abu">–</span> : <b>{rupiah(r.total)}</b>}
+                      {!!r.buktiTunai?.length && (
+                        <div className="rw-tunai">
+                          <span className="rw-kecil">Foto uang tunai</span>
+                          <div className="rw-tunai-foto">
+                            {r.buktiTunai.map((b, i) => (
+                              <a key={i} href={b.url} target="_blank" rel="noreferrer" title={b.jumlah != null ? `Uang tunai ${rupiah(b.jumlah)}` : 'Foto uang tunai'}>
+                                <img src={b.url} alt={b.jumlah != null ? `Foto uang tunai ${rupiah(b.jumlah)}` : 'Foto uang tunai'} loading="lazy" />
+                              </a>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </td>
                     <td data-label="Rating" className="rw-rating">
                       {r.rating ? '★'.repeat(r.rating) : <span className="rw-abu">–</span>}

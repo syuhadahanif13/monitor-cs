@@ -72,6 +72,26 @@ import {
   txForStaffLintas,
 } from './bersama.ts';
 
+/**
+ * Photos of the cash that changed hands, with the amount each one shows. Beli: tunai → paid_proof_path, tunai + transfer
+ * → paid_proof2_path (the cash part), split → every cash part of bukti_bagian. Jual paid in cash: the hand-over photo.
+ */
+export function buktiTunaiOf(
+  total: number | string | null,
+  pembayaran: { metode?: string; tunai?: number | null } | null,
+  paidProof: string | null,
+  paidProof2: string | null,
+  bagian: { cara?: string; jumlah?: number; path?: string | null }[] | null,
+): { url: string; jumlah: number | null }[] {
+  const m = pembayaran?.metode;
+  const url = (p: string | null | undefined) => fileUrl(p) as string;
+  if (m === 'tunai' && paidProof) return [{ url: url(paidProof), jumlah: total == null ? null : Number(total) }];
+  if (m === 'campuran' && paidProof2) return [{ url: url(paidProof2), jumlah: pembayaran?.tunai ?? null }];
+  if (m === 'bagi')
+    return (Array.isArray(bagian) ? bagian : []).filter((b) => b.cara === 'tunai' && b.path).map((b) => ({ url: url(b.path), jumlah: b.jumlah ?? null }));
+  return [];
+}
+
 export async function transaksiRoutes(app: FastifyInstance) {
   // ---------- Transactions ----------
   // KTP photo: from the tray camera (fromCamera) or an uploaded image. NIK & name are
@@ -633,6 +653,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
       `SELECT t.id, t.no, t.status, t.step, t.customer->>'nama' AS nama, t.customer->>'hp' AS hp, t.total, t.created_at, t.rating,
               t.jenis, t.demo, t.google_review, t.google_review_bukti_path, s.nama AS staff, t.batal_kode, t.batal_alasan, t.batal_catatan, t.batal_oleh,
               t.invalid_at, t.invalid_alasan, b.nama AS branch, t.hs_validated_nama, t.paid_by_nama, t.paid_at, t.wa_sent_at,
+              t.pembayaran, t.paid_proof_path, t.paid_proof2_path, t.bukti_bagian,
               (SELECT count(*)::int FROM foto_mentah f WHERE f.tx_id = t.id) AS foto_mentah,
               (SELECT count(*)::int FROM tablet_foto f WHERE f.tx_id = t.id) AS foto_tablet,
               (t.ktp_path IS NOT NULL) AS ada_ktp,
@@ -676,8 +697,9 @@ export async function transaksiRoutes(app: FastifyInstance) {
             }),
       ]),
     );
-    return rows.map(({ docs, xrf, google_review_bukti_path, ...r }) => ({
+    return rows.map(({ docs, xrf, google_review_bukti_path, pembayaran, paid_proof_path, paid_proof2_path, bukti_bagian, ...r }) => ({
       ...r,
+      buktiTunai: buktiTunaiOf(r.total, pembayaran, paid_proof_path, paid_proof2_path, bukti_bagian),
       ringkasan: ringkasan.get(r.id) ?? [],
       googleReviewBuktiUrl: fileUrl(google_review_bukti_path),
       total: r.total == null ? null : Number(r.total),
