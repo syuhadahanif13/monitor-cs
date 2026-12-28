@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { audit, one, q, urutCounter } from '../db.ts';
 import { checkPin, loginFailed, loginOk, randomToken, readStaffToken } from '../auth.ts';
 import { checkReading, saveReading, type TruexReading } from '../xrfdevice.ts';
-import { publishUnassigned, joinAgent, markSharedAgent, joinClient, joinDeviceCam, parseCams, touchXrfRun, xrfReadingCounter } from '../realtime.ts';
+import { publishUnassigned, joinAgent, leaveAgent, servesCounter, edgeOnline, markSharedAgent, joinClient, joinDeviceCam, parseCams, touchXrfRun, xrfReadingCounter } from '../realtime.ts';
 import { HttpError, bad, counterForDisplay, edgeSockets, edgeTarget, isEdgeLogin, loginCheck } from './bersama.ts';
 
 export async function websocketRoutes(app: FastifyInstance) {
@@ -132,6 +132,7 @@ export async function websocketRoutes(app: FastifyInstance) {
       void q('UPDATE edge_logins SET last_seen_at = now() WHERE token = $1', [token]);
     }
     if (tgt.headStore && tgt.branchId) return joinHeadStoreEdge(ws, tgt.counterId, tgt.branchId, tgt.staff!.nama);
+    if (tgt.staff && tgt.branchId) return joinCsEdge(ws, tgt.counterId, tgt.branchId, tgt.staff.nama);
     const c = tgt.counterId
       ? await one('SELECT c.id, c.nama, b.nama AS branch FROM counters c JOIN branches b ON b.id = c.branch_id WHERE c.id = $1', [tgt.counterId])
       : null;
@@ -149,6 +150,68 @@ export async function websocketRoutes(app: FastifyInstance) {
     app.log.info(`agent online: ${c.nama}${tgt.staff ? ` (akun ${tgt.staff.nama})` : ''}`);
     joinAgent(c.id, ws);
   });
+
+  /**
+   * Edge signed in with a CS account: its cameras, scale, water scale and XRF analyzer are shared by every CS of the
+   * branch, one transaction at a time. It stays with the counter whose transaction it serves until that transaction
+   * ends (paid, cancelled), then moves to the counter of the branch whose transaction has waited longest; with no
+   * transaction running anywhere it goes back to the counter of the account's own tablet. Counters that have an edge
+   * of their own (or a Head Store edge) are left alone.
+   */
+  async function joinCsEdge(ws: any, milik: string | null, branchId: string, akun: string) {
+    markSharedAgent(ws);
+    let pegang: string | null = null;
+    let dikabari = '';
+    let sibuk = false;
+    const putar = async () => {
+      if (sibuk) return;
+      sibuk = true;
+      try {
+        const list = await q<{ id: string; nama: string; branch: string; mulai: string | null }>(
+          `SELECT c.id, c.nama, b.nama AS branch, t.created_at AS mulai
+             FROM counters c JOIN branches b ON b.id = c.branch_id
+             LEFT JOIN transactions t ON t.id = c.active_tx_id AND t.status = 'aktif'
+            WHERE c.branch_id = $1`,
+          [branchId],
+        );
+        if (ws.readyState !== ws.OPEN) return;
+        // the counter's own edge came back and took it over
+        if (pegang && !servesCounter(pegang, ws)) pegang = null;
+        const aktif = (id: string | null) => !!id && !!list.find((c) => c.id === id)?.mulai;
+        let tujuan = pegang;
+        if (!aktif(pegang)) {
+          // the next transaction in line: the longest-waiting one at a counter without an edge of its own
+          const antre = list
+            .filter((c) => c.mulai && (c.id === pegang || !edgeOnline(c.id)))
+            .sort((a, b) => new Date(a.mulai!).getTime() - new Date(b.mulai!).getTime());
+          tujuan = antre[0]?.id ?? (milik && list.some((c) => c.id === milik) && (milik === pegang || !edgeOnline(milik)) ? milik : pegang);
+        }
+        if (tujuan !== pegang) {
+          if (pegang) leaveAgent(pegang, ws);
+          pegang = tujuan && joinAgent(tujuan, ws) ? tujuan : null;
+        }
+        const c = list.find((x) => x.id === pegang);
+        const kabar = JSON.stringify({
+          type: 'edge_assign',
+          account: { nama: akun },
+          counter: c ? { id: c.id, nama: c.nama, branch: c.branch } : null,
+          reason: c ? null : 'Menunggu transaksi CS di cabang ini — perangkat dipakai bergantian per transaksi.',
+          frameBiner: true,
+        });
+        if (kabar !== dikabari) {
+          dikabari = kabar;
+          ws.send(kabar);
+          if (c) app.log.info(`agent online: ${c.nama} (akun CS ${akun}, bergantian)`);
+        }
+      } finally {
+        sibuk = false;
+      }
+    };
+    await putar();
+    // a few seconds after a transaction ends, the next CS in line gets the devices
+    const t = setInterval(() => void putar().catch(() => {}), Number(process.env.EDGE_CS_PUTAR_MS) || 3_000);
+    ws.on('close', () => clearInterval(t));
+  }
 
   /**
    * Edge signed in with a Head Store account: one edge for the whole branch. It joins its chosen counter (taking it

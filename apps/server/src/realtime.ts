@@ -246,8 +246,8 @@ export function broadcast(counterId: string, msg: unknown, only?: Kind) {
 }
 
 /**
- * Edge sockets signed in with a Head Store account: one socket serves every counter of the branch (joined into
- * each room), so CS at any counter use it.
+ * Edge sockets signed in with a staff account: a Head Store edge serves every counter of the branch (joined into
+ * each room), so CS at any counter use it; a CS edge serves one counter at a time and moves between them.
  */
 const sharedAgents = new WeakSet<WebSocket>();
 export function markSharedAgent(ws: WebSocket) {
@@ -815,6 +815,13 @@ export function joinAgent(counterId: string, ws: WebSocket, shared = false): boo
     if (sharedAgents.has(ws)) send(ws, { type: 'active', on: sharedActive(ws) });
   };
   return true;
+}
+
+/** A shared edge leaves one counter (it keeps serving the others); nothing when it does not serve that counter. */
+export const servesCounter = (counterId: string, ws: WebSocket) => room(counterId).agent === ws;
+export function leaveAgent(counterId: string, ws: WebSocket) {
+  const r = room(counterId);
+  if (r.agent === ws && r.agentDetach) r.agentDetach();
 }
 
 const camsOnline = (r: Room) =>
