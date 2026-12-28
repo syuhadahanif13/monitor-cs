@@ -19,6 +19,15 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 
 | Fitur | Ringkas | Bagian |
 |---|---|---|
+| Edge akun CS bergantian | Edge yang login dengan akun CS dipakai semua CS cabang, satu transaksi bergantian: tetap di counter yang transaksinya berjalan, pindah ke transaksi yang paling lama menunggu begitu selesai, kembali ke counter tablet akun bila tidak ada transaksi. Hanya di server, edge tidak perlu diperbarui | [8](#edge-linux-orange-pi--mini-pc--laptop) |
+| Harga per store oleh CS / Head Store | Menu **Harga** (`/harga`): CS, Head Store, dan admin cabang mengubah harga Jual (Harga per Karat, Harga Kami Beli LM) dan harga jual LM untuk Beli khusus store-nya, 0,5×–2× harga pusat, berlaku sampai harga pusat produk itu berubah; tercatat di audit. Migrasi `0034_harga_manual.sql` | [7](#7-aturan-bisnis-berat-kadar-karat-harga) |
+| Skip timbangan air | CS bisa melewati timbangan air yang wajib (⏭ *Skip* + alasan); item selesai dengan hasil XRF, tablet menampilkan *Dilewati*, bisa dibatalkan selama fase masih terbuka. Migrasi `0035_air_lewat.sql` | [5.4b](#54b-timbangan-air-alfa-mirage--matsuhaku-tws-153) |
+| Hasil XRF per titik langsung di tablet | Kadar Au tiap titik tampil di tablet pelanggan begitu CS menautkannya (bersamaan dengan konsol), rata-rata begitu semua titik masuk | [5.5a](#55a-alat-xrf-truex-lanscientific--tablet-edge--xrf_device_readings) |
+| Layar alat XRF live | Sumber kamera `adb:layar` (edge Linux 1.7.9): layar alat TrueX tampil live di konsol, tablet, dan `/edge` lewat sambungan ADB yang sama dengan pengambilan hasil XRF | [5.5a](#55a-alat-xrf-truex-lanscientific--tablet-edge--xrf_device_readings) |
+| Lampiran di dokumen gabungan | `/berkas/<slug>` menambah halaman *Lampiran* (foto identitas, foto uang tunai) khusus petugas yang masuk dan berhak; link pelanggan tetap tanpa lampiran | [5.9](#59-dokumen-dan-arsip) |
+| Foto uang tunai di Riwayat | Kolom Total di Riwayat menampilkan thumbnail foto uang tunai (Beli tunai, tunai + transfer, split, Jual tunai) | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
+| E-meterai mulai Rp5 juta | Di bawah Rp5.000.000 surat kepemilikan tidak dibubuhi e-meterai dan Jual tidak dipotong biaya materai | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
+| Beli LM tanpa batas tunai | Tunai berapa pun untuk Beli (juga bagian tunai di split / tunai + transfer); batas tunai Rp10 juta tetap untuk Jual | [6a](#6a-alur-beli-emas) |
 | Update jarak jauh edge Linux (OTA) | Server mengirim perintah update (versi target, alamat paket, SHA-256) ke edge Linux lewat koneksinya sendiri saat loket idle; edge mengecek lagi, pemasang root mengunduh hanya dari rilis edge, mencocokkan checksum, memasang, dan kembali ke versi lama sendiri bila versi baru tidak jalan atau tidak tersambung dalam 150 detik (juga setelah listrik mati di tengah update). Hasil tercatat di `edge_updates`, tampil di panel `/edge`, dan dibaca watcher DevOps lewat `/api/ops/edge-versions`. `EDGE_OTA` bawaan mati. Butuh edge Linux 1.7.8 yang dipasang manual sekali | [Update jarak jauh](#update-jarak-jauh-edge-linux-ota) |
 | Index trigram pencarian | Migrasi `0032_pg_trgm.sql` memasang `pg_trgm` dan 5 index GIN untuk pencarian `ILIKE '%kata%'` (nomor dan nama pelanggan transaksi, kode dan nama barang, keterangan mutasi bank). Di staging dan produksi index ini sudah dipasang DevOps pada 27 Des 2026, jadi migrasinya tidak mengubah apa pun di sana; database baru atau hasil restore ikut mendapatnya | [14](#14-database) |
 | Frame kamera hemat server | Gambar kamera hanya ke proses yang memegang layar counter itu (channel Redis per counter, binary), tidak disiarkan bila tidak ada yang menonton, paling banyak 5 gambar/detik per kamera dan lebar 1280 px; foto bukti dan AI memakai snapshot di Redis; `/metrics` untuk DevOps dan skrip uji beban. Butuh edge Linux 1.7.7 untuk upload binary | [16.1](#161-frame-kamera-di-antara-proses-server-redis) |
@@ -465,6 +474,16 @@ mengirimkannya ke konsol. Di kartu *Timbangan air*, CS melihat angka itu (● ST
 Hasil tersimpan dengan sumber `kamera` beserta foto bukti dari kamera. Bila angka di layar alat tidak ditemukan
 otomatis, atur area layarnya di kartu yang sama (*Atur area layar timbangan air*; disimpan di `counters.air_roi`).
 CS tetap memeriksa angka sebelum mencatat — titik desimal pada layar tertentu bisa terbaca keliru.
+
+**Melewati timbangan air (skip).** Bila timbangan air wajib (Koin, Logam mulia, dan Perhiasan setelah disetujui
+dibongkar) tetapi tidak bisa dilakukan (alat rusak, dsb.), CS menekan **⏭ Skip** di samping *Mulai uji timbangan air*
+dan memilih atau mengetik alasan (`POST /api/items/:id/air-lewat {phase, alasan}`). Syaratnya: sudah ada titik XRF
+dan belum ada hasil timbangan air di fase itu. Item lalu dihitung selesai dengan **kadar dari XRF** (`itemSelesai`
+dan pemeriksaan pindah tahap menerima skip; XRF 2 perhiasan tetap wajib). Skip disimpan per fase di
+`items.awal_air_lewat` / `val_air_lewat` (migrasi 0035), tercatat di audit (`item.air_lewat`) dan di linimasa
+pelanggan; konsol dan tablet menampilkan tahap *Timbangan air* sebagai **Dilewati** beserta alasannya. **Batalkan
+skip** (`{phase, batal: true}`, audit `item.air_lewat_batal`) bisa selama fase masih terbuka, dan hasil timbangan air
+yang disimpan sesudahnya menggantikan skip.
 ### 5.5 Uji kadar XRF (PEDX → PDF → server)
 
 1. Petugas menembak XRF di beberapa titik (standar: **3 titik** untuk cek awal, **2 titik** untuk
@@ -539,6 +558,16 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
    (pesan WebSocket `xrf_lock`). Pembacaan yang ditarik edge mana pun di cabang masuk ke counter yang sedang
    menguji, termasuk sampai 2 menit setelah *Selesai*. Alat bebas lagi saat CS menekan *Selesai*, transaksinya
    berakhir, atau 5 menit tanpa bacaan.
+6. **Hasil per titik langsung di tablet.** Begitu CS menautkan pembacaan, kadar Au titik itu tampil di tablet
+   pelanggan bersamaan dengan konsol (tanpa jeda animasi), dan rata-ratanya begitu semua titik tahap itu masuk,
+   walau CS belum menetapkan hasil akhir. Setelah ditetapkan, tablet menampilkan hasil akhir seperti biasa.
+7. **Layar alat live (edge Linux 1.7.9+).** Pilih sumber kamera **Layar alat XRF (lewat ADB)** (`adb:layar`) untuk
+   kamera *XRF* di Pengaturan aplikasi edge atau panel `/edge`. Edge memasang server scrcpy 5.2 (Apache-2.0,
+   dibundel di paket .deb sebagai `vendor/scrcpy-server`, SHA-256 dipatok) ke alat lewat sambungan ADB yang sama
+   dengan pengambilan hasil (USB atau Wi-Fi), menjalankannya tanpa kontrol, dan mengirim gambarnya lewat jalur kamera
+   biasa ke konsol, tablet, dan `/edge`. Encoder alat tidak mengirim apa pun saat layar diam, jadi layar diam diambil
+   dengan `screencap` di awal sesi dan tiap 5 detik selama aliran sepi. Sesi tersambung ulang sendiri dan tidak
+   meninggalkan proses atau forward di alat.
 
 ### 5.6 Persetujuan, validasi, BAST
 
@@ -598,6 +627,9 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
 
    Status langsung → `lunas` (selesai) dan **WhatsApp** otomatis terkirim ke pelanggan (bila gateway aktif) dengan
    nota, laporan, dan keterangan dana sudah ditransfer / dibayar tunai. Server mencatat **siapa yang membayar** (`transactions.paid_by`, `paid_by_nama`).
+   Di **Riwayat**, kolom Total menampilkan thumbnail **foto uang tunai** di bawah nominal (klik membuka foto, judulnya
+   menyebut jumlah tunai): Beli tunai, bagian tunai dari tunai + transfer, setiap pembayaran tunai di split, dan foto
+   serah terima uang Jual tunai (`buktiTunai` di `GET /api/transactions`).
    Halaman Finance menampilkan kolom *Dibayar oleh*, **rekap per petugas finance** (jumlah transaksi, total,
    hari ini, terakhir), dan filter per petugas. Pembayaran yang salah (transfer gagal, salah bukti) bisa
    **dibatalkan** finance dengan alasan; status kembali ke *menunggu pembayaran*, pencatat pembayaran
@@ -731,6 +763,13 @@ surat kepemilikan, surat persetujuan/pembelian, dan di API CRM (`address`).
    Surat kepemilikan mencatat **No. HP** dan **umur** pelanggan (dari tanggal lahir saat menandatangani).
    **Halaman nota memuat semua dokumen transaksi** (laporan XRF per item dan surat-surat), jadi satu link nota cukup
    untuk membuka semuanya.
+   **Dokumen gabungan** `/berkas/<slug>` (data dari `GET /api/public/berkas/:slug`) menampilkan semua dokumen dalam
+   satu halaman (per halaman atau berdampingan) dan mencetaknya sekaligus. Untuk **petugas yang masuk dan berhak atas
+   transaksi itu** (staf cabangnya, finance dalam cakupannya, admin pusat) halaman ini menambah **Lampiran**: foto
+   identitas pelanggan (dan pemilik rekening 2 bila ada) serta foto uang tunai beserta jumlahnya bila dibayar tunai,
+   tercetak sebagai halaman sendiri. Lampiran diambil dari `GET /api/tx/:id/lampiran`; foto identitas dibuka lewat
+   tautan 2 menit dari `/api/tx/:id/ktp` (tercatat di audit). Pelanggan yang membuka link yang sama tidak melihat
+   lampiran, dan `/api/public/berkas` tidak memuatnya.
 2. Laporan XRF memuat kadar rata-rata, golongan karat, hasil per titik per unsur, metode,
    foto emas, foto timbangan saat berat ditetapkan, dan tautan PDF asli mesin XRF.
 3. Status *lunas*: jual — setelah dana dibayarkan (transfer/tunai); beli LM — setelah pembeli menandatangani serah terima.
@@ -952,6 +991,8 @@ KTP + Dukcapil. Tahapnya sendiri (6 tahap):
   (indeks unik `beli_items(lower(jenis), serial) WHERE aktif`). Transaksi batal melepas nomor serinya. Nomor seri dan
   daftar keping terkunci setelah tahap Persetujuan.
 - Jenis bisa diganti dari/ke *beli* hanya di tahap sambutan sebelum ada item.
+- **Tunai tanpa batas** untuk Beli: CS bisa memilih *Tunai* berapa pun totalnya, dan bagian tunai di split atau
+  tunai + transfer tidak dibatasi. Batas tunai Rp10.000.000 hanya berlaku untuk Jual (Raja Emas membayar penjual).
 - Pembeli sudah tanda tangan tetapi tidak jadi membayar: **Pembeli tidak jadi** di kartu Pembayaran.
 
 ## 6b. Alur Cek Emas
@@ -1007,6 +1048,16 @@ salinan itu bila API sementara tidak terjangkau. Admin memilih **wilayah harga**
 mencatat wilayah serta waktu daftar harga yang dipakai. Server tidak bisa pindah ke tahap Persetujuan
 atau Tinjau bila ada item tanpa harga.
 
+**Harga per store oleh CS / Head Store.** CS, Head Store, dan admin cabang mengubah harga store-nya sendiri di menu
+**Harga** (`/harga`, juga lewat tautan dari *Daftar harga hari ini* di konsol): harga Jual (*Harga per Karat* dan
+*Harga Kami Beli* LM) dan harga jual LM untuk Beli (`PUT /api/branch/harga-manual {tabel, produk, harga}`;
+`harga: null` = kembali ke harga pusat). Harga harus di antara 0,5× dan 2× harga pusat. Harga manual disimpan di
+`harga_manual` (migrasi 0034) bersama harga pusat saat diubah, dan **hanya berlaku selama harga pusat produk itu belum
+berubah**: begitu sinkronisasi membawa harga pusat baru, barisnya dihapus (audit `harga.manual.berakhir`) dan harga
+pusat dipakai lagi. Transaksi baru membekukan harga store seperti biasa, dan audit `tx.create` mencatat produk yang
+berharga manual. Setiap perubahan tercatat di `audit_log` (`harga.manual`, `harga.manual.reset`: siapa, peran, dari,
+ke, harga pusat). K24\* manual ikut mengubah `harga_murni` cabang. Finance, checker, dan admin pusat tidak berubah.
+
 WAF Cloudflare zona itu memblokir User-Agent curl dan pola `Mozilla/5.0 (compatible; …)`; server
 memakai `RajaEmas-CSMonitor/1.0`. Bila diblokir (log `[harga] gagal … HTTP 403`), tambahkan pengecualian
 host di Cloudflare → Security → WAF. `HARGA_API_URL` kosong = mode lama: admin mengisi harga emas
@@ -1044,10 +1095,20 @@ penting — harus tajam, tidak silau), **XRF** ke mesin/jendela sampel (`stream2
 
 **Masuk dengan akun (cara utama, edge 1.3+).** Di aplikasi Raja Emas Edge → **Pengaturan → Masuk dengan
 akun petugas**: alamat server, username, PIN — akun yang sama dengan aplikasi **Raja Emas CS** dan **tablet
-pelanggan**. Edge lalu otomatis bekerja di **counter tablet pelanggan milik akun itu**. Saat tablet akun
-dipindah (pindai QR / login di tablet), edge ikut pindah dalam ±3 detik tanpa diatur ulang. Selama akun belum
-memasang tablet, edge menunggu (chip *Menunggu: akun belum memasang tablet pelanggan*). **Keluar dari akun**
-menghentikan edge. Cara lama (link / token per counter) tetap bisa dipakai.
+pelanggan**. **Keluar dari akun** menghentikan edge. Cara lama (link / token per counter) tetap bisa dipakai.
+
+**Masuk dengan akun CS: dipakai bergantian.** Kamera, timbangan, timbangan air, dan alat XRF edge itu dipakai
+**semua CS cabang, satu transaksi bergantian** (diatur server, edge tidak perlu diperbarui):
+- Edge tetap di counter yang transaksinya sedang berjalan dan tidak direbut selama transaksi itu aktif, walau CS lain
+  memulai transaksi.
+- Begitu transaksi itu selesai atau batal, edge pindah ke counter dengan transaksi aktif yang **paling lama
+  menunggu** (dicek tiap 3 detik, `EDGE_CS_PUTAR_MS`).
+- Bila tidak ada transaksi berjalan, edge kembali ke **counter tablet pelanggan milik akun itu**; akun tanpa tablet
+  menunggu transaksi berikutnya di cabang.
+- Counter yang punya edge sendiri (token counter) atau edge Head Store tidak diambil; bila edge counter itu kembali
+  tersambung, edge akun CS melepas counter itu.
+- CS yang sedang menunggu giliran melihat perangkatnya offline sampai gilirannya. Area layar timbangan dan timbangan
+  air disimpan per counter, jadi setelah pindah edge memakai area counter tujuan (atau mencarinya otomatis).
 
 **Masuk dengan akun Head Store.** Edge yang login dengan akun Head Store **tidak mengikuti tablet**, tetapi terpasang
 di satu counter dan dipakai semua CS yang bertugas di counter itu. Bila cabang punya satu counter, edge langsung
@@ -1396,6 +1457,7 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | POST | `/api/items/:id/photo` | `{phase}` foto dari kamera baki, atau `{phase, image}` dari kamera perangkat/unggah |
 | POST | `/api/items/:id/xrf-pdf` | `{phase, fileName, pdf(base64)}` upload & baca PDF PEDX |
 | POST | `/api/xrf/:mid/exclude` | `{alasan}` batalkan satu titik XRF |
+| POST | `/api/items/:id/air-lewat` | Lewati timbangan air yang wajib: `{phase, alasan}`; `{phase, batal: true}` batalkan skip (selama fase masih terbuka) |
 | POST | `/api/items/:id/air` | Timbangan air: `{phase, from:'device'}` (hasil alat terakhir) atau `{phase, from:'manual', beratUdara?, beratAir?, densitas?, kadar?}`; `{phase, hapus: id}` batalkan satu hasil |
 | GET | `/api/admin/latih-air` | Admin pusat: foto latih timbangan air `?status=belum\|cs\|benar\|buang&before=id`; `.tar` di `/api/admin/latih-air.tar` |
 | POST | `/api/admin/latih-air/:id` | Admin pusat: `{status:'benar', label:{layar, besar, persen, stabil}}` atau `{status:'buang'}` |
@@ -1406,6 +1468,7 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | POST | `/api/counters/:cid/ktp-verify` | `{ktpRef, nik, nama, tglLahir}` → verifikasi Dukcapil (pelanggan terverifikasi tidak dipanggil ulang) |
 | GET | `/api/customers/:nik` | Data pelanggan terdaftar (untuk isi otomatis & lewati verifikasi) |
 | GET | `/api/tx/:id/ktp` | Foto KTP (privat); `?ke=2` foto KTP pemilik rekening 2 (split atas nama orang lain) |
+| GET | `/api/tx/:id/lampiran` | Lampiran dokumen gabungan untuk petugas yang berhak: `{ktp, ktp2, idJenis, tunai: [{url, jumlah}]}` (foto identitas dibuka lewat `/api/tx/:id/ktp`) |
 | POST | `/api/tx/:id/paid` | Jual (setelah validasi Head Store): `{bukti}` (wajib untuk transfer, opsional untuk tunai) → selesai + WhatsApp. Beli: `{metode, bukti?, diterima?}` → tahap Serah terima; mencatat pembayar |
 | POST | `/api/tx/:id/whatsapp` | Kirim nota & laporan lewat gateway WhatsApp |
 
@@ -1414,6 +1477,7 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | Metode | Path | Keterangan |
 |---|---|---|
 | PUT | `/api/branch/harga` | `{hargaMurni}` harga emas murni per gram |
+| PUT | `/api/branch/harga-manual` | CS / Head Store / admin cabang: `{tabel: karat\|lm\|jual, produk, harga}` harga store-nya (0,5×–2× harga pusat, berlaku sampai harga pusat berubah); `harga: null` kembali ke harga pusat; tercatat di audit |
 | GET | `/api/admin/overview` | Ringkasan hari ini, counter (+ token edge), petugas |
 | POST | `/api/admin/counters` | `{nama}` tambah counter |
 | POST | `/api/admin/staff` | `{nama, username, pin, role}` tambah petugas (`cs`, `admin`, `checker`; `finance` hanya admin pusat) |
@@ -1692,6 +1756,9 @@ Migrasi sesudah baseline:
 | `0010_grup_finance_pegang.sql` | Grup finance A (EMA)–I + `finance_grup.jam`, cabangnya (dari kode); `transactions.fin_pegang_by/_nama/_at` |
 | `0011_revisi_transaksi.sql` | `transactions.revisi_ke/_dari/_alasan/_oleh/_at/_n/_ubah` |
 | `0012_chat.sql` | `chat_pesan` (ruang per transaksi / per cabang), `chat_baca` (terakhir dibaca per petugas) |
+| … | daftar lengkap di `apps/server/sql/migrations/` |
+| `0034_harga_manual.sql` | `harga_manual` (harga store yang diubah CS / Head Store, bersama harga pusat saat diubah) |
+| `0035_air_lewat.sql` | `items.awal_air_lewat`, `items.val_air_lewat` (timbangan air dilewati: alasan, oleh, waktu) |
 
 Status transaksi jual: `aktif` → `menunggu_validasi` (Head Store) → `menunggu_pembayaran` → `lunas`, atau `batal`.
 Revisi mengembalikan `menunggu_pembayaran` ke `menunggu_validasi` selama belum dibayar.
