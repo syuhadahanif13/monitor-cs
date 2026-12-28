@@ -1610,11 +1610,15 @@ function ActiveTx({
       )}
     </div>
   );
+  const acuan = measuring && item && p && (
+    <AcuanPicker cek={cek} item={item} phase={phase} run={run} locked={!(phase === 'awal' ? tx.step === 'welcome' || tx.step === 'cek' : tx.step === 'validasi')} />
+  );
   const periksa = measuring && item && p && (
     <TahapPeriksa
       tx={tx}
       item={item}
       phase={phase}
+      pilihXrf2={acuan}
       pilihXrf1={
         <AcuanPicker
           cek={cek}
@@ -1666,9 +1670,6 @@ function ActiveTx({
         ) : undefined
       }
     />
-  );
-  const acuan = measuring && item && p && (
-    <AcuanPicker cek={cek} item={item} phase={phase} run={run} locked={!(phase === 'awal' ? tx.step === 'welcome' || tx.step === 'cek' : tx.step === 'validasi')} />
   );
 
   if (awal && fokus && item && p)
@@ -2020,6 +2021,7 @@ function TahapPeriksa({
   lmInfo,
   kaki,
   pilihXrf1,
+  pilihXrf2,
 }: {
   tx: Transaction;
   item: Item;
@@ -2028,6 +2030,8 @@ function TahapPeriksa({
   kaki?: ReactNode;
   /** jewellery: which XRF 1 measurement the customer sees in the provisional offer, until they answer */
   pilihXrf1?: ReactNode;
+  /** jewellery: which measurement sets the kadar, offered right after XRF 2 */
+  pilihXrf2?: ReactNode;
   /** the XRF test of this item is running: its stage is not done yet, however many points are in */
   xrfJalan: boolean;
   onItem: (id: string) => void;
@@ -2084,7 +2088,7 @@ function TahapPeriksa({
       ) : done.xrf ? (
         <p>
           <span className="pill live">● Menunggu</span> Tablet pelanggan menanyakan persetujuan bongkar perhiasan ini. Bila pelanggan tidak bersedia,
-          transaksi otomatis tercatat tidak jadi.
+          {tx.items.length > 1 ? ` item ${item.no} keluar dari transaksi dan dikembalikan ke pelanggan; item lain tetap dilanjutkan.` : ' transaksi otomatis tercatat tidak jadi.'}
         </p>
       ) : (
         <p className="muted">
@@ -2104,6 +2108,9 @@ function TahapPeriksa({
         </div>
         {/* XRF 1 done, the customer has not answered yet: CS chooses the XRF 1 result shown on the tablet */}
         {bongkar && done.xrf && !p.bongkar && (tahap === 'xrf' || tahap === 'bongkar') && pilihXrf1}
+        {/* XRF 2 done, no water scale yet: CS may already choose the kadar (the XRF 2 average counts by default). The
+            stage moves on to the water scale by itself, so the card stays there until that one is saved or skipped. */}
+        {bongkar && done.xrf2 && !done.air && (tahap === 'xrf2' || tahap === 'air') && pilihXrf2}
       </div>
       <div className="card cs-tahap">
         <header>

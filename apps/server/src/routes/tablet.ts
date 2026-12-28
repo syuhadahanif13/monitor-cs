@@ -340,7 +340,8 @@ export async function tabletRoutes(app: FastifyInstance) {
   });
 
   // Jewellery after XRF 1: the customer answers on the tablet whether the piece may be taken apart (XRF 2 and the
-  // water scale follow). "Tidak" ends the transaction: tidak jadi, reason ALASAN_TOLAK_BONGKAR.
+  // water scale follow). Asked again for every jewellery item. "Tidak" on one item while others remain gives only that
+  // item back (it leaves the transaction); "Tidak" on the last item ends the transaction: tidak jadi, ALASAN_TOLAK_BONGKAR.
   app.post('/api/display/:token/bongkar', async (req) => {
     const { token } = req.params as { token: string };
     const { counter, tx } = await txForDisplay(token);
@@ -362,6 +363,23 @@ export async function tabletRoutes(app: FastifyInstance) {
       ]);
       if (!r.length) throw bad('Persetujuan bongkar barang ini sudah dijawab');
       await audit(tx.id, 'pelanggan', 'item.bongkar', { itemId: it.id, no: it.no, status: 'setuju', kadar1, acuanSebelumnya: it.awal.acuan ?? null });
+    } else if (b.setuju === false && tx.items.length > 1) {
+      // Another item is still in the transaction: only this piece goes back to the customer, the rest continue.
+      // The question is asked again for each jewellery item, so a customer can stop at the second or a later one.
+      const r = await q(
+        `DELETE FROM items WHERE id = $1 AND awal_bongkar IS NULL AND (SELECT count(*) FROM items WHERE tx_id = $2) > 1
+         RETURNING no, jenis, nama, awal_berat`,
+        [it.id, tx.id],
+      );
+      if (!r.length) throw bad('Persetujuan bongkar barang ini sudah dijawab');
+      const k1 = kadarAcuan(it.awal);
+      await audit(tx.id, 'pelanggan', 'item.bongkar', {
+        itemId: it.id,
+        no: it.no,
+        status: 'tolak',
+        dikembalikan: true,
+        barang: { jenis: it.jenis, nama: it.nama ?? null, berat: it.awal.berat, kadar1: k1 ?? null },
+      });
     } else if (b.setuju === false) {
       await q(`UPDATE items SET awal_bongkar = $1 WHERE id = $2 AND awal_bongkar IS NULL`, [JSON.stringify({ status: 'tolak', at }), it.id]);
       const alasan = { kode: ALASAN_TOLAK_BONGKAR.kode, alasan: ALASAN_TOLAK_BONGKAR.label, catatan: `Barang ${it.no}${it.nama ? ` (${it.nama})` : ''}` };

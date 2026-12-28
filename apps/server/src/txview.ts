@@ -304,6 +304,10 @@ function buildTimeline(logs: any[], items: Item[], jenis: Transaction['jenis']):
       case 'item.add':
         push('info', `Item ${d.no} dicatat`);
         break;
+      case 'item.bongkar':
+        if (d.status === 'setuju') push('pelanggan', `Anda menyetujui item ${d.no} dibongkar untuk uji tahap 2`);
+        else if (d.dikembalikan) push('pelanggan', `Anda tidak bersedia item ${d.no} dibongkar — item ${d.no} dikembalikan kepada Anda, pemeriksaan item lain dilanjutkan`);
+        break;
       case 'item.part':
         push('info', d.hapus ? `Sub item ${d.label} dihapus` : `Sub item ${d.label} ${d.nama}${d.berat != null ? ` · ${gram(Number(d.berat))}` : ''} (bagian dari item ${String(d.label).split('.')[0]})`);
         break;

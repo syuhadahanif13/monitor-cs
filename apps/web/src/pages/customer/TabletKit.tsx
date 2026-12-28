@@ -362,6 +362,8 @@ function TanyaBongkar({ tx, item, siap, onJawab }: { tx: Transaction; item: Item
   const [tanyaTolak, setTanyaTolak] = useState(false);
   const p = item.awal;
   const b = p.bongkar;
+  // other items stay in the transaction: refusing gives back only this one
+  const lain = tx.items.length - 1;
   if (b?.status === 'setuju') return <div className="tb-bongkar"><p><b>✓ Anda menyetujui perhiasan ini dibongkar.</b> Petugas melanjutkan uji XRF tahap 2 dan timbangan air.</p></div>;
   if (!siap) return <div className="tb-bongkar"><p>Setelah uji XRF tahap 1 selesai, kami tampilkan penawaran harga sementara dan meminta persetujuan Anda untuk membongkar perhiasan ini.</p></div>;
   // XRF stage 1: a provisional offer from the photo, the weight and the kadar CS settled on (never each point's reading)
@@ -404,10 +406,16 @@ function TanyaBongkar({ tx, item, siap, onJawab }: { tx: Transaction; item: Item
       </p>
       {tanyaTolak ? (
         <>
-          <p className="tb-bongkar-peringatan">Tanpa dibongkar, pemeriksaan tidak dapat dilanjutkan dan transaksi ini dibatalkan (tidak jadi). Yakin tidak bersedia?</p>
+          <p className="tb-bongkar-peringatan">
+            {lain
+              ? `Tanpa dibongkar, barang ${item.no} tidak dapat diperiksa lebih lanjut dan dikembalikan kepada Anda. Pemeriksaan ${lain} barang lainnya tetap dilanjutkan. Yakin tidak bersedia?`
+              : 'Tanpa dibongkar, pemeriksaan tidak dapat dilanjutkan dan transaksi ini dibatalkan (tidak jadi). Yakin tidak bersedia?'}
+          </p>
           <div className="tb-bongkar-tombol">
             <button type="button" className="btn ghost" onClick={() => setTanyaTolak(false)}>Kembali</button>
-            <button type="button" className="btn danger" onClick={() => onJawab?.(item.id, false)}>Ya, batalkan transaksi</button>
+            <button type="button" className="btn danger" onClick={() => onJawab?.(item.id, false)}>
+              {lain ? `Ya, kembalikan barang ${item.no}` : 'Ya, batalkan transaksi'}
+            </button>
           </div>
         </>
       ) : (

@@ -1,5 +1,6 @@
 // Jewellery, first check: XRF 1 → the customer agrees on the tablet to take the piece apart → XRF 2 → water scale.
-// A customer who refuses ends the transaction (tidak jadi). Database tests need TEST_DATABASE_URL (see cek.test.ts).
+// Asked for every jewellery item: refusing while other items remain gives that item back; refusing the last one ends
+// the transaction (tidak jadi). Database tests need TEST_DATABASE_URL (see cek.test.ts).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
@@ -104,7 +105,20 @@ test('bongkar perhiasan: persetujuan di tablet, XRF 2, timbangan air, tolak = ti
      VALUES ($1, $2, 'awal', 75.4, '{}', now(), $3, ('awal' = 'awal' AND EXISTS (SELECT 1 FROM items WHERE id = $2 AND awal_bongkar->>'status' = 'setuju')))`,
     [counter.id, a.item, `uji:${randomUUID()}`],
   );
+  // CS may choose right after XRF 2; the first water-scale reading asks again, a later one keeps the choice
+  const acuanKini = async () => (await call(cs, `/api/tx/${a.tx}`)).body.items[0].awal.acuan;
+  const titikXrf2 = (await call(cs, `/api/tx/${a.tx}`)).body.items[0].awal.xrf[5].id as string;
+  const pilihXrf2 = { phase: 'awal', sumber: 'xrf', id: titikXrf2 };
+  assert.equal((await call(cs, `/api/items/${a.item}/acuan`, pilihXrf2)).status, 200);
+  assert.deepEqual(await acuanKini(), { sumber: 'xrf', id: titikXrf2 });
+  // water scale skipped: the choice made after XRF 2 stands
+  assert.equal((await call(cs, `/api/items/${a.item}/air-lewat`, { phase: 'awal', alasan: 'Alat rusak' })).status, 200);
+  assert.deepEqual(await acuanKini(), { sumber: 'xrf', id: titikXrf2 });
   assert.equal((await air(a.item)).status, 200);
+  assert.equal(await acuanKini(), null, 'kadar dipilih lagi setelah hasil timbangan air pertama');
+  assert.equal((await call(cs, `/api/items/${a.item}/acuan`, pilihXrf2)).status, 200);
+  assert.equal((await air(a.item)).status, 200);
+  assert.deepEqual(await acuanKini(), { sumber: 'xrf', id: titikXrf2 });
   const tx = (await call(cs, `/api/tx/${a.tx}`)).body;
   const p = tx.items[0].awal;
   assert.equal(p.bongkar.status, 'setuju');
@@ -122,4 +136,32 @@ test('bongkar perhiasan: persetujuan di tablet, XRF 2, timbangan air, tolak = ti
   const row = await one('SELECT status, batal_kode, batal_oleh, batal_catatan FROM transactions WHERE id = $1', [b.tx]);
   assert.deepEqual({ ...row }, { status: 'batal', batal_kode: 'tolak_bongkar', batal_oleh: 'pelanggan', batal_catatan: 'Barang 1 (Cincin)' });
   assert.equal((await one('SELECT awal_bongkar->>\'status\' AS s FROM items WHERE id = $1', [b.item])).s, 'tolak');
+  // ---- item kedua: persetujuan ditanya lagi; tolak = item itu saja dikembalikan ----
+  const c = await mulai();
+  const item2 = (await one(`INSERT INTO items (tx_id, no, jenis, nama, report_code, awal_berat) VALUES ($1, 2, 'Perhiasan', 'Gelang', $2, 7) RETURNING id`, [c.tx, `K${suffix}c2`])).id as string;
+  for (let i = 0; i < 5; i++) await xrf(c.item, i);
+  assert.equal((await bongkar(c.item, true)).status, 200);
+  assert.equal((await bongkar(item2, true)).status, 400, 'item kedua ditanya sendiri setelah XRF 1-nya lengkap');
+  for (let i = 0; i < 5; i++) await xrf(item2, i);
+  assert.equal((await bongkar(item2, false)).status, 200);
+  {
+    const v = (await call(cs, `/api/tx/${c.tx}`)).body;
+    assert.equal(v.status, 'aktif', 'transaksi tetap berjalan');
+    assert.deepEqual(v.items.map((i: any) => i.no), [1], 'item kedua dikembalikan');
+    assert.equal(v.items[0].awal.bongkar.status, 'setuju');
+    assert.ok(v.timeline.some((e: any) => /item 2 dikembalikan/.test(e.text)), 'tercatat di riwayat');
+    const log = await one(`SELECT data FROM audit_log WHERE tx_id = $1 AND action = 'item.bongkar' AND data->>'status' = 'tolak'`, [c.tx]);
+    assert.equal(log.data.dikembalikan, true);
+    assert.equal(log.data.barang.nama, 'Gelang');
+  }
+
+  // ---- item terakhir yang tersisa ditolak: transaksi tidak jadi ----
+  const d = await mulai();
+  const d2 = (await one(`INSERT INTO items (tx_id, no, jenis, nama, report_code, awal_berat) VALUES ($1, 2, 'Perhiasan', 'Liontin', $2, 3) RETURNING id`, [d.tx, `K${suffix}d2`])).id as string;
+  for (let i = 0; i < 5; i++) await xrf(d.item, i);
+  for (let i = 0; i < 5; i++) await xrf(d2, i);
+  assert.equal((await bongkar(d.item, false)).status, 200);
+  assert.equal((await one('SELECT status FROM transactions WHERE id = $1', [d.tx])).status, 'aktif');
+  assert.equal((await bongkar(d2, false)).status, 200);
+  assert.equal((await one('SELECT status, batal_kode FROM transactions WHERE id = $1', [d.tx])).batal_kode, 'tolak_bongkar');
 });

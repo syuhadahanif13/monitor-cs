@@ -145,9 +145,11 @@ export async function pengukuranRoutes(app: FastifyInstance) {
       ...(foto ? { foto } : {}),
       ...(bongkar ? { setelahBongkar: true } : {}),
     };
+    // Jewellery: a kadar chosen right after XRF 2 was chosen without the water scale; its first reading asks CS again
+    const pilihLagi = bongkar && !list.length;
     // Reading and audit entry in one statement (one round trip to the remote database)
     await q(
-      `WITH u AS (UPDATE items SET ${col}_air = $1, ${col}_air_lewat = NULL WHERE id = $2)
+      `WITH u AS (UPDATE items SET ${col}_air = $1, ${col}_air_lewat = NULL${pilihLagi ? `, ${col}_acuan = NULL` : ''} WHERE id = $2)
        INSERT INTO audit_log (tx_id, actor, action, data) VALUES ($3, $4, 'item.air', $5)`,
       [JSON.stringify([...list, air]), id, it.tx_id, s.nama, JSON.stringify({ itemId: id, phase, no: list.length + 1, densitas: air.densitas, kadar: air.kadar, sumber: air.sumber, alat: air.alat })],
     );

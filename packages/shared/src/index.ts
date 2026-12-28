@@ -375,7 +375,7 @@ export const ALASAN_LEWATI_AIR: readonly string[] = [
   'Pelanggan tidak bersedia',
 ];
 
-/** Customer's answer to taking a jewellery piece apart after the first XRF test. "tolak" ends the transaction. */
+/** Customer's answer to taking a jewellery piece apart after the first XRF test, per item. "tolak" on the last item ends the transaction. */
 export interface Bongkar {
   status: 'setuju' | 'tolak';
   at: string;
@@ -937,8 +937,9 @@ export const wajibAir = (jenis: string | null | undefined) => !!jenis && JENIS_W
 
 /**
  * Jewellery, first check: XRF 1 (XRF_POINTS.awal points) → the customer agrees on the tablet to take the piece apart
- * → XRF 2 on the opened piece (at least XRF_SETELAH_BONGKAR points) → water scale. A customer who refuses ends the
- * transaction (tidak jadi, reason ALASAN_TOLAK_BONGKAR).
+ * → XRF 2 on the opened piece (at least XRF_SETELAH_BONGKAR points) → water scale. Asked for every jewellery item. A
+ * customer who refuses while other items remain gets that item back (it leaves the transaction); refusing the last
+ * item ends the transaction (tidak jadi, reason ALASAN_TOLAK_BONGKAR).
  */
 export const JENIS_BONGKAR: readonly string[] = ['Perhiasan'];
 export const perluBongkar = (jenis: string | null | undefined, phase: Phase) => phase === 'awal' && !!jenis && JENIS_BONGKAR.includes(jenis);

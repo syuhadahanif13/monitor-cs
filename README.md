@@ -56,7 +56,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 | XRF satu alat per cabang | Selama satu counter menguji, counter lain menunggu; hasil alat masuk ke counter yang sedang menguji | [5.5a](#55a-alat-xrf-truex-lanscientific--tablet-edge--xrf_device_readings) |
 | Timbangan edge Head Store bergantian | Counter yang dilayani satu edge Head Store berbagi timbangannya: satu counter menimbang pada satu waktu, dari *Mulai uji timbangan* sampai berat ditetapkan atau dibatalkan; counter lain mendapat *Timbangan sedang dipakai Counter N*. Seperti XRF yang sudah bergantian | [8](#edge-linux-orange-pi--mini-pc--laptop) |
 | Edge akun Head Store | Edge yang login dengan akun Head Store terpasang di satu counter dan melayani semua CS di sana | [8](#edge-linux-orange-pi--mini-pc--laptop) |
-| Bongkar perhiasan | Setelah XRF 1, pelanggan menyetujui pembongkaran di tablet, lalu XRF 2 dan timbangan air; tolak = tidak jadi | [6](#6-alur-kerja-di-counter-8-tahap) |
+| Bongkar perhiasan | Setelah XRF 1, pelanggan menyetujui pembongkaran di tablet, lalu XRF 2 dan timbangan air. Ditanya ulang untuk setiap item perhiasan: tolak di satu item = item itu dikembalikan dan item lain lanjut; tolak di item terakhir = tidak jadi | [6](#6-alur-kerja-di-counter-8-tahap) |
 | Pelanggan lama IONBIT | Pelanggan dari CRM IONBIT dikenali; No. HP dan status ulasan Google terisi | [5.8](#58-identitas-pelanggan-ktp--verifikasi-dukcapil-atau-sim--paspor) |
 | Bukti tunai & ulasan | Foto serah terima uang tunai wajib dan tampil di Finance; ulasan Google ditandai dengan foto bukti | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | E-meterai | Surat Keterangan Kepemilikan dibubuhi e-meterai lewat ezMeterai setelah pelanggan tanda tangan | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
@@ -1051,7 +1051,11 @@ Tahap 6–8 berjalan otomatis; CS tidak bisa melompatinya.
 
 **Bongkar perhiasan.** Pada cek awal perhiasan, setelah XRF pertama tablet menanyakan apakah pelanggan setuju
 perhiasannya dibongkar (`items.awal_bongkar` = `{status: setuju | tolak, at}`). Setuju → XRF kedua (titik ditandai
-`xrf_measurements.setelah_bongkar`) lalu timbangan air. Tolak → transaksi tidak jadi.
+`xrf_measurements.setelah_bongkar`) lalu timbangan air. Persetujuan ditanyakan ulang untuk **setiap** item perhiasan
+(item 2 dan seterusnya ditanya sendiri setelah XRF 1-nya selesai), karena pelanggan bisa saja tidak mau melanjutkan
+pembongkaran di item berikutnya. Tolak saat masih ada item lain → item itu keluar dari transaksi dan dikembalikan ke
+pelanggan (audit `item.bongkar` dengan `dikembalikan: true` dan data barangnya, tercatat di riwayat), pemeriksaan item lain
+dilanjutkan. Tolak di item terakhir yang tersisa → transaksi tidak jadi (`tolak_bongkar`).
 
 Server memeriksa syarat setiap perpindahan tahap; misalnya tidak bisa ke *Persetujuan* jika ada
 item tanpa berat, tanpa hasil XRF/timbangan air, atau pengukuran pilihannya sudah dihapus, dan tidak
@@ -1154,7 +1158,7 @@ Semua rumus ada di `packages/shared/src/index.ts` dan dipakai bersama oleh serve
 | Harga per gram | dari **daftar harga resmi** (tabel *Harga per Karat*, wilayah cabang) untuk kelas itu |
 | Logam mulia | item berjenis *Logam mulia* dengan kadar ≥ 99,5%: CS memilih produk (LM Antam Baru / Lama / Non Sertif), harga per gram dari tabel *Harga Kami Beli*. Tanpa pilihan produk belum ada harga. Kadar < 99,5% → dihargai seperti perhiasan |
 | Nilai item | `berat bersih × harga per gram`, dibulatkan ke rupiah |
-| **Kadar untuk harga** | dipilih CS per item per fase di kartu *Kadar untuk harga*: **rata-rata XRF** (bawaan), **satu titik XRF**, atau **satu hasil timbangan air**. Bila ada hasil timbangan air, item baru selesai (dan konsol pindah item) setelah kadar dipilih. Pilihan terkunci setelah pelanggan menyetujui fase itu; bila pengukuran pilihan dihapus, kembali ke rata-rata XRF. Tablet, surat (`kadar_dari`), nota, label checker, dan API CRM memakai kadar pilihan ini |
+| **Kadar untuk harga** | dipilih CS per item per fase di kartu *Kadar untuk harga*: **rata-rata XRF** (bawaan), **satu titik XRF**, atau **satu hasil timbangan air**. Bila ada hasil timbangan air, item baru selesai (dan konsol pindah item) setelah kadar dipilih. Perhiasan: kartu ini sudah tampil begitu XRF 2 selesai; bila timbangan air dilewati pilihan itu berlaku, dan hasil timbangan air pertama meminta CS memilih lagi. Pilihan terkunci setelah pelanggan menyetujui fase itu; bila pengukuran pilihan dihapus, kembali ke rata-rata XRF. Tablet, surat (`kadar_dari`), nota, label checker, dan API CRM memakai kadar pilihan ini |
 | Fase final | hasil **validasi** jika sudah ada berat dan XRF/timbangan air, selain itu hasil cek awal |
 
 **Sumber harga: `api-harga.rajaemasindonesia.co.id`** (sheet harga pusat). Server mengambilnya tiap
