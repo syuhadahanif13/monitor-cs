@@ -2,7 +2,7 @@
 // live while CS records the bars, the customer picks how to pay and signs the purchase agreement, waits for
 // CS to confirm the payment, then ticks every bar received and signs the handover.
 import { useState, type ReactNode } from 'react';
-import { METODE_BAYAR_LABEL, gramasi, pernyataanPembelian, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type Transaction } from '@rajaemas/shared';
+import { METODE_BAYAR_LABEL, gramasi, kurangSerial, pernyataanPembelian, pernyataanPemesanan, tanggalPanjang, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type Transaction } from '@rajaemas/shared';
 import { Timeline } from '../../components/customer';
 import TidakJadi from '../../components/TidakJadi';
 import { Baris, Centang } from './TabletKit';
@@ -53,7 +53,7 @@ export function BeliProduk({ tx }: { tx: Transaction }) {
   const total = totalTx(tx, 'final');
   return (
     <>
-      <h1 className="tb-judul">Rincian pesanan</h1>
+      <h1 className="tb-judul">{tx.po ? 'Rincian pesanan (PO)' : 'Rincian pesanan'}</h1>
       <section className="card tb-tengah">
         <h2 className="tb-judul-baris">
           Pesanan
@@ -67,7 +67,11 @@ export function BeliProduk({ tx }: { tx: Transaction }) {
           <span>Total sementara</span>
           <b>{rupiah(total)}</b>
         </div>
-        <p className="tb-catatan">Petugas mencatat setiap keping beserta nomor serinya. Setelah pesanan lengkap, surat persetujuan pembelian tampil di layar ini.</p>
+        <p className="tb-catatan">
+          {tx.po
+            ? `Pre-order: logam mulia belum tersedia di store${tx.po.estimasi ? ` dan diperkirakan tiba ${tanggalPanjang(tx.po.estimasi)}` : ''}. Anda melunasi sekarang dengan harga hari ini, lalu mengambilnya di store ini; nomor seri dicatat saat diambil. Setelah pesanan lengkap, surat pemesanan tampil di layar ini.`
+            : 'Petugas mencatat setiap keping beserta nomor serinya. Setelah pesanan lengkap, surat persetujuan pembelian tampil di layar ini.'}
+        </p>
       </section>
       <div className="tb-tengah tb-riwayat">
         <Timeline entries={tx.timeline} />
@@ -131,7 +135,7 @@ export function BeliApproval({ tx, post, SignaturePad }: { tx: Transaction; post
   const total = totalTx(tx, 'final');
   return (
     <>
-      <h1 className="tb-judul">Surat persetujuan pembelian</h1>
+      <h1 className="tb-judul">{tx.po ? 'Surat pemesanan logam mulia (PO)' : 'Surat persetujuan pembelian'}</h1>
       <div className="tb-grid sama">
         <section className="card">
           <h2>Pesanan Anda</h2>
@@ -142,12 +146,12 @@ export function BeliApproval({ tx, post, SignaturePad }: { tx: Transaction; post
           </div>
           <p className="tb-catatan">{terbilang(total)} rupiah</p>
           <ol className="tb-daftar">
-            {pernyataanPembelian(metode ?? 'tunai').map((t) => (
+            {(tx.po ? pernyataanPemesanan(metode ?? 'tunai', tx.po.estimasi) : pernyataanPembelian(metode ?? 'tunai')).map((t) => (
               <li key={t}>{t}</li>
             ))}
           </ol>
           <Centang checked={setuju} onChange={setSetuju}>
-            Saya menyetujui pesanan dan harga di atas
+            {tx.po ? 'Saya menyetujui pesanan, harga, dan ketentuan pre-order di atas' : 'Saya menyetujui pesanan dan harga di atas'}
           </Centang>
         </section>
         <section className="card tb-rekening">
@@ -277,7 +281,9 @@ export function BeliReceipt({ tx, post, SignaturePad, rating }: { tx: Transactio
   const [sig, setSig] = useState<string | null>(null);
   const [diterima, setDiterima] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
-  const semua = tx.beli.length > 0 && tx.beli.every((b) => diterima.has(b.id));
+  // PO pickup: the CS is still entering the serial numbers from the packs
+  const menungguSerial = tx.beli.some(kurangSerial);
+  const semua = !menungguSerial && tx.beli.length > 0 && tx.beli.every((b) => diterima.has(b.id));
   const total = totalTx(tx, 'final');
   const rinci = rincianBayar(tx.pembayaran, total);
   const kembali = tx.pembayaran?.diterima && tx.pembayaran.diterima > rinci.tunai && rinci.tunai > 0 ? tx.pembayaran.diterima - rinci.tunai : 0;
@@ -295,7 +301,7 @@ export function BeliReceipt({ tx, post, SignaturePad, rating }: { tx: Transactio
               {tx.beli.map((b) => (
                 <li key={b.id}>
                   <Centang
-                    checked={diterima.has(b.id)}
+                    checked={diterima.has(b.id) && !kurangSerial(b)}
                     onChange={(v) =>
                       setDiterima((s) => {
                         const n = new Set(s);
@@ -306,7 +312,7 @@ export function BeliReceipt({ tx, post, SignaturePad, rating }: { tx: Transactio
                     }
                   >
                     <b>{namaKeping(b)}</b>
-                    <small>{b.serial ? `No. seri ${b.serial}` : 'Tanpa nomor seri'}</small>
+                    <small>{b.serial ? `No. seri ${b.serial}` : kurangSerial(b) ? 'Petugas sedang mencatat nomor seri…' : 'Tanpa nomor seri'}</small>
                   </Centang>
                 </li>
               ))}
@@ -340,7 +346,7 @@ export function BeliReceipt({ tx, post, SignaturePad, rating }: { tx: Transactio
           >
             Selesai
           </button>
-          {!semua && <p className="tb-catatan center">Centang setiap keping yang sudah Anda terima.</p>}
+          {!semua && <p className="tb-catatan center">{menungguSerial ? 'Menunggu petugas mencatat nomor seri setiap keping…' : 'Centang setiap keping yang sudah Anda terima.'}</p>}
         </section>
       </div>
     </>

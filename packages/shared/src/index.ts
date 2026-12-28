@@ -40,6 +40,8 @@ export type Phase = 'awal' | 'validasi';
  * Jual / tukar: aktif → (BAST ditandatangani) menunggu_validasi → (Head Store memvalidasi) menunggu_pembayaran
  *               → (Finance transfer / CS serahkan tunai) lunas. Pelanggan tidak menandatangani tanda terima.
  * Beli Emas:    aktif → menunggu_pembayaran → (CS mencatat pembayaran, Finance memverifikasi uang masuk) dibayar → (TTD serah terima) lunas.
+ * PO beli LM:  sama, tetapi setelah lunas (tunai: validasi Head Store; transfer: + Finance) dibayar di tahap selesai (menunggu barang)
+ *               → (Head Store: barang tiba, CS: Ambil PO di counter) tahap tanda_terima → (nomor seri, TTD serah terima) lunas.
  * Cek Emas:     aktif → (CS menyelesaikan pemeriksaan) dicek. Tanpa harga, nota, tanda tangan, atau pembayaran.
  * Atau: batal (juga bila Head Store menolak).
  */
@@ -485,6 +487,45 @@ export interface BeliItem {
 }
 /** This bar still needs its serial number before the customer can agree. */
 export const kurangSerial = (b: Pick<BeliItem, 'serial' | 'tanpaSerial'>) => !b.serial && !b.tanpaSerial;
+
+/**
+ * PO (pre-order) beli LM: the bars are not in stock at the store. The customer pays in full now (price locked at order
+ * time, no down payment), cannot cancel once paid, and picks the bars up at the same store when the Head Store marks
+ * them arrived; the serial numbers are entered at pickup. A PO is a beli transaction with `po` set.
+ */
+export interface PoInfo {
+  /** estimated arrival (YYYY-MM-DD), filled by CS at order time; the Head Store may change it */
+  estimasi: string | null;
+  /** paid and official: Head Store validated (cash) or Finance verified the money (any transfer) */
+  dipesanAt: string | null;
+  tibaAt: string | null;
+  tibaOleh: string | null;
+  /** pickup started at a counter */
+  ambilAt: string | null;
+  ambilOleh: string | null;
+}
+/** Where a PO stands (PO list, console, tablet). */
+export type PoTahap = 'dipesan' | 'menunggu_barang' | 'tiba' | 'diambil' | 'batal';
+export const PO_TAHAP_LABEL: Record<PoTahap, string> = {
+  dipesan: 'Dipesan · belum lunas',
+  menunggu_barang: 'Lunas · menunggu barang',
+  tiba: 'Barang tiba · siap diambil',
+  diambil: 'Sudah diambil',
+  batal: 'Batal',
+};
+export function poTahap(t: { status: TxStatus; po?: Pick<PoInfo, 'tibaAt'> | null }): PoTahap {
+  if (t.status === 'batal') return 'batal';
+  if (t.status === 'lunas') return 'diambil';
+  if (t.status === 'dibayar') return t.po?.tibaAt ? 'tiba' : 'menunggu_barang';
+  return 'dipesan';
+}
+/** A PO's payment needs Finance only when money came by transfer: cash alone is settled by the Head Store's validation. */
+export const poPerluFinance = (p: { metode?: string; bagian?: { cara: string }[] | null } | null | undefined) =>
+  !p || (p.metode !== 'tunai' && !(p.metode === 'bagi' && !!p.bagian?.length && p.bagian.every((b) => b.cara === 'tunai')));
+/** "28 Desember 2026" from YYYY-MM-DD (estimasi tiba). */
+export const tanggalPanjang = (d: string | null | undefined) =>
+  d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(`${d}T00:00:00`).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : '-';
+
 /** "0,5 g", "20 g", "1,25 g" */
 export const gramasi = (g: number) => `${g.toLocaleString('id-ID', { maximumFractionDigits: 3 })} g`;
 /** Nomor seri: huruf besar, tanpa spasi berlebih. */
@@ -639,6 +680,8 @@ export interface Transaction {
    * now ('headstore' | 'cs'), null once validated again; ubah = what was changed during revisions. Staff only.
    */
   revisi?: Revisi | null;
+  /** Beli: PO (pre-order) — bars ordered and paid now, picked up later; null = an ordinary purchase. */
+  po?: PoInfo | null;
 }
 
 export interface Revisi {
@@ -1177,6 +1220,18 @@ export function pernyataanPembelian(metode: MetodeBayar): string[] {
   ];
 }
 
+/** PO (pre-order): the statements of the Surat Pemesanan Logam Mulia, signed at order time. */
+export function pernyataanPemesanan(metode: MetodeBayar, estimasi: string | null): string[] {
+  const [, kedua, ...lain] = pernyataanPembelian(metode);
+  return [
+    'Saya memesan (pre-order) logam mulia dari Raja Emas sebagaimana tercantum dalam surat ini, dengan jenis, gramasi, jumlah keping, dan harga yang telah saya periksa dan setujui; harga terkunci sejak surat ini ditandatangani.',
+    kedua.replace(/; logam mulia diserahkan setelah pembayaran diterima\.$/, ' dan melunasinya saat pemesanan ini.'),
+    `Logam mulia belum tersedia di store; perkiraan tiba ${tanggalPanjang(estimasi)}. Saya mengambilnya di store yang sama dengan menunjukkan identitas yang sama, setelah Raja Emas mengabari bahwa barang sudah tiba. Nomor seri setiap keping dicatat dan dicocokkan saat serah terima.`,
+    'Pemesanan yang sudah dibayar tidak dapat dibatalkan.',
+    ...lain,
+  ];
+}
+
 /** Age in whole years from a DD-MM-YYYY date of birth, at `at` (default now). */
 export function umur(tglLahir: string | null | undefined, at: Date = new Date()): number | null {
   const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(tglLahir ?? '');
@@ -1287,7 +1342,7 @@ export function waMessage(tx: Transaction, origin: string): string {
  * these names, categories and bodies; a template that is not approved yet is refused by the gateway.
  * The name can be overridden per template with WA_TEMPLATE_<KEY> (e.g. WA_TEMPLATE_DANA_TERKIRIM).
  */
-export type WaKind = 'dana_diproses' | 'dana_terkirim' | 'beli_selesai' | 'hasil_cek' | 'minta_ulasan';
+export type WaKind = 'dana_diproses' | 'dana_terkirim' | 'beli_selesai' | 'hasil_cek' | 'minta_ulasan' | 'po_dibuat' | 'po_tiba';
 export const WA_TEMPLATES: Record<WaKind, { name: string; kategori: 'UTILITY' | 'MARKETING'; kapan: string; body: string; contoh: string[] }> = {
   dana_diproses: {
     name: 're_dana_diproses',
@@ -1320,6 +1375,22 @@ export const WA_TEMPLATES: Record<WaKind, { name: string; kategori: 'UTILITY' | 
     body:
       'Halo {{1}}, pemeriksaan emas Anda {{2}} di {{3}} sudah selesai. Hasil: {{4}}.\n\nHasil lengkap dan laporan uji kadar emas: {{5}}\n\nSimpan pesan ini sebagai bukti pemeriksaan. Terima kasih.',
     contoh: ['Siti Rahayu', 'RE/2026/00063', 'RAJA EMAS - PUSAT', '1 item, berat bersih 5,120 g, kadar emas 75,40% (18K)', 'https://monitor-cs.rajaemas.cloud/hasil/abc123'],
+  },
+  po_dibuat: {
+    name: 're_po_dibuat',
+    kategori: 'UTILITY',
+    kapan: 'PO beli LM: pembayaran pesanan lunas (tunai divalidasi Head Store, transfer diverifikasi Finance)',
+    body:
+      'Halo {{1}}, pesanan logam mulia Anda {{2}} di {{3}} sudah lunas sebesar {{4}} untuk {{5}}. Perkiraan barang tiba: {{6}}.\n\nBukti pemesanan: {{7}}\n\nKami akan mengabari Anda melalui WhatsApp saat barang siap diambil. Terima kasih.',
+    contoh: ['Budi Santoso', 'RE/2026/00071', 'RAJA EMAS - PUSAT', 'Rp 23.520.000', '2 keping logam mulia', '5 Januari 2027', 'https://monitor-cs.rajaemas.cloud/nota/def456'],
+  },
+  po_tiba: {
+    name: 're_po_tiba',
+    kategori: 'UTILITY',
+    kapan: 'PO beli LM: Head Store menandai barang pesanan sudah tiba di store',
+    body:
+      'Halo {{1}}, logam mulia pesanan Anda {{2}} ({{3}}) sudah tiba di {{4}} dan siap diambil.\n\nSilakan datang dengan membawa identitas yang sama saat memesan. Bukti pemesanan: {{5}}\n\nTerima kasih.',
+    contoh: ['Budi Santoso', 'RE/2026/00071', '2 keping logam mulia', 'RAJA EMAS - PUSAT', 'https://monitor-cs.rajaemas.cloud/nota/def456'],
   },
   minta_ulasan: {
     name: 're_minta_ulasan',
@@ -1384,6 +1455,9 @@ export function waPesan(kind: WaKind, tx: Transaction, origin: string): WaPesan 
     const ringkas = `${tx.items.length} item, berat bersih ${gram(totalBersih(tx, 'final'))}${one != null ? `, kadar emas ${persen(one)} (${karat(one)}K)` : ''}`;
     params = [tx.customer.nama, tx.no, tx.branch.nama, ringkas, nota];
   }
+  else if (kind === 'po_dibuat')
+    params = [tx.customer.nama, tx.no, tx.branch.nama, total, `${tx.beli.length} keping logam mulia`, tanggalPanjang(tx.po?.estimasi), tx.notaUrl ? origin + tx.notaUrl : origin];
+  else if (kind === 'po_tiba') params = [tx.customer.nama, tx.no, `${tx.beli.length} keping logam mulia`, tx.branch.nama, tx.notaUrl ? origin + tx.notaUrl : origin];
   else params = [tx.customer.nama, `Raja Emas Indonesia - ${tx.branch.nama.replace(/^RAJA EMAS\s*-\s*/i, '')}`, tx.branch.googleReviewUrl ?? ''];
   const final = kind === 'dana_terkirim' || kind === 'beli_selesai' || kind === 'hasil_cek';
   return {

@@ -37,6 +37,7 @@ const Checker = lazy(() => import('./pages/admin/Checker'));
 const HeadStore = lazy(() => import('./pages/admin/HeadStore'));
 const PenugasanCounter = lazy(() => import('./pages/admin/PenugasanCounter'));
 const Harga = lazy(() => import('./pages/admin/Harga'));
+const Po = lazy(() => import('./pages/admin/Po'));
 const Candidate = lazy(() => import('./pages/admin/Candidate'));
 // Customer (no login: tablet uses the counter token in the URL, documents use signed links)
 const Home = lazy(() => import('./pages/customer/Home'));
@@ -76,6 +77,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/headstore" element={<HeadStore />} />
           <Route path="/headstore/counter" element={<PenugasanCounter />} />
           <Route path="/harga" element={<Harga />} />
+          <Route path="/po" element={<Po />} />
           <Route path="/revisi/:id" element={<Revisi />} />
 
           <Route path="/" element={<Home />} />

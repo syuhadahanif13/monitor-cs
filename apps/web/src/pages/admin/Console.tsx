@@ -64,7 +64,7 @@ import { ELEMENT_NAMES } from '../../components/customer';
 import { CamPanel, FotoBesar, RunClock, ItemTable, Qr, RekeningBadge, ScaleBadge, TopBar, namaCabang, scaleSourceText, useToast } from '../../components/ui';
 import { bukaChat } from '../../components/Chat';
 import { DeviceVideo, ambilBingkai, captureJpeg, captureJpegTunggu, fotoBukti, kecilkanGambar, useVideoDevices } from '../../components/deviceCam';
-import { BeliDone, BeliItems, MetodeBeli } from './Beli';
+import { AmbilPo, BeliDone, BeliItems, MetodeBeli } from './Beli';
 import { TtdCs } from '../../components/TtdCs';
 import { FotoProfil } from '../../components/FotoProfil';
 import TidakJadi from '../../components/TidakJadi';
@@ -97,6 +97,9 @@ interface MyTablet {
 function pageTitle(tx: Transaction | null): string {
   if (!tx) return 'Transaksi baru';
   if (tx.status === 'batal') return 'Transaksi dibatalkan';
+  // PO (pre-order): ordered and paid, the bars come later; picked up at a counter afterwards
+  if (tx.jenis === 'beli' && tx.po && tx.status === 'dibayar') return tx.step === 'tanda_terima' ? 'Pengambilan PO' : 'PO tercatat';
+  if (tx.jenis === 'beli' && tx.po && (tx.step === 'welcome' || tx.step === 'produk')) return 'PO: jenis emas & gramasi';
   if (tx.jenis === 'beli')
     return (
       { welcome: 'Beli Emas', produk: 'Jenis emas, gramasi & nomor seri', persetujuan: 'Persetujuan pesanan', pembayaran: 'Pembayaran', tanda_terima: 'Serah terima', selesai: 'Transaksi selesai' } as Record<string, string>
@@ -310,7 +313,10 @@ export default function Console() {
         ) : !tx && belumDimulai(live.antrianCall) ? (
           <TungguMulai call={live.antrianCall!} />
         ) : !tx ? (
-          <NewTx counterId={counterId!} run={run} live={live} idvEnabled={me.idv} demo={!!me.staff.demo} />
+          <>
+            <AmbilPo counterId={counterId!} run={run} />
+            <NewTx counterId={counterId!} run={run} live={live} idvEnabled={me.idv} demo={!!me.staff.demo} />
+          </>
         ) : tx.status === 'aktif' ? (
           <>
             {!fokusAktif && <FotoPelangganBelum tx={tx} />}
@@ -2243,7 +2249,9 @@ function StepHint({ tx }: { tx: Transaction }) {
   if (tx.jenis === 'beli') {
     const h: Record<string, string> = {
       welcome: 'Pembeli mengisi survei di tablet. Pilih jenis emas dan gramasinya.',
-      produk: 'Tambah jenis emas & gramasi, lalu isi nomor seri tiap keping (bisa di-scan).',
+      produk: tx.po
+        ? 'PO: tambah jenis emas & gramasi dan isi perkiraan tiba. Nomor seri diisi saat barang diambil.'
+        : 'Tambah jenis emas & gramasi, lalu isi nomor seri tiap keping (bisa di-scan).',
       persetujuan: tx.pembayaran?.metode
         ? 'Menunggu pembeli menyetujui pesanan & menandatangani surat pembelian di tablet…'
         : 'Pilih metode pembayaran: Transfer, Tunai, atau Split. Tablet pembeli menampilkannya untuk ditandatangani.',

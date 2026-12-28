@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { DOC_SHORT, laporanPdfUrl, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rincianBayar, nilaiEmasTx, potonganMeterai, rupiah, teksSni, terbilang, totalTx, tahapXrf, itemSelesai, karatAcuan, type Item, type Phase, type PhaseData, jumlahSplit, type Ownership, type Transaction, identitas } from '@rajaemas/shared';
+import { DOC_SHORT, laporanPdfUrl, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rincianBayar, nilaiEmasTx, potonganMeterai, rupiah, teksSni, terbilang, totalTx, tahapXrf, itemSelesai, karatAcuan, type Item, type Phase, type PhaseData, jumlahSplit, type Ownership, type Transaction, identitas, tanggalPanjang } from '@rajaemas/shared';
 import { api, fmtDate } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
 import { COMPANY } from '../../config';
@@ -302,6 +302,8 @@ function NotaBeli({ tx }: { tx: Transaction }) {
   const m = tx.pembayaran?.metode;
   const rinci = rincianBayar(tx.pembayaran, total);
   const kembalian = tx.pembayaran?.diterima && rinci.tunai > 0 && tx.pembayaran.diterima > rinci.tunai ? tx.pembayaran.diterima - rinci.tunai : 0;
+  // PO paid, bars not handed over yet: this page is the order receipt (bukti pemesanan)
+  const pesanan = !!tx.po && tx.status !== 'lunas';
   return (
     <>
       <PrintBar />
@@ -319,9 +321,17 @@ function NotaBeli({ tx }: { tx: Transaction }) {
           </div>
         </div>
         <div className="row" style={{ justifyContent: 'space-between' }}>
-          <h2 style={{ letterSpacing: '.12em' }}>NOTA PENJUALAN LOGAM MULIA</h2>
+          <h2 style={{ letterSpacing: '.12em' }}>{pesanan ? 'BUKTI PEMESANAN LOGAM MULIA (PO)' : 'NOTA PENJUALAN LOGAM MULIA'}</h2>
           <b style={{ color: tx.status === 'lunas' ? 'var(--ok)' : 'var(--gold)' }}>
-            {tx.status === 'lunas' ? 'LUNAS · BARANG DITERIMA' : tx.status === 'dibayar' ? 'LUNAS · MENUNGGU SERAH TERIMA' : STATUS_LABEL[tx.status].toUpperCase()}
+            {tx.status === 'lunas'
+              ? 'LUNAS · BARANG DITERIMA'
+              : pesanan && tx.status === 'dibayar'
+                ? tx.po!.tibaAt
+                  ? 'LUNAS · BARANG SIAP DIAMBIL'
+                  : 'LUNAS · MENUNGGU BARANG'
+                : tx.status === 'dibayar'
+                  ? 'LUNAS · MENUNGGU SERAH TERIMA'
+                  : STATUS_LABEL[tx.status].toUpperCase()}
           </b>
         </div>
         <div className="row" style={{ fontSize: 14, margin: '12px 0 24px' }}>
@@ -338,6 +348,11 @@ function NotaBeli({ tx }: { tx: Transaction }) {
             No. <b>{tx.no}</b>
             <div>{fmtDate(tx.completedAt ?? tx.createdAt)}</div>
             <div>Pembayaran: {m ? METODE_BAYAR_LABEL[m] : '–'}</div>
+            {tx.po && (
+              <div>
+                Pre-order · perkiraan tiba <b>{tanggalPanjang(tx.po.estimasi)}</b>
+              </div>
+            )}
             {m === 'bagi' &&
               tx.pembayaran?.bagian?.map((b, i) => (
                 <div key={i} className="muted">
@@ -372,7 +387,7 @@ function NotaBeli({ tx }: { tx: Transaction }) {
                   </div>
                 </td>
                 <td>
-                  {b.serial ? <b style={{ letterSpacing: 1 }}>{b.serial}</b> : 'tanpa nomor seri'}
+                  {b.serial ? <b style={{ letterSpacing: 1 }}>{b.serial}</b> : b.tanpaSerial ? 'tanpa nomor seri' : 'dicatat saat diambil'}
                 </td>
                 <td style={{ textAlign: 'right' }}>{rupiah(b.harga)}</td>
               </tr>
@@ -445,9 +460,17 @@ function NotaBeli({ tx }: { tx: Transaction }) {
             </div>
           </div>
         </div>
+        {pesanan && (
+          <p style={{ fontSize: 14 }}>
+            Logam mulia di atas dipesan (pre-order) dengan harga terkunci dan dibayar lunas; pesanan yang sudah dibayar tidak dapat dibatalkan. Barang diambil di{' '}
+            {tx.branch.nama} setelah Raja Emas mengabari bahwa barang sudah tiba, dengan menunjukkan identitas yang sama dan bukti pemesanan ini. Nomor seri dicatat
+            dan dicocokkan saat serah terima.
+          </p>
+        )}
         <p className="muted" style={{ fontSize: 11, marginTop: 30 }}>
-          Dokumen ini terbit otomatis dari sistem Raja Emas dan sah tanpa tanda tangan basah. Simpan sebagai bukti pembelian dan bukti kepemilikan
-          logam mulia dengan nomor seri di atas.
+          {pesanan
+            ? 'Dokumen ini terbit otomatis dari sistem Raja Emas dan sah tanpa tanda tangan basah. Simpan sebagai bukti pemesanan dan pembayaran; nota dengan nomor seri berlaku setelah barang diserahkan.'
+            : 'Dokumen ini terbit otomatis dari sistem Raja Emas dan sah tanpa tanda tangan basah. Simpan sebagai bukti pembelian dan bukti kepemilikan logam mulia dengan nomor seri di atas.'}
         </p>
       </div>
       <div className="noprint" style={{ textAlign: 'center', marginBottom: 30 }}>

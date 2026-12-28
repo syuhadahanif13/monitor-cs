@@ -1,5 +1,5 @@
 import type { BeliItem, Item, PhaseData, TimelineEntry, Transaction, XrfPoint } from '@rajaemas/shared';
-import { METODE_BAYAR_LABEL, gram, rekeningBeli, hasNota, karat, maskNik, persen, rupiah, stepLabel } from '@rajaemas/shared';
+import { METODE_BAYAR_LABEL, gram, rekeningBeli, hasNota, karat, maskNik, persen, rupiah, stepLabel, tanggalPanjang } from '@rajaemas/shared';
 import { q } from './db.ts';
 import { fileUrl } from './storage.ts';
 import { notaSlug, reportSlug } from './auth.ts';
@@ -99,6 +99,10 @@ async function loadWhere(cond: string, param: unknown, ids: string[] | null): Pr
     ),
   );
 }
+
+/** A Postgres date (node-postgres gives a local-midnight Date) as YYYY-MM-DD. */
+export const tglIso = (d: Date | string) =>
+  typeof d === 'string' ? d.slice(0, 10) : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: any[], beliRows: any[]): Transaction {
   const beli: BeliItem[] = beliRows.map((b) => ({
@@ -223,6 +227,17 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     ttdPusat: t.pusat_ttd_path ? { url: fileUrl(t.pusat_ttd_path)!, nama: t.pusat_ttd_nama ?? null, at: t.pusat_ttd_at.toISOString() } : null,
     ttdKtpCek: t.ttd_ktp_cek_at ? { at: t.ttd_ktp_cek_at.toISOString(), nama: t.ttd_ktp_cek_nama ?? null } : null,
     ttdCs: t.cs_ttd_path ? { url: fileUrl(t.cs_ttd_path)!, nama: t.cs_ttd_nama ?? null, at: t.cs_ttd_at.toISOString() } : null,
+    po:
+      t.jenis === 'beli' && t.po
+        ? {
+            estimasi: t.po_estimasi ? tglIso(t.po_estimasi) : null,
+            dipesanAt: t.po_dipesan_at?.toISOString() ?? null,
+            tibaAt: t.po_tiba_at?.toISOString() ?? null,
+            tibaOleh: t.po_tiba_nama ?? null,
+            ambilAt: t.po_ambil_at?.toISOString() ?? null,
+            ambilOleh: t.po_ambil_nama ?? null,
+          }
+        : null,
     revisi: t.revisi_at
       ? { ke: t.revisi_ke ?? null, dari: t.revisi_dari, alasan: t.revisi_alasan ?? '', oleh: t.revisi_oleh ?? null, at: t.revisi_at.toISOString(), n: t.revisi_n ?? 0, ubah: t.revisi_ubah ?? [] }
       : null,
@@ -359,13 +374,13 @@ function buildTimeline(logs: any[], items: Item[], jenis: Transaction['jenis']):
         push('info', d.metode === 'tunai' ? 'Dana dibayarkan tunai oleh petugas — transaksi selesai' : 'Dana telah ditransfer ke rekening Anda — transaksi selesai', fileUrl(d.bukti));
         break;
       case 'masuk.verif':
-        push('info', `Finance memastikan pembayaran ${d.metode === 'tunai' ? 'tunai' : d.metode === 'campuran' ? 'tunai dan transfer' : d.metode === 'bagi' ? 'split' : 'transfer'} sudah masuk — logam mulia siap diserahkan`);
+        push('info', `Finance memastikan pembayaran ${d.metode === 'tunai' ? 'tunai' : d.metode === 'campuran' ? 'tunai dan transfer' : d.metode === 'bagi' ? 'split' : 'transfer'} sudah masuk${d.po ? '' : ' — logam mulia siap diserahkan'}`);
         break;
       case 'masuk.tolak':
         push('koreksi', `Pembayaran ${d.headStore ? 'dikembalikan Head Store' : 'belum diterima Finance'}${d.alasan ? ` — ${d.alasan}` : ''}; pembayaran dicatat ulang`);
         break;
       case 'hs.validasi':
-        push('info', beli ? 'Pembayaran divalidasi Head Store — menunggu Finance memastikan uang masuk' : 'Transaksi divalidasi Head Store — dana diteruskan untuk dibayarkan');
+        push('info', beli ? (d.tanpaFinance ? 'Pembayaran tunai divalidasi Head Store' : 'Pembayaran divalidasi Head Store — menunggu Finance memastikan uang masuk') : 'Transaksi divalidasi Head Store — dana diteruskan untuk dibayarkan');
         break;
       case 'hs.tolak':
         push('koreksi', `Transaksi tidak disetujui Head Store${d.alasan ? ` — ${d.alasan}` : ''}`);
@@ -406,11 +421,33 @@ function buildTimeline(logs: any[], items: Item[], jenis: Transaction['jenis']):
               ? 'Permintaan ulasan Google dikirim ke WhatsApp Anda'
               : d.kind === 'hasil_cek'
                 ? 'Hasil Cek Emas dikirim ke WhatsApp Anda'
-                : 'Nota & laporan dikirim ke WhatsApp Anda',
+                : d.kind === 'po_dibuat'
+                  ? 'Bukti pemesanan (PO) dikirim ke WhatsApp Anda'
+                  : d.kind === 'po_tiba'
+                    ? 'Pemberitahuan barang PO sudah tiba dikirim ke WhatsApp Anda'
+                    : 'Nota & laporan dikirim ke WhatsApp Anda',
         );
         break;
       case 'tx.cancel':
         push('koreksi', `Transaksi dibatalkan${d.alasan ? ` — ${d.alasan}` : ''}`);
+        break;
+      case 'tx.po':
+        push('info', d.po ? `Pembelian dicatat sebagai PO (pre-order) — barang dipesan${d.estimasi ? `, perkiraan tiba ${tanggalPanjang(d.estimasi)}` : ''}` : 'Pembelian tidak lagi sebagai PO — barang tersedia di store');
+        break;
+      case 'po.dipesan':
+        push('info', `Pesanan (PO) lunas dan tercatat${d.finance ? ' setelah Finance memastikan uang masuk' : ' setelah Head Store memvalidasi pembayaran tunai'} — menunggu barang tiba di store`);
+        break;
+      case 'po.estimasi':
+        push('info', `Perkiraan tiba pesanan diubah menjadi ${tanggalPanjang(d.ke)}`);
+        break;
+      case 'po.tiba':
+        push('info', 'Barang pesanan sudah tiba di store — siap diambil');
+        break;
+      case 'po.tiba_batal':
+        push('koreksi', `Tanda barang tiba dibatalkan Head Store${d.alasan ? ` — ${d.alasan}` : ''}`);
+        break;
+      case 'po.ambil':
+        push('info', `Pengambilan pesanan dimulai di ${d.counter ?? 'counter'} — petugas mencatat nomor seri setiap keping`);
         break;
     }
   }

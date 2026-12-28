@@ -880,7 +880,8 @@ export async function transaksiRoutes(app: FastifyInstance) {
       baru = jenis === 'cek' ? TANPA_HARGA : await hargaCabang(t.branch_id, jenis === 'beli');
       await q('UPDATE transactions SET harga_murni = $1, harga_tabel = $2 WHERE id = $3', [baru.hargaMurni, baru.hargaTabel && JSON.stringify(baru.hargaTabel), id]);
     }
-    await q('UPDATE transactions SET jenis = $1 WHERE id = $2', [jenis, id]);
+    // a PO is a purchase: leaving beli drops it
+    await q(`UPDATE transactions SET jenis = $1, po = po AND $1 = 'beli', po_estimasi = CASE WHEN $1 = 'beli' THEN po_estimasi END WHERE id = $2`, [jenis, id]);
     await audit(id, s.nama, 'tx.jenis', { from: t.jenis, to: jenis, hargaMurni: baru?.hargaMurni });
     await publishTx(t.counter_id);
     return { ok: true };

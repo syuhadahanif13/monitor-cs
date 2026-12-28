@@ -6,7 +6,7 @@ import { audit, one, q } from '../db.ts';
 import { fileUrl } from '../storage.ts';
 import { notaUrlOf } from '../txview.ts';
 import { publishTx } from '../realtime.ts';
-import { HttpError, bad, cakupanFinance, staffOf } from './bersama.ts';
+import { HttpError, autoWhatsApp, bad, cakupanFinance, staffOf } from './bersama.ts';
 
 const UUID = /^[0-9a-f-]{36}$/;
 
@@ -25,7 +25,7 @@ export async function uangMasukRoutes(app: FastifyInstance) {
     const demo = f.demo === '1';
     const cari = f.q?.trim() || null;
     const rows = await q(
-      `SELECT t.id, t.no, t.total, t.pembayaran, t.demo, t.status, t.paid_proof_path, t.paid_proof2_path, t.bukti_rekening, t.bukti_bagian, t.masuk_diajukan_at, t.masuk_diajukan_nama,
+      `SELECT t.id, t.no, t.total, t.pembayaran, t.demo, t.status, t.po, t.paid_proof_path, t.paid_proof2_path, t.bukti_rekening, t.bukti_bagian, t.masuk_diajukan_at, t.masuk_diajukan_nama,
               t.masuk_verif_at, t.masuk_verif_nama, t.hs_validated_nama, t.hs_validated_at, t.masuk_ditolak_at, t.masuk_ditolak_nama, t.masuk_ditolak_alasan,
               t.customer->>'nama' AS nama, t.customer->>'hp' AS hp, b.nama AS branch, c.nama AS counter,
               (SELECT count(*)::int FROM beli_items x WHERE x.tx_id = t.id) AS n_keping
@@ -74,14 +74,20 @@ export async function uangMasukRoutes(app: FastifyInstance) {
   app.post('/api/finance/masuk/:id/verifikasi', async (req) => {
     const { s, t } = await txMasuk(req);
     const r = await q(
-      `UPDATE transactions SET status = 'dibayar', step = 'tanda_terima', paid_at = masuk_diajukan_at, paid_by = masuk_diajukan_by,
+      // PO: paid, the bars are not there yet — the order is official and waits for the goods (step selesai)
+      `UPDATE transactions SET status = 'dibayar', step = CASE WHEN po THEN 'selesai' ELSE 'tanda_terima' END,
+              po_dipesan_at = CASE WHEN po THEN now() END, paid_at = masuk_diajukan_at, paid_by = masuk_diajukan_by,
               paid_by_nama = masuk_diajukan_nama, masuk_verif_at = now(), masuk_verif_nama = $2,
               masuk_ditolak_at = NULL, masuk_ditolak_nama = NULL, masuk_ditolak_alasan = NULL
-        WHERE id = $1 AND status = 'menunggu_pembayaran' AND masuk_diajukan_at IS NOT NULL AND hs_validated_at IS NOT NULL RETURNING id`,
+        WHERE id = $1 AND status = 'menunggu_pembayaran' AND masuk_diajukan_at IS NOT NULL AND hs_validated_at IS NOT NULL RETURNING id, po`,
       [t.id, s.nama],
     );
     if (!r.length) throw bad('Status transaksi sudah berubah — muat ulang halaman');
-    await audit(t.id, `${s.nama} (${s.role})`, 'masuk.verif', { metode: t.pembayaran?.metode ?? null, total: Number(t.total) });
+    await audit(t.id, `${s.nama} (${s.role})`, 'masuk.verif', { metode: t.pembayaran?.metode ?? null, total: Number(t.total), ...(r[0].po ? { po: true } : {}) });
+    if (r[0].po) {
+      await audit(t.id, `${s.nama} (${s.role})`, 'po.dipesan', { metode: t.pembayaran?.metode ?? null, total: Number(t.total), finance: true });
+      void autoWhatsApp(t.id, 'po_dibuat');
+    }
     await publishTx(t.counter_id);
     return { ok: true };
   });

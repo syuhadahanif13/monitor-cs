@@ -43,6 +43,8 @@ interface Row {
   hs_validated_at: string | null;
   nama: string;
   n_item: number;
+  /** PO (pre-order) beli: cash is settled by this validation alone */
+  po?: boolean;
   revisi_ke: 'headstore' | 'cs' | null;
 }
 interface Data {
@@ -151,6 +153,7 @@ export default function HeadStore() {
                       <span className="grow">
                         {r.pembayaran?.metode === 'tunai' ? 'Tunai' : r.pembayaran?.metode === 'campuran' ? 'Transfer + tunai' : r.pembayaran?.metode === 'bagi' ? 'Split' : 'Transfer'} · {tgl(r.masuk_diajukan_at ?? r.signed_at ?? r.created_at)}
                       </span>
+                      {r.po && <span className="hsv-tag info">PO</span>}
                       {r.pembayaran?.metode === 'bagi' && !!r.pembayaran.bagian?.length && <span className="hsv-tag info">{r.pembayaran.bagian.length} pembayaran</span>}
                       {r.revisi_ke && <span className="hsv-tag info">{r.revisi_ke === 'cs' ? 'Revisi di CS' : 'Perlu revisi'}</span>}
                       {r.demo && <span className="hsv-tag">Demo</span>}

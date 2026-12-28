@@ -20,6 +20,7 @@ const ITEMS = [
   { to: '/edge', label: 'Edge', icon: 'router', roles: ['headstore', ...ADMIN] },
   { to: '/admin/akun', label: 'Akun', icon: 'group', roles: ['superadmin'] },
   { to: '/harga', label: 'Harga', icon: 'sell', roles: ['cs', 'headstore', 'admin'] },
+  { to: '/po', label: 'PO', icon: 'inventory_2', roles: ['cs', 'headstore', 'admin', 'superadmin', 'finance'] },
   { to: '/admin/pengaturan', label: 'Pengaturan', icon: 'settings', roles: ADMIN },
   { to: '/admin/profil', label: 'Profil', icon: 'person', roles: [...COUNTER, 'headstore', 'checker', 'finance'] },
 ];
@@ -48,6 +49,7 @@ const CS_NAV: NavBawah[] = [
   { to: '/admin/riwayat', label: 'Riwayat', icon: 'nav-riwayat' },
   { to: '/admin/candidate', label: 'Candidate', ms: 'how_to_reg' },
   { to: '/harga', label: 'Harga', ms: 'sell' },
+  { to: '/po', label: 'PO', ms: 'inventory_2' },
   // Kamera: superadmin only
   { to: '/admin/kamera', label: 'Kamera', icon: 'nav-kamera', roles: ['superadmin'] },
   { to: '/admin/profil', label: 'Profil', icon: 'nav-profil' },
@@ -59,6 +61,7 @@ const NAV_BAWAH: Record<string, NavBawah[]> = {
     { to: '/headstore', label: 'Validasi', ms: 'verified_user', end: true },
     { to: '/headstore/counter', label: 'Counter', ms: 'assignment_ind' },
     { to: '/harga', label: 'Harga', ms: 'sell' },
+    { to: '/po', label: 'PO', ms: 'inventory_2' },
     { to: '/admin/riwayat', label: 'Riwayat', icon: 'nav-riwayat' },
     { to: '/admin/candidate', label: 'Candidate', ms: 'how_to_reg' },
     { to: '/checker', label: 'Checker', ms: 'fact_check' },
@@ -68,6 +71,7 @@ const NAV_BAWAH: Record<string, NavBawah[]> = {
   finance: [
     { to: '/finance', label: 'Pembayaran', ms: 'payments', end: true },
     { to: '/finance/masuk', label: 'Uang masuk', ms: 'price_check' },
+    { to: '/po', label: 'PO', ms: 'inventory_2' },
     { to: '/admin/riwayat', label: 'Riwayat', icon: 'nav-riwayat' },
     { to: '/admin/profil', label: 'Profil', icon: 'nav-profil' },
   ],

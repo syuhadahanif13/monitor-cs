@@ -4602,3 +4602,30 @@ body.has-appnav .cs-halaman .karat { background: var(--secondary-50); color: var
 .lampiran-kosong { display: grid; place-items: center; height: 160px; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted, #6b6475); font-size: 13px; }
 .rw-berdampingan { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; text-decoration: none; }
 .rw-berdampingan .ms { font-size: 16px; }
+
+/* PO (pre-order) beli LM: toggle in the Beli console, "Ambil PO" on an idle counter, the /po list */
+.po-setel { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; border-bottom: 1px solid var(--c-border, var(--line)); }
+.po-setel.aktif { background: var(--c-gold-soft, #fbf4df); }
+.po-setel-cek { display: flex; gap: 10px; align-items: flex-start; flex: 1 1 360px; font-size: 14px; line-height: 1.45; cursor: pointer; }
+.po-setel-cek input { width: 20px; height: 20px; margin-top: 1px; flex: none; }
+.po-setel-tgl { display: flex; gap: 10px; align-items: center; font-weight: 600; font-size: 14px; }
+.po-setel-tgl .in { width: auto; }
+.po-ambil > header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.po-ambil > header .ms { font-size: 20px; vertical-align: -4px; }
+.po-ambil-list { list-style: none; margin: 0; padding: 0; }
+.po-ambil-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--c-border, var(--line)); }
+.po-ambil-list li small { display: block; margin-top: 2px; }
+.po-serial { margin-bottom: 14px; }
+.po-serial table { margin-bottom: 10px; }
+.po-filter { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 16px; }
+.po-filter .chip b { margin-left: 6px; }
+.po-filter .in { flex: 1 1 220px; min-width: 200px; }
+.po-tabel td { vertical-align: top; }
+.po-kecil { font-size: 12px; margin-top: 2px; }
+.po-tabel .hsv-tag { display: inline-block; white-space: nowrap; line-height: 1.4; }
+.po-tabel td[data-label="Status"] { min-width: 190px; }
+.po-tabel td[data-label="Logam mulia"] { min-width: 150px; }
+.po-tabel .num { white-space: nowrap; }
+.po-aksi { text-align: right; }
+.po-aksi > * { display: block; width: 100%; margin: 0 0 6px; text-align: center; white-space: nowrap; }
+.po-aksi .btn.sm { min-width: 130px; }

@@ -21,6 +21,8 @@ interface Baris {
   branch: string;
   counter: string;
   n_keping: number;
+  /** PO (pre-order): verified → the order is official, the bars come later */
+  po?: boolean;
   masuk_diajukan_at: string;
   masuk_diajukan_nama: string | null;
   masuk_verif_at: string | null;
@@ -203,6 +205,7 @@ export default function UangMasuk() {
                     <div className="um-atas">
                       <span className={`pill ${metode === 'tunai' ? '' : 'live'}`}>{METODE_BAYAR_LABEL[metode]}</span>
                       {r.demo && <span className="pill">Demo</span>}
+                      {r.po && <span className="pill">PO</span>}
                       <span className="muted">{status === 'menunggu' ? lalu(r.masuk_diajukan_at) : `diverifikasi ${jam(r.masuk_verif_at!)}`}</span>
                     </div>
                     <div className="um-jumlah">{rupiah(r.total)}</div>

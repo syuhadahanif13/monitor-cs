@@ -1,7 +1,7 @@
 // Head Store: validasi transaksi jual cabangnya sebelum Finance membayar, dan pembayaran beli emas yang dicatat CS
 // sebelum Finance memverifikasi uang masuk.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { ALASAN_HEAD_STORE } from '@rajaemas/shared';
+import { ALASAN_HEAD_STORE, poPerluFinance } from '@rajaemas/shared';
 import { audit, one, pool, q, urutCounter } from '../db.ts';
 import { type StaffSession } from '../auth.ts';
 import { loadTx } from '../txview.ts';
@@ -40,7 +40,7 @@ export async function headStoreRoutes(app: FastifyInstance) {
           ? 't.hs_validated_at IS NOT NULL'
           : "t.status = 'batal' AND EXISTS (SELECT 1 FROM audit_log a WHERE a.tx_id = t.id AND a.action = 'hs.tolak')";
     const rows = await q(
-      `SELECT t.id, t.no, t.jenis, t.status, t.total, t.bank, t.pembayaran, t.demo, t.created_at, t.hs_validated_at, t.hs_validated_nama, t.paid_at,
+      `SELECT t.id, t.no, t.jenis, t.status, t.total, t.bank, t.pembayaran, t.demo, t.po, t.created_at, t.hs_validated_at, t.hs_validated_nama, t.paid_at,
               t.revisi_ke, t.revisi_dari, t.revisi_alasan, t.revisi_n, t.masuk_diajukan_at, t.masuk_verif_at,
               t.customer->>'nama' AS nama, c.nama AS counter, st.nama AS staff,
               (SELECT d.signed_at FROM documents d WHERE d.tx_id = t.id AND d.kind = 'persetujuan') AS signed_at,
@@ -142,7 +142,20 @@ export async function headStoreRoutes(app: FastifyInstance) {
       [t.id, s.sid, s.nama, catatan],
     );
     if (!r.length) throw bad('Transaksi tidak sedang menunggu validasi Head Store');
-    await audit(t.id, `${s.nama} (Head Store)`, 'hs.validasi', { catatan, total: Number(t.total), metode: t.pembayaran?.metode ?? null, beli: true });
+    await audit(t.id, `${s.nama} (Head Store)`, 'hs.validasi', { catatan, total: Number(t.total), metode: t.pembayaran?.metode ?? null, beli: true, ...(t.po ? { po: true, tanpaFinance: !poPerluFinance(t.pembayaran) } : {}) });
+    // PO paid in cash: the Head Store's check is enough (no Finance) — the order is paid and official now
+    if (t.po && !poPerluFinance(t.pembayaran)) {
+      const d = await q(
+        `UPDATE transactions SET status = 'dibayar', step = 'selesai', paid_at = masuk_diajukan_at, paid_by = masuk_diajukan_by,
+                paid_by_nama = masuk_diajukan_nama, po_dipesan_at = now()
+          WHERE id = $1 AND po AND status = 'menunggu_pembayaran' AND hs_validated_at IS NOT NULL RETURNING id`,
+        [t.id],
+      );
+      if (d.length) {
+        await audit(t.id, `${s.nama} (Head Store)`, 'po.dipesan', { metode: t.pembayaran?.metode ?? null, total: Number(t.total), finance: false });
+        void autoWhatsApp(t.id, 'po_dibuat');
+      }
+    }
     await publishTx(t.counter_id);
     return { ok: true };
   }

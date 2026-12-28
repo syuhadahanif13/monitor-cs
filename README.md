@@ -19,6 +19,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 
 | Fitur | Ringkas | Bagian |
 |---|---|---|
+| PO (pre-order) beli LM | LM yang belum ada di store dipesan dan **dibayar lunas** sekarang (harga dikunci, tanpa DP, tidak bisa dibatalkan setelah dibayar). Tunai cukup divalidasi Head Store; ada transfer → Finance memverifikasi. Head Store menandai **Barang tiba** di menu **PO** (`/po`), pelanggan dikabari WhatsApp, lalu CS memulai pengambilan dengan **Ambil PO** di konsol (store yang sama), mengisi nomor seri, pelanggan TTD serah terima. Migrasi `0036_po_beli.sql` | [6a](#6a-alur-beli-emas) |
 | Edge akun CS bergantian | Edge yang login dengan akun CS dipakai semua CS cabang, satu transaksi bergantian: tetap di counter yang transaksinya berjalan, pindah ke transaksi yang paling lama menunggu begitu selesai, kembali ke counter tablet akun bila tidak ada transaksi. Hanya di server, edge tidak perlu diperbarui | [8](#edge-linux-orange-pi--mini-pc--laptop) |
 | Harga per store oleh CS / Head Store | Menu **Harga** (`/harga`): CS, Head Store, dan admin cabang mengubah harga Jual (Harga per Karat, Harga Kami Beli LM) dan harga jual LM untuk Beli khusus store-nya, 0,5×–2× harga pusat, berlaku sampai harga pusat produk itu berubah; tercatat di audit. Migrasi `0034_harga_manual.sql` | [7](#7-aturan-bisnis-berat-kadar-karat-harga) |
 | Skip timbangan air | CS bisa melewati timbangan air yang wajib (⏭ *Skip* + alasan); item selesai dengan hasil XRF, tablet menampilkan *Dilewati*, bisa dibatalkan selama fase masih terbuka. Migrasi `0035_air_lewat.sql` | [5.4b](#54b-timbangan-air-alfa-mirage--matsuhaku-tws-153) |
@@ -854,6 +855,8 @@ melaporkan gagal, kegagalan masuk audit log dan transaksi kembali berstatus belu
 | `beli_selesai` | `re_beli_selesai` | Utility | Beli LM: pembeli menandatangani serah terima; tombol *Kirim ulang WhatsApp* |
 | `hasil_cek` | `re_hasil_cek` | Utility | Cek Emas: CS menyelesaikan pemeriksaan; tombol *Kirim ulang WhatsApp* |
 | `minta_ulasan` | `re_minta_ulasan` | Marketing | Tombol *Minta ulasan (WA)* di konsol setelah transaksi selesai |
+| `po_dibuat` | `re_po_dibuat` | Utility | PO beli LM lunas (tunai divalidasi Head Store / transfer diverifikasi Finance); tombol *Kirim ulang WhatsApp* selama menunggu barang |
+| `po_tiba` | `re_po_tiba` | Utility | Head Store menandai barang PO tiba; tombol *Kirim ulang WhatsApp* setelahnya |
 
 Daftar template di ACS per 3 Desember 2026: `re_dana_diproses`, `re_dana_terkirim`, `re_beli_selesai`, `re_minta_ulasan`, serta
 `nomordipanggil` dan `tiketditerbitkan` yang tidak dikirim aplikasi ini. **`re_hasil_cek` belum terdaftar**: sampai didaftarkan,
@@ -892,6 +895,30 @@ Simpan pesan ini sebagai bukti pembelian. Terima kasih.
 ```
 Contoh: `{{1}}` Budi Santoso · `{{2}}` RAJA EMAS - PUSAT · `{{3}}` RE/2026/00051 · `{{4}}` Rp 21.540.000 · `{{5}}` 2 keping logam mulia ·
 `{{6}}` https://monitor-cs.rajaemas.cloud/nota/def456
+
+**`re_po_dibuat`** (Utility) — **belum terdaftar di ACS**: daftarkan dulu, sampai itu CS memakai *Buka di WhatsApp*
+
+```
+Halo {{1}}, pesanan logam mulia Anda {{2}} di {{3}} sudah lunas sebesar {{4}} untuk {{5}}. Perkiraan barang tiba: {{6}}.
+
+Bukti pemesanan: {{7}}
+
+Kami akan mengabari Anda melalui WhatsApp saat barang siap diambil. Terima kasih.
+```
+Contoh: `{{1}}` Budi Santoso · `{{2}}` RE/2026/00071 · `{{3}}` RAJA EMAS - PUSAT · `{{4}}` Rp 23.520.000 · `{{5}}` 2 keping logam mulia ·
+`{{6}}` 5 Januari 2027 · `{{7}}` https://monitor-cs.rajaemas.cloud/nota/def456
+
+**`re_po_tiba`** (Utility) — **belum terdaftar di ACS**
+
+```
+Halo {{1}}, logam mulia pesanan Anda {{2}} ({{3}}) sudah tiba di {{4}} dan siap diambil.
+
+Silakan datang dengan membawa identitas yang sama saat memesan. Bukti pemesanan: {{5}}
+
+Terima kasih.
+```
+Contoh: `{{1}}` Budi Santoso · `{{2}}` RE/2026/00071 · `{{3}}` 2 keping logam mulia · `{{4}}` RAJA EMAS - PUSAT ·
+`{{5}}` https://monitor-cs.rajaemas.cloud/nota/def456
 
 **`re_hasil_cek`** (Utility)
 
@@ -994,6 +1021,27 @@ KTP + Dukcapil. Tahapnya sendiri (6 tahap):
 - **Tunai tanpa batas** untuk Beli: CS bisa memilih *Tunai* berapa pun totalnya, dan bagian tunai di split atau
   tunai + transfer tidak dibatasi. Batas tunai Rp10.000.000 hanya berlaku untuk Jual (Raja Emas membayar penjual).
 - Pembeli sudah tanda tangan tetapi tidak jadi membayar: **Pembeli tidak jadi** di kartu Pembayaran.
+
+### PO (pre-order) logam mulia
+
+Bila LM yang dicari tidak ada di store, CS mencentang **PO (pre-order)** di kartu *Emas dibeli* (tahap sambutan /
+pilih produk) dan mengisi **perkiraan tiba**. PO adalah transaksi beli biasa dengan `transactions.po = true`:
+
+| Tahap | Siapa | Yang terjadi |
+|---|---|---|
+| Pesan | CS, pelanggan | Keping dipilih seperti biasa **tanpa nomor seri** (nomor seri yang sudah diketik dihapus saat PO dicentang). Pelanggan menandatangani **Surat Pemesanan Logam Mulia (PO)** (dokumen `pembelian` dengan judul dan pernyataan PO: harga terkunci, lunas saat pesan, perkiraan tiba, ambil di store yang sama, **tidak dapat dibatalkan setelah dibayar**) |
+| Bayar | CS → Head Store (→ Finance) | Harus **lunas**, tanpa DP. CS mencatat pembayaran seperti Beli. **Tunai saja**: validasi Head Store sudah cukup. **Ada transfer** (transfer, tunai + transfer, split dengan transfer): Head Store lalu Finance (*Uang masuk*, berlabel PO). Setelah itu status `dibayar`, tahap `selesai`, `po_dipesan_at`; tablet menampilkan *Pesanan tercatat* dengan QR bukti pemesanan; WhatsApp `re_po_dibuat`; CS menutup counter |
+| Barang tiba | Head Store | Menu **PO** (`/po`) → **Barang tiba** (`po_tiba_at`), WhatsApp `re_po_tiba`. Head Store bisa **Ubah perkiraan** selama barang belum tiba, dan **Batalkan tiba** (dengan alasan) selama pengambilan belum dimulai |
+| Ambil | CS, pelanggan | Di counter kosong, kartu **PO siap diambil → Ambil di sini** (hanya store yang sama). Transaksi pindah ke counter itu (tahap `tanda_terima`), CS mencocokkan identitas dan mengisi **nomor seri tiap keping** (unik seperti Beli), tablet menampilkan serah terima setelah semua nomor seri terisi, pelanggan mencentang dan TTD → `lunas`. Tidak ada WhatsApp otomatis saat diambil (nota bisa dikirim dengan tombol WhatsApp) |
+
+- **Daftar PO** (`/po`, menu *PO*): CS, Head Store, admin cabang melihat store-nya; Finance dan admin pusat semua store.
+  Status: *Dipesan · belum lunas* → *Lunas · menunggu barang* → *Barang tiba · siap diambil* → *Sudah diambil*, atau
+  *Batal* (hanya sebelum dibayar). Ditandai *lewat perkiraan* bila tanggal perkiraan sudah lewat.
+- **Bukti pemesanan** = halaman nota (`/nota/<slug>`) selama PO belum diambil: judul *Bukti Pemesanan Logam Mulia (PO)*,
+  status *Lunas · menunggu barang* / *siap diambil*, nomor seri *dicatat saat diambil*. Setelah serah terima halaman yang
+  sama menjadi nota penjualan dengan nomor seri.
+- Semua langkah tercatat di audit (`tx.po`, `po.dipesan`, `po.estimasi`, `po.tiba`, `po.tiba_batal`, `po.ambil`) dan
+  di linimasa pelanggan.
 
 ## 6b. Alur Cek Emas
 
@@ -1389,7 +1437,7 @@ File `apps/server/.env` (tidak ikut git). Contoh di `apps/server/.env.example`.
 | `WA_DIAL_URL`, `WA_DIAL_CLIENT_SID`, `WA_DIAL_KEY`, `WA_DIAL_PASSWORD` | – | WhatsApp lewat Dial by ACS: base URL dan kredensial dari ACS |
 | `WA_DIAL_HASH` | `sha256` | Cara membuat `Authorization` (`md5` / `sha1` / `sha256` / `sha512`); hanya diubah bila ACS menggantinya |
 | `WA_DIAL_STATUS_TOKEN` | – | Rahasia di alamat status kirim `/api/webhooks/dial/<rahasia>` |
-| `WA_TEMPLATE_DANA_DIPROSES`, `WA_TEMPLATE_DANA_TERKIRIM`, `WA_TEMPLATE_BELI_SELESAI`, `WA_TEMPLATE_HASIL_CEK`, `WA_TEMPLATE_MINTA_ULASAN` | `re_dana_diproses`, `re_dana_terkirim`, `re_beli_selesai`, `re_hasil_cek`, `re_minta_ulasan` | Nama template WhatsApp per pesan (isi & cara pengajuan: [5.11](#511-template-whatsapp)) |
+| `WA_TEMPLATE_DANA_DIPROSES`, `WA_TEMPLATE_DANA_TERKIRIM`, `WA_TEMPLATE_BELI_SELESAI`, `WA_TEMPLATE_HASIL_CEK`, `WA_TEMPLATE_MINTA_ULASAN`, `WA_TEMPLATE_PO_DIBUAT`, `WA_TEMPLATE_PO_TIBA` | `re_dana_diproses`, `re_dana_terkirim`, `re_beli_selesai`, `re_hasil_cek`, `re_minta_ulasan`, `re_po_dibuat`, `re_po_tiba` | Nama template WhatsApp per pesan (isi & cara pengajuan: [5.11](#511-template-whatsapp)) |
 | `WA_TEMPLATE_LANG` | `id` | Bahasa semua template |
 | `WA_WEBHOOK_URL` | – | Gateway WhatsApp lain (dipakai bila `WA_DIAL_*` belum lengkap); server mengirim `POST {"to":"628…","message":"…"}` |
 | `WA_WEBHOOK_TOKEN` | – | Dikirim sebagai `Authorization: Bearer …` ke gateway |
@@ -1442,7 +1490,13 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | POST | `/api/counters/:cid/transactions` | Mulai transaksi `{customer:{nama,nik,hp,tglLahir}, ktpRef, idvRef?, jenis}` (`jenis`: `jual`/`beli`; *tukar tambah* tidak lagi tersedia; akun demo tanpa `ktpRef`) |
 | POST | `/api/tx/:id/jenis` | `{jenis}` ubah jenis (dari/ke `beli` hanya di tahap sambutan tanpa item) |
 | POST | `/api/tx/:id/beli` | Beli: `{sku, jumlah}` tambah keping (harga dari daftar yang dibekukan), atau brand lain `{jenis, berat, harga, jumlah, tanpaSerial?}` |
-| PATCH | `/api/beli/:id` | Beli: `{serial}` nomor seri keping (ditolak bila sudah terjual) |
+| PATCH | `/api/beli/:id` | Beli: `{serial}` nomor seri keping (ditolak bila sudah terjual); PO: hanya saat pengambilan (tahap serah terima) |
+| POST | `/api/tx/:id/po` | Beli, sebelum persetujuan: `{po, estimasi?}` jadikan / batalkan PO, perkiraan tiba `YYYY-MM-DD` (hari ini s.d. 1 tahun) |
+| GET | `/api/po` | Daftar PO `?tahap=dipesan\|menunggu_barang\|tiba\|diambil\|batal&q=` → `{jumlah (per tahap), rows}`; store sendiri (Finance / admin pusat: semua, `?cabang=`) |
+| POST | `/api/po/:id/tiba` | Head Store / admin cabang: barang PO tiba → WhatsApp `re_po_tiba` |
+| POST | `/api/po/:id/tiba-batal` | Head Store / admin cabang: `{alasan}` batalkan tanda tiba (sebelum pengambilan dimulai) |
+| POST | `/api/po/:id/estimasi` | Head Store / admin cabang: `{estimasi}` ubah perkiraan tiba (selama barang belum tiba) |
+| POST | `/api/counters/:cid/po-ambil` | CS: `{id}` mulai pengambilan PO yang sudah tiba di counter ini (store yang sama, counter tanpa transaksi aktif) |
 | DELETE | `/api/beli/:id` | Beli: hapus keping (sebelum persetujuan) |
 | POST | `/api/counters/:cid/close` | Kosongkan counter setelah selesai/batal |
 | POST | `/api/counters/:cid/weighing` | `{on}` mulai/berhenti membaca timbangan |
@@ -1503,7 +1557,7 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | POST | `/api/finance/rekonsiliasi/:id/cocok` · `/lepas` · `/abaikan` | Cocok manual, lepas, tandai bukan pembayaran |
 | GET | `/api/headstore/tx?tab=perlu\|divalidasi\|ditolak&q=&demo=` | Head Store: transaksi jual cabang + ringkasan yang menunggu validasi |
 | GET | `/api/headstore/tx/:id` | Head Store: detail transaksi |
-| POST | `/api/headstore/tx/:id/validasi` | `{catatan?}` → naik ke Finance (transfer) / CS (tunai) |
+| POST | `/api/headstore/tx/:id/validasi` | `{catatan?}` → naik ke Finance (transfer) / CS (tunai); PO beli tunai: langsung lunas, menunggu barang |
 | POST | `/api/headstore/tx/:id/tolak` | `{alasan}` → transaksi batal |
 | POST | `/api/headstore/tx/:id/kembalikan` | `{ke: cs\|headstore, alasan?}` minta CS merevisi / tarik transaksi yang sudah divalidasi |
 | GET | `/api/revisi` | CS & Head Store: transaksi cabang yang sedang direvisi (CS: hanya yang diserahkan ke CS) |
@@ -1759,6 +1813,7 @@ Migrasi sesudah baseline:
 | … | daftar lengkap di `apps/server/sql/migrations/` |
 | `0034_harga_manual.sql` | `harga_manual` (harga store yang diubah CS / Head Store, bersama harga pusat saat diubah) |
 | `0035_air_lewat.sql` | `items.awal_air_lewat`, `items.val_air_lewat` (timbangan air dilewati: alasan, oleh, waktu) |
+| `0036_po_beli.sql` | `transactions.po`, `po_estimasi`, `po_dipesan_at`, `po_tiba_at/_nama`, `po_ambil_at/_nama` (PO beli LM) |
 
 Status transaksi jual: `aktif` → `menunggu_validasi` (Head Store) → `menunggu_pembayaran` → `lunas`, atau `batal`.
 Revisi mengembalikan `menunggu_pembayaran` ke `menunggu_validasi` selama belum dibayar.

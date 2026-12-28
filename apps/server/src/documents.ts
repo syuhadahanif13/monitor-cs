@@ -24,7 +24,7 @@ import {
   METODE_BAYAR_LABEL,
   suratKepemilikan,
   butirTeks,
-  pernyataanPembelian,
+  pernyataanPembelian, pernyataanPemesanan,
   pernyataanPersetujuan,
   pernyataanPihak2,
   umur,
@@ -214,9 +214,12 @@ export function persetujuanContent(
 /** Beli: the customer agrees to buy these bars (brand, gramasi, serial numbers, prices) and how they pay. */
 export function pembelianContent(tx: Transaction, metode: MetodeBayar) {
   const total = totalTx(tx, 'final');
+  const po = !!tx.po;
   return {
     kind: 'pembelian',
-    title: DOC_TITLE.pembelian,
+    // PO: an order letter — no serial numbers yet (entered at pickup), the estimated arrival, no cancellation once paid
+    title: po ? 'Surat Pemesanan Logam Mulia (PO)' : DOC_TITLE.pembelian,
+    ...(po ? { po: { estimasi: tx.po!.estimasi } } : {}),
     no: docNo('pembelian', tx.no),
     tx_no: tx.no,
     jenis_transaksi: JENIS_TX_LABEL[tx.jenis] ?? tx.jenis,
@@ -227,7 +230,7 @@ export function pembelianContent(tx: Transaction, metode: MetodeBayar) {
     total,
     terbilang: terbilang(total) + ' rupiah',
     metode_bayar: METODE_BAYAR_LABEL[metode],
-    pernyataan: pernyataanPembelian(metode),
+    pernyataan: po ? pernyataanPemesanan(metode, tx.po!.estimasi) : pernyataanPembelian(metode),
   };
 }
 

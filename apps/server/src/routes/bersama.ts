@@ -223,7 +223,17 @@ export function parseKtpRef(ref: string): string | null {
 export const isFinal = (tx: Transaction) => tx.status === 'lunas' || tx.status === 'dicek' || (tx.jenis === 'beli' && tx.status === 'dibayar');
 
 /** Final message of a transaction: dana terkirim (jual), beli selesai (beli LM) or the result (Cek Emas). */
-export const finalKind = (tx: Transaction): WaKind => (tx.jenis === 'beli' ? 'beli_selesai' : tx.jenis === 'cek' ? 'hasil_cek' : 'dana_terkirim');
+export const finalKind = (tx: Transaction): WaKind =>
+  tx.jenis === 'beli'
+    ? // PO paid, bars not handed over yet: the order confirmation (or the "goods arrived" message) is the message to (re)send
+      tx.po && tx.status === 'dibayar'
+      ? tx.po.tibaAt
+        ? 'po_tiba'
+        : 'po_dibuat'
+      : 'beli_selesai'
+    : tx.jenis === 'cek'
+      ? 'hasil_cek'
+      : 'dana_terkirim';
 
 /** Automatic WhatsApp (gateway configured, valid number). Final messages mark the nota as sent. */
 export async function autoWhatsApp(txId: string, kind?: WaKind) {
@@ -302,6 +312,20 @@ export async function batalkan(
   return { kode: a.kode, alasan: a.alasan, catatan: a.catatan };
 }
 
+/** Today in Jakarta as YYYY-MM-DD. */
+export const hariIniWib = (at = Date.now()) => new Date(at + 7 * 3600_000).toISOString().slice(0, 10);
+
+/** PO estimated arrival: YYYY-MM-DD from today (WIB) up to a year ahead; empty = not set yet. */
+export function cekEstimasi(v: unknown): string | null {
+  const d = String(v ?? '').trim();
+  if (!d) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(`${d}T00:00:00Z`))) throw bad('Tanggal perkiraan tiba tidak valid');
+  const hari = hariIniWib();
+  if (d < hari) throw bad('Perkiraan tiba tidak boleh sebelum hari ini');
+  if (d > hariIniWib(Date.now() + 366 * 86400_000)) throw bad('Perkiraan tiba paling lama satu tahun dari hari ini');
+  return d;
+}
+
 export function stepGuard(tx: Transaction, to: StepKey) {
   const need = (cond: boolean, msg: string) => {
     if (!cond) throw bad(msg);
@@ -309,7 +333,9 @@ export function stepGuard(tx: Transaction, to: StepKey) {
   if (tx.jenis === 'beli') {
     if (to === 'persetujuan') {
       need(tx.beli.length > 0, 'Tambahkan minimal 1 keping logam mulia');
-      for (const b of tx.beli) need(!kurangSerial(b), `Keping ${b.no} (${b.nama}): nomor seri belum diisi`);
+      // PO: the bars are not in the store yet — their serial numbers are entered at pickup
+      if (tx.po) need(!!tx.po.estimasi, 'PO: isi perkiraan tanggal barang tiba');
+      else for (const b of tx.beli) need(!kurangSerial(b), `Keping ${b.no} (${b.nama}): nomor seri belum diisi`);
     }
     if (to === 'pembayaran' || to === 'tanda_terima' || to === 'selesai')
       throw bad('Tahap ini berjalan otomatis: pembeli menandatangani persetujuan → pembayaran dicatat → pembeli menandatangani serah terima');

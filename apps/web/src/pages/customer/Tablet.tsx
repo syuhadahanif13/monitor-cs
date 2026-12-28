@@ -8,6 +8,7 @@ import {
   ASAL_EMAS_OPTIONS,
   BANK_OPTIONS,
   DOC_SHORT,
+  tanggalPanjang,
   DOC_TITLE,
   HUBUNGAN_OPTIONS,
   KEPEMILIKAN_OPTIONS,
@@ -1184,9 +1185,11 @@ function PromoLaluSelesai({ tx, token, post }: { tx: Transaction; token: string;
 
 function Finished({ tx, post }: { tx: Transaction; post: (p: string, b: unknown) => Promise<unknown> | void }) {
   const [open, setOpen] = useState<{ url: string; title: string } | null>(null);
+  // PO paid, the bars come later: the order receipt and the order letter
+  const poMenunggu = tx.jenis === 'beli' && !!tx.po && tx.status === 'dibayar';
   const docs = [
-    ...(tx.notaUrl ? [{ url: tx.notaUrl, title: 'Nota' }] : []),
-    ...tx.documents.map((d) => ({ url: d.url, title: DOC_SHORT[d.kind] })),
+    ...(tx.notaUrl ? [{ url: tx.notaUrl, title: poMenunggu ? 'Bukti pemesanan' : 'Nota' }] : []),
+    ...tx.documents.map((d) => ({ url: d.url, title: tx.po && d.kind === 'pembelian' ? 'Surat pemesanan' : DOC_SHORT[d.kind] })),
     ...(tx.paidProofUrl ? [{ url: tx.paidProofUrl, title: tx.paidProof2Url ? 'Bukti transfer 1' : 'Bukti transfer' }] : []),
     ...(tx.paidProof2Url ? [{ url: tx.paidProof2Url, title: 'Bukti transfer 2' }] : []),
     ...tx.items.filter((it) => it.reportUrl).map((it) => ({ url: laporanPdfUrl(it.reportUrl!), title: tx.items.length > 1 ? `Laporan XRF · Barang ${it.no}` : 'Laporan XRF' })),
@@ -1195,7 +1198,7 @@ function Finished({ tx, post }: { tx: Transaction; post: (p: string, b: unknown)
   return (
     <>
       {open && <DocViewer url={open.url} title={open.title} onClose={() => setOpen(null)} />}
-      <h1 className="tb-judul">{tx.jenis === 'beli' ? 'Pembelian selesai' : 'Penjualan selesai'}</h1>
+      <h1 className="tb-judul">{poMenunggu ? 'Pesanan tercatat' : tx.jenis === 'beli' ? 'Pembelian selesai' : 'Penjualan selesai'}</h1>
       <div className="tb-grid kiri">
         <div className="tb-kolom">
           <RatingCard tx={tx} post={post} sapa />
@@ -1204,7 +1207,9 @@ function Finished({ tx, post }: { tx: Transaction; post: (p: string, b: unknown)
         <section className="card">
           <h2>Dokumen transaksi</h2>
           <p className="tb-sub">
-            {tx.jenis === 'beli'
+            {poMenunggu
+              ? `Pesanan ${tx.beli.length} keping logam mulia (${rupiah(totalTx(tx, 'final'))}) sudah lunas. Perkiraan tiba ${tanggalPanjang(tx.po!.estimasi)}; kami kabari lewat WhatsApp saat barang siap diambil di ${tx.branch.nama}. Bawa identitas yang sama saat mengambil. Pesanan yang sudah dibayar tidak dapat dibatalkan.`
+              : tx.jenis === 'beli'
               ? `${tx.beli.length} keping logam mulia (${rupiah(totalTx(tx, 'final'))}) sudah Anda terima.`
               : `Dana ${rupiah(totalTx(tx, 'final'))} sudah ${tx.bank ? `ditransfer ke ${tx.bank.bank} •••${tx.bank.norek.slice(-4)}${tx.bank2 ? ` dan ${tx.bank2.bank} •••${tx.bank2.norek.slice(-4)}` : ''}` : 'dibayarkan tunai'}.`}{' '}
             {tx.waSentAt ? `Seluruh dokumen transaksi sudah dikirim ke WhatsApp Anda${hp}. ` : ''}Anda juga dapat memindai kode QR di bawah ini, atau mengetuknya untuk membaca di sini.

@@ -2,10 +2,11 @@
 import type { FastifyInstance } from 'fastify';
 import { normSerial, rupiah, type ProdukLm, LM_RAJA_EMAS, gramasi } from '@rajaemas/shared';
 import { audit, one, q } from '../db.ts';
+import { tglIso } from '../txview.ts';
 import { type StaffSession } from '../auth.ts';
 import { publishTx } from '../realtime.ts';
 import { hargaWajar } from '../hargajual.ts';
-import { HttpError, bad, staffOf, txForStaff } from './bersama.ts';
+import { HttpError, bad, cekEstimasi, staffOf, txForStaff } from './bersama.ts';
 
 export async function beliRoutes(app: FastifyInstance) {
   // ---------- Beli Emas: bars the customer buys ----------
@@ -61,12 +62,34 @@ export async function beliRoutes(app: FastifyInstance) {
     return { ids };
   });
 
-  async function beliForStaff(s: StaffSession, bid: string) {
+  // PO (pre-order): the bars are not in the store. Switched on / off, with the estimated arrival, before the customer
+  // signs. Switching it on drops serial numbers typed so far (they are entered at pickup, when the bars are there).
+  app.post('/api/tx/:id/po', async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const t = await txForStaff(s, id);
+    if (t.status !== 'aktif' || t.jenis !== 'beli') throw bad('Bukan transaksi beli yang aktif');
+    if (t.step !== 'welcome' && t.step !== 'produk') throw bad('PO diatur sebelum persetujuan — kembali ke daftar produk dulu');
+    const b = (req.body ?? {}) as { po?: boolean; estimasi?: string | null };
+    const po = b.po === undefined ? !!t.po : b.po === true;
+    // estimasi not sent: the one already saved stays
+    const estimasi = !po ? null : b.estimasi === undefined ? (t.po_estimasi ? tglIso(t.po_estimasi) : null) : cekEstimasi(b.estimasi);
+    await q('UPDATE transactions SET po = $2, po_estimasi = $3 WHERE id = $1', [id, po, estimasi]);
+    let dihapus = 0;
+    if (po && !t.po) dihapus = (await q('UPDATE beli_items SET serial = NULL WHERE tx_id = $1 AND serial IS NOT NULL RETURNING id', [id])).length;
+    await audit(id, s.nama, 'tx.po', { po, estimasi, ...(dihapus ? { serialDihapus: dihapus } : {}) });
+    await publishTx(t.counter_id);
+    return { ok: true, po, estimasi };
+  });
+
+  async function beliForStaff(s: StaffSession, bid: string, serial = false) {
     const b = await one(
-      `SELECT b.*, t.counter_id, t.status, t.step FROM beli_items b JOIN transactions t ON t.id = b.tx_id WHERE b.id = $1 AND t.branch_id = $2`,
+      `SELECT b.*, t.counter_id, t.status, t.step, t.po FROM beli_items b JOIN transactions t ON t.id = b.tx_id WHERE b.id = $1 AND t.branch_id = $2`,
       [bid, s.branchId],
     );
     if (!b) throw new HttpError(404, 'Keping tidak ditemukan');
+    // PO picked up at the counter: the bars arrived, their serial numbers are entered before the handover is signed
+    if (serial && b.po && b.status === 'dibayar' && b.step === 'tanda_terima') return b;
     if (b.status !== 'aktif') throw bad('Transaksi sudah tidak aktif');
     if (b.step !== 'welcome' && b.step !== 'produk') throw bad('Nomor seri dan produk terkunci setelah tahap persetujuan');
     return b;
@@ -75,8 +98,9 @@ export async function beliRoutes(app: FastifyInstance) {
   app.patch('/api/beli/:id', async (req) => {
     const s = staffOf(req);
     const { id } = req.params as { id: string };
-    const b = await beliForStaff(s, id);
+    const b = await beliForStaff(s, id, true);
     if (b.tanpa_serial) throw bad('Keping ini dicatat tanpa nomor seri');
+    if (b.po && b.status === 'aktif') throw bad('PO: nomor seri diisi saat barang diambil');
     const raw = String((req.body as any)?.serial ?? '');
     const serial = normSerial(raw) || null;
     if (serial && !/^[A-Z0-9][A-Z0-9 ./-]{2,39}$/.test(serial)) throw bad('Nomor seri 3–40 karakter: huruf, angka, spasi, titik, - atau /');

@@ -406,7 +406,9 @@ export async function tabletRoutes(app: FastifyInstance) {
         const dipilih = tx.pembayaran?.metode ? tx.pembayaran : isMetodeBayar(metode) && metode !== 'bagi' ? { metode } : null;
         if (!dipilih) throw bad('Petugas belum memilih metode pembayaran');
         if (!pernyataan) throw bad('Centang pernyataan pembelian');
-        if (!tx.beli.length || tx.beli.some(kurangSerial)) throw bad('Daftar logam mulia belum lengkap');
+        // PO: no serial numbers yet — they are entered when the bars arrive and are picked up
+        if (!tx.beli.length || (!tx.po && tx.beli.some(kurangSerial))) throw bad('Daftar logam mulia belum lengkap');
+        if (tx.po && !tx.po.estimasi) throw bad('Perkiraan tanggal tiba PO belum diisi petugas');
         const m = /^data:image\/png;base64,(.+)$/.exec(signature ?? '');
         if (!m) throw bad('Tanda tangan wajib');
         const doc = await createDocument(tx.id, pembelianContent(tx, dipilih.metode), Buffer.from(m[1], 'base64'), signer(req)).catch((e) => {
@@ -417,7 +419,7 @@ export async function tabletRoutes(app: FastifyInstance) {
                   step = 'pembayaran', status = 'menunggu_pembayaran' WHERE id = $4 AND status = 'aktif'`,
           [doc.signaturePath, total, JSON.stringify(dipilih), tx.id],
         );
-        await audit(tx.id, 'pelanggan', 'tx.approve', { total, spb: doc.no, metode: dipilih.metode, ...(dipilih.metode === 'bagi' ? { bagian: tx.pembayaran?.bagian } : {}), keping: tx.beli.map((b) => ({ sku: b.sku, serial: b.serial, harga: b.harga })) });
+        await audit(tx.id, 'pelanggan', 'tx.approve', { total, spb: doc.no, metode: dipilih.metode, ...(tx.po ? { po: true, estimasi: tx.po.estimasi } : {}), ...(dipilih.metode === 'bagi' ? { bagian: tx.pembayaran?.bagian } : {}), keping: tx.beli.map((b) => ({ sku: b.sku, serial: b.serial, harga: b.harga })) });
       } else {
         const b = await batalkan(tx, cleanAlasan(tx.jenis, req.body, false), 'pelanggan', null);
         await audit(tx.id, 'pelanggan', 'tx.decline', { ...b, alasan: teksPembatalan(b), total });
@@ -594,6 +596,9 @@ export async function tabletRoutes(app: FastifyInstance) {
     const { token } = req.params as { token: string };
     const { counter, tx } = await txForDisplay(token, ['dibayar']);
     if (tx.jenis !== 'beli') throw bad('Penjualan emas tidak memakai tanda terima — selesai setelah dana dibayarkan');
+    // PO: only once the bars arrived and are being picked up at this counter, every serial number entered
+    if (tx.step !== 'tanda_terima') throw bad('Belum tahap serah terima');
+    if (tx.beli.some(kurangSerial)) throw bad('Petugas belum mencatat nomor seri semua keping');
     const b = req.body as { signature: string; konfirmasi: boolean };
     if (!b.konfirmasi) throw bad(tx.jenis === 'beli' ? 'Centang konfirmasi bahwa logam mulia sudah diterima' : 'Centang konfirmasi bahwa dana sudah diterima');
     const m = /^data:image\/png;base64,(.+)$/.exec(b.signature ?? '');
@@ -606,10 +611,11 @@ export async function tabletRoutes(app: FastifyInstance) {
     );
     await audit(tx.id, 'pelanggan', 'tx.receipt', {
       total: totalTx(tx, 'final'),
-      ...(tx.jenis === 'beli' ? { keping: tx.beli.map((x) => ({ sku: x.sku, serial: x.serial })) } : {}),
+      ...(tx.jenis === 'beli' ? { keping: tx.beli.map((x) => ({ sku: x.sku, serial: x.serial })), ...(tx.po ? { po: true } : {}) } : {}),
     });
     await publishTx(counter.id);
-    void autoWhatsApp(tx.id);
+    // PO: the customer was told about the order and the arrival; no message at pickup (CS can still send the nota)
+    if (!tx.po) void autoWhatsApp(tx.id);
     return { ok: true };
   });
 }

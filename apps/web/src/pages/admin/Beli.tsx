@@ -3,7 +3,7 @@
 // per bar, each with its serial number (unique per brand across all sales). Payment: cash or bank transfer.
 import { useEffect, useRef, useState } from 'react';
 import BuktiBagianList, { DaftarPembayaran } from '../../components/BuktiBagian';
-import { BRAND_LAIN, LM_RAJA_EMAS, METODE_BAYAR_LABEL, METODE_BELI_CS, cekRencanaSplit, SPLIT_BILL_MAKS, SPLIT_BILL_MIN, bolehSplitBill, STATUS_LABEL, buktiRekeningKurang, gramasi, kurangSerial, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type ProdukLm, type RekeningBeli as Rek, type Transaction } from '@rajaemas/shared';
+import { BRAND_LAIN, LM_RAJA_EMAS, PO_TAHAP_LABEL, poPerluFinance, poTahap, tanggalPanjang, METODE_BAYAR_LABEL, METODE_BELI_CS, cekRencanaSplit, SPLIT_BILL_MAKS, SPLIT_BILL_MIN, bolehSplitBill, STATUS_LABEL, buktiRekeningKurang, gramasi, kurangSerial, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type ProdukLm, type RekeningBeli as Rek, type Transaction } from '@rajaemas/shared';
 import { api } from '../../api';
 import TidakJadi from '../../components/TidakJadi';
 import { TtdCs } from '../../components/TtdCs';
@@ -162,6 +162,7 @@ export function BeliItems({ tx, run }: { tx: Transaction; run: Run }) {
           {tx.hargaJual && new Date(tx.hargaJual.diambil).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}
         </small>
       </header>
+      {editable && <PoSetel tx={tx} run={run} />}
       {editable && <TambahKeping tx={tx} run={run} />}
       {!tx.beli.length ? (
         <div className="body muted">Belum ada emas. Pilih jenis emas, gramasi, dan jumlah keping, lalu isi nomor seri tiap keping.</div>
@@ -188,7 +189,17 @@ export function BeliItems({ tx, run }: { tx: Transaction; run: Run }) {
                 <td className="num" data-label="Gramasi">
                   {gramasi(b.berat)}
                 </td>
-                <td data-label="Nomor seri">{b.tanpaSerial ? <span className="muted">tanpa nomor seri</span> : editable ? <SerialInput b={b} run={run} /> : <b style={{ letterSpacing: 1 }}>{b.serial}</b>}</td>
+                <td data-label="Nomor seri">
+                  {b.tanpaSerial ? (
+                    <span className="muted">tanpa nomor seri</span>
+                  ) : tx.po && !b.serial ? (
+                    <span className="muted">diisi saat barang diambil</span>
+                  ) : editable ? (
+                    <SerialInput b={b} run={run} />
+                  ) : (
+                    <b style={{ letterSpacing: 1 }}>{b.serial}</b>
+                  )}
+                </td>
                 <td className="num" data-label="Harga">
                   <b>{rupiah(b.harga)}</b>
                 </td>
@@ -205,13 +216,130 @@ export function BeliItems({ tx, run }: { tx: Transaction; run: Run }) {
         </table>
       )}
       <div className="body row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <span className={kurang ? 'pill bad' : tx.beli.length ? 'pill ok' : 'pill wait'}>
-          {kurang ? `${kurang} keping belum ada nomor seri` : tx.beli.length ? '✓ Nomor seri lengkap' : 'Belum ada keping'}
-        </span>
+        {tx.po ? (
+          <span className={tx.po.estimasi ? 'pill live' : 'pill bad'}>
+            PO · {tx.po.estimasi ? `perkiraan tiba ${tanggalPanjang(tx.po.estimasi)}` : 'isi perkiraan tiba'} · nomor seri diisi saat diambil
+          </span>
+        ) : (
+          <span className={kurang ? 'pill bad' : tx.beli.length ? 'pill ok' : 'pill wait'}>
+            {kurang ? `${kurang} keping belum ada nomor seri` : tx.beli.length ? '✓ Nomor seri lengkap' : 'Belum ada keping'}
+          </span>
+        )}
         <span>
           Total: <b style={{ fontSize: 20 }}>{rupiah(totalTx(tx, 'final'))}</b>
         </span>
       </div>
+    </div>
+  );
+}
+
+/** Today (device clock, WIB counters) as YYYY-MM-DD, for the date field's minimum. */
+const hariIni = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/**
+ * PO (pre-order): the bars the customer wants are not in the store. Paid in full now at today's locked price, picked up
+ * at this store when the Head Store marks them arrived; serial numbers are entered then. Set before the customer signs.
+ */
+function PoSetel({ tx, run }: { tx: Transaction; run: Run }) {
+  const po = !!tx.po;
+  const [tgl, setTgl] = useState(tx.po?.estimasi ?? '');
+  useEffect(() => setTgl(tx.po?.estimasi ?? ''), [tx.po?.estimasi]);
+  const ubah = (aktif: boolean) => {
+    if (aktif && tx.beli.some((b) => b.serial) && !confirm('Nomor seri yang sudah diisi akan dihapus — nomor seri PO diisi saat barang diambil. Lanjutkan?')) return;
+    run(() => api(`/api/tx/${tx.id}/po`, { body: { po: aktif } }), aktif ? 'Dicatat sebagai PO (pre-order)' : 'Bukan PO lagi');
+  };
+  return (
+    <div className={`body po-setel${po ? ' aktif' : ''}`}>
+      <label className="po-setel-cek">
+        <input type="checkbox" checked={po} onChange={(e) => ubah(e.target.checked)} />
+        <span>
+          <b>PO (pre-order)</b> — barang belum ada di store. Pelanggan melunasi sekarang (harga dikunci, tidak bisa dibatalkan) dan mengambilnya di store ini
+          setelah barang tiba.
+        </span>
+      </label>
+      {po && (
+        <label className="po-setel-tgl">
+          Perkiraan tiba
+          <input
+            type="date"
+            className="in"
+            min={hariIni()}
+            value={tgl}
+            onChange={(e) => {
+              setTgl(e.target.value);
+              if (e.target.value) run(() => api(`/api/tx/${tx.id}/po`, { body: { po: true, estimasi: e.target.value } }), 'Perkiraan tiba disimpan');
+            }}
+          />
+        </label>
+      )}
+    </div>
+  );
+}
+
+type PoBaris = { id: string; no: string; nama: string; hp: string; total: number; estimasi: string | null; tahap: string; di_counter: string | null; keping: { nama: string }[] };
+
+/** Idle counter: orders of this store whose bars arrived — the customer came back, the pickup starts here. */
+export function AmbilPo({ counterId, run }: { counterId: string; run: Run }) {
+  const [rows, setRows] = useState<PoBaris[] | null>(null);
+  const [buka, setBuka] = useState(false);
+  const [cari, setCari] = useState('');
+  useEffect(() => {
+    let hidup = true;
+    const muat = () => api<{ rows: PoBaris[] }>('/api/po?tahap=tiba').then((r) => hidup && setRows(r.rows)).catch(() => {});
+    void muat();
+    const t = setInterval(muat, 30_000);
+    return () => {
+      hidup = false;
+      clearInterval(t);
+    };
+  }, []);
+  if (!rows?.length) return null;
+  const c = cari.trim().toLowerCase();
+  const tampil = rows.filter((r) => !c || r.no.toLowerCase().includes(c) || r.nama.toLowerCase().includes(c) || r.hp.includes(c));
+  return (
+    <div className="card po-ambil" style={{ marginBottom: 16 }}>
+      <header>
+        <span>
+          <span className="ms" aria-hidden>
+            inventory_2
+          </span>{' '}
+          PO siap diambil · {rows.length}
+        </span>
+        <button className="btn ghost sm" onClick={() => setBuka((v) => !v)}>
+          {buka ? 'Tutup' : 'Ambil PO'}
+        </button>
+      </header>
+      {buka && (
+        <div className="body">
+          <input className="in" placeholder="Cari no. transaksi / nama / HP" value={cari} onChange={(e) => setCari(e.target.value)} style={{ marginBottom: 8, width: '100%' }} />
+          <ul className="po-ambil-list">
+            {tampil.map((r) => (
+              <li key={r.id}>
+                <div>
+                  <b>{r.nama}</b> · {r.no}
+                  <small className="muted">
+                    {r.keping.length} keping · {rupiah(r.total)}
+                    {r.di_counter ? ` · sedang di ${r.di_counter}` : ''}
+                  </small>
+                </div>
+                <button
+                  className="btn gold sm"
+                  onClick={() => {
+                    if (!confirm(`Mulai pengambilan PO ${r.no} atas nama ${r.nama} di counter ini? Pastikan identitas pengambil sama dengan pemesan.`)) return;
+                    run(() => api(`/api/counters/${counterId}/po-ambil`, { body: { id: r.id } }), 'Pengambilan PO dimulai — isi nomor seri setiap keping');
+                  }}
+                >
+                  Ambil di sini
+                </button>
+              </li>
+            ))}
+            {!tampil.length && <li className="muted">Tidak ada PO yang cocok.</li>}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
@@ -249,6 +377,9 @@ function SerialInput({ b, run }: { b: BeliItem; run: Run }) {
 export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close: () => void }) {
   const total = totalTx(tx, 'final');
   const menungguFinance = tx.status === 'menunggu_pembayaran' && !!tx.masuk?.diajukanAt;
+  // PO paid, the bars not in the store yet (picked up later); and PO paid in cash: no Finance, the Head Store only
+  const poMenunggu = !!tx.po && tx.status === 'dibayar' && tx.step === 'selesai';
+  const tanpaFinance = !!tx.po && !poPerluFinance(tx.pembayaran);
   const [batal, setBatal] = useState(false);
   const [metode, setMetode] = useState<MetodeBayar>(tx.pembayaran?.metode ?? 'tunai');
   const [diterima, setDiterima] = useState('');
@@ -320,7 +451,7 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
         <ol style={{ margin: '10px 0 0', paddingLeft: 18, fontSize: 13 }}>
           {tx.beli.map((b) => (
             <li key={b.id}>
-              {b.nama} · <b>{b.serial ?? 'tanpa nomor seri'}</b>
+              {b.nama} · <b>{b.serial ?? (tx.po && !b.tanpaSerial ? 'nomor seri saat diambil' : 'tanpa nomor seri')}</b>
             </li>
           ))}
         </ol>
@@ -328,11 +459,19 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
 
       <div className="card grow" style={{ minWidth: 320 }}>
         <header>
-          {tx.status === 'menunggu_pembayaran' && 'Pembayaran'}
-          {tx.status === 'dibayar' && 'Serah terima'}
+          {tx.status === 'menunggu_pembayaran' && (tx.po ? 'Pembayaran PO' : 'Pembayaran')}
+          {tx.status === 'dibayar' && (poMenunggu ? 'PO tercatat' : tx.po ? 'Pengambilan PO' : 'Serah terima')}
           {tx.status === 'lunas' && 'Selesai'}
           <span className={`pill ${tx.status === 'lunas' ? 'ok' : 'live'}`}>
-            {tx.status === 'dibayar' ? 'Menunggu serah terima' : menungguFinance ? (tx.headStore ? 'Menunggu verifikasi Finance' : 'Menunggu validasi Head Store') : STATUS_LABEL[tx.status]}
+            {poMenunggu
+              ? PO_TAHAP_LABEL[poTahap(tx)]
+              : tx.status === 'dibayar'
+                ? 'Menunggu serah terima'
+                : menungguFinance
+                  ? tx.headStore
+                    ? 'Menunggu verifikasi Finance'
+                    : 'Menunggu validasi Head Store'
+                  : STATUS_LABEL[tx.status]}
           </span>
         </header>
         <div className="body">
@@ -342,14 +481,26 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                 hourglass_top
               </span>
               <div>
-                <b>{tx.headStore ? 'Menunggu Finance memastikan uang sudah masuk' : 'Menunggu Head Store memvalidasi, lalu Finance memastikan uang masuk'}</b>
+                <b>
+                  {tanpaFinance
+                    ? 'Menunggu Head Store memvalidasi pembayaran tunai'
+                    : tx.headStore
+                      ? 'Menunggu Finance memastikan uang sudah masuk'
+                      : 'Menunggu Head Store memvalidasi, lalu Finance memastikan uang masuk'}
+                </b>
                 <p>
                   Pembayaran {tx.pembayaran ? METODE_BAYAR_LABEL[tx.pembayaran.metode].toLowerCase() : ''} {rupiah(total)}
                   {rincianTeks} dicatat
                   {tx.masuk?.diajukanOleh ? ` oleh ${tx.masuk.diajukanOleh}` : ''} pukul{' '}
                   {new Date(tx.masuk!.diajukanAt!).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
                   {kembalian ? ` · kembalian ${rupiah(kembalian)}` : ''}.{' '}
-                  <b>Jangan serahkan logam mulia dulu</b> — halaman ini dan tablet pembeli berlanjut ke serah terima begitu Head Store dan Finance memverifikasinya.
+                  {tx.po ? (
+                    <>PO tercatat lunas begitu {tanpaFinance ? 'Head Store memvalidasinya' : 'Head Store dan Finance memverifikasinya'}; bukti pemesanan tampil di tablet pembeli dan dikirim ke WhatsApp.</>
+                  ) : (
+                    <>
+                      <b>Jangan serahkan logam mulia dulu</b> — halaman ini dan tablet pembeli berlanjut ke serah terima begitu Head Store dan Finance memverifikasinya.
+                    </>
+                  )}
                 </p>
                 {tx.buktiBagian?.length ? (
                   <BuktiBagianList bagian={tx.buktiBagian} no={tx.no} />
@@ -567,8 +718,28 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
             </>
           )}
 
-          {(tx.status === 'dibayar' || tx.status === 'lunas') && <TtdCs tx={tx} run={run} />}
-          {tx.status === 'dibayar' && (
+          {poMenunggu && (
+            <div className="beli-finance po-tercatat" role="status">
+              <span className="ms" aria-hidden>
+                inventory_2
+              </span>
+              <div>
+                <b>{tx.po!.tibaAt ? 'Barang PO sudah tiba — siap diambil' : 'Pesanan lunas — menunggu barang tiba'}</b>
+                <p>
+                  Perkiraan tiba <b>{tanggalPanjang(tx.po!.estimasi)}</b>. Head Store menandai barang tiba di menu PO, lalu pelanggan dikabari lewat WhatsApp dan
+                  mengambilnya di store ini (tombol <b>Ambil PO</b> di konsol saat counter kosong). Nomor seri diisi saat diambil.
+                </p>
+                {tx.notaUrl && (
+                  <a href={tx.notaUrl} target="_blank" rel="noreferrer">
+                    Bukti pemesanan
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+          {tx.po && tx.status === 'dibayar' && tx.step === 'tanda_terima' && <SerialPengambilan tx={tx} run={run} />}
+          {(tx.status === 'dibayar' || tx.status === 'lunas') && !poMenunggu && <TtdCs tx={tx} run={run} />}
+          {tx.status === 'dibayar' && !poMenunggu && (
             <p style={{ marginTop: 0 }}>
               ✓ Pembayaran {tx.pembayaran ? METODE_BAYAR_LABEL[tx.pembayaran.metode].toLowerCase() : ''} tercatat{rincianTeks}
               {kembalian ? ` · kembalian ${rupiah(kembalian)}` : ''}. Serahkan{' '}
@@ -600,9 +771,9 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
             )}
           </p>
           <button
-            className={tx.status === 'lunas' ? 'btn' : 'btn ghost'}
+            className={tx.status === 'lunas' || poMenunggu ? 'btn' : 'btn ghost'}
             onClick={() => {
-              if (tx.status !== 'lunas' && !confirm('Serah terima belum ditandatangani pembeli. Tetap tutup counter?')) return;
+              if (tx.status !== 'lunas' && !poMenunggu && !confirm(tx.po && tx.status === 'dibayar' ? 'Serah terima PO belum ditandatangani pembeli. Tutup counter? PO tetap bisa diambil lagi dari Ambil PO.' : 'Serah terima belum ditandatangani pembeli. Tetap tutup counter?')) return;
               close();
             }}
           >
@@ -610,6 +781,40 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** PO pickup: the bars arrived — CS enters / scans every serial number before the customer signs the handover. */
+function SerialPengambilan({ tx, run }: { tx: Transaction; run: Run }) {
+  const kurang = tx.beli.filter(kurangSerial).length;
+  return (
+    <div className="po-serial">
+      <p style={{ marginTop: 0 }}>
+        Pengambilan PO{tx.po?.ambilOleh ? ` oleh ${tx.po.ambilOleh}` : ''}. Cocokkan identitas pengambil dengan pemesan ({tx.customer.nama}), lalu isi nomor seri setiap keping
+        dari kemasannya. Tablet pembeli menampilkan serah terima setelah semua nomor seri terisi.
+      </p>
+      <table className="items stackable">
+        <thead>
+          <tr>
+            <th>No</th>
+            <th>Keping</th>
+            <th>Nomor seri</th>
+          </tr>
+        </thead>
+        <tbody>
+          {tx.beli.map((b) => (
+            <tr key={b.id}>
+              <td data-label="No">{b.no}</td>
+              <td data-label="Keping">
+                <b>{b.nama}</b>
+              </td>
+              <td data-label="Nomor seri">{b.tanpaSerial ? <span className="muted">tanpa nomor seri</span> : <SerialInput b={b} run={run} />}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <span className={kurang ? 'pill bad' : 'pill ok'}>{kurang ? `${kurang} keping belum ada nomor seri` : '✓ Nomor seri lengkap — menunggu tanda tangan pembeli'}</span>
     </div>
   );
 }

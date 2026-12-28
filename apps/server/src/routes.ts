@@ -16,6 +16,7 @@ import { checkerRoutes } from './routes/checker.ts';
 import { itemRoutes } from './routes/items.ts';
 import { pengukuranRoutes } from './routes/pengukuran.ts';
 import { beliRoutes } from './routes/beli.ts';
+import { poRoutes } from './routes/po.ts';
 import { edgeRoutes } from './routes/edge.ts';
 import { tabletRoutes } from './routes/tablet.ts';
 import { publikRoutes } from './routes/publik.ts';
@@ -43,6 +44,7 @@ export async function routes(app: FastifyInstance) {
   await itemRoutes(app);
   await pengukuranRoutes(app);
   await beliRoutes(app);
+  await poRoutes(app);
   await edgeRoutes(app);
   await tabletRoutes(app);
   await publikRoutes(app);

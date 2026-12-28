@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { LM_RAJA_EMAS, gram, gramasi, persen, rupiah, type ButirSurat, type DocRef } from '@rajaemas/shared';
+import { LM_RAJA_EMAS, gram, gramasi, persen, rupiah, tanggalPanjang, type ButirSurat, type DocRef } from '@rajaemas/shared';
 import { api } from '../../api';
 import { DalamBerkas } from '../../components/berkas';
 import { Brand, PrintBar, Qr } from '../../components/ui';
@@ -66,6 +66,8 @@ interface Doc {
     } | null;
     kepemilikan_no?: string | null;
     keping?: { no: number; sku: string | null; jenis?: string; nama: string; berat: number; serial: string | null; harga: number }[];
+    /** PO (pre-order) order letter: estimated arrival; serial numbers come at pickup */
+    po?: { estimasi: string | null };
     metode_bayar?: string;
     pernyataan: string[];
     /** Ownership letter in Legal's wording (Surat Pernyataan Kepemilikan, Asal-Usul, dan Keabsahan Barang). */
@@ -228,7 +230,9 @@ export default function Dokumen({ slug: slugProp }: { slug?: string }) {
 
         {buy && c.keping && (
           <>
-            <p style={{ fontSize: 14 }}>membeli dari Raja Emas logam mulia berikut:</p>
+            <p style={{ fontSize: 14 }}>
+              {c.po ? `memesan (pre-order) dari Raja Emas logam mulia berikut, perkiraan tiba ${tanggalPanjang(c.po.estimasi)}:` : 'membeli dari Raja Emas logam mulia berikut:'}
+            </p>
             <table>
               <thead>
                 <tr>
@@ -249,7 +253,7 @@ export default function Dokumen({ slug: slugProp }: { slug?: string }) {
                       </div>
                     </td>
                     <td>
-                      {k.serial ? <b>{k.serial}</b> : 'tanpa nomor seri'}
+                      {k.serial ? <b>{k.serial}</b> : c.po ? 'dicatat saat diambil' : 'tanpa nomor seri'}
                     </td>
                     <td style={{ textAlign: 'right' }}>{rupiah(k.harga)}</td>
                   </tr>
