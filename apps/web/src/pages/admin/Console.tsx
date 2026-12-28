@@ -71,6 +71,7 @@ import {
   potonganTransfer,
   potonganTx,
   tahapXrf,
+  type TahapCek,
 } from '@rajaemas/shared';
 import { api, fmtTime, getToken, setToken, tautanFile, useCounterLive, type AntrianCall, type UnassignedXrf } from '../../api';
 import { ELEMENT_NAMES } from '../../components/customer';
@@ -1463,32 +1464,6 @@ function ActiveTx({
   const selesai = (it: Transaction['items'][number]) => itemBeres(it, phase) && xrfJalanItem !== it.id;
   // Without a choice by CS: the first item that is not done yet.
   const item = useMemo(() => tx.items.find((i) => i.id === sel) ?? tx.items.find((i) => !selesai(i)) ?? tx.items[0] ?? null, [tx, sel, phase]);
-  // When the item being checked becomes done, move on to the next unfinished one (after it, then from the
-  // top), so the next weight / photo / XRF never lands on the item that was just finished.
-  const [autoNote, setAutoNote] = useState<string | null>(null);
-  const prevDone = useRef<Record<string, boolean>>({});
-  const prevItem = useRef<string | null>(null);
-  useEffect(() => {
-    const cur = prevItem.current ? tx.items.find((i) => i.id === prevItem.current) : null;
-    // one item at a time: a finished item stays on screen ("Periksa barang berikutnya")
-    if (cur && !fokus && prevDone.current[cur.id] === false && selesai(cur)) {
-      const at = tx.items.findIndex((i) => i.id === cur.id);
-      const next = [...tx.items.slice(at + 1), ...tx.items.slice(0, at)].find((i) => !selesai(i));
-      if (next) {
-        setSel(next.id);
-        setAutoNote(`✓ Item ${cur.no} (${cur.nama}) selesai — otomatis lanjut ke Item ${next.no} (${next.nama})`);
-      } else setAutoNote(`✓ Item ${cur.no} selesai — semua ${tx.items.length} item sudah diperiksa`);
-    }
-    prevDone.current = Object.fromEntries(tx.items.map((i) => [i.id, selesai(i)]));
-  }, [tx, phase, xrfJalanItem, fokus]);
-  useEffect(() => {
-    prevItem.current = item?.id ?? null;
-  }, [item?.id]);
-  useEffect(() => {
-    if (!autoNote) return;
-    const t = setTimeout(() => setAutoNote(null), 8000);
-    return () => clearTimeout(t);
-  }, [autoNote]);
   const p = item ? item[phase] : null;
   const STEPS = stepsFor(tx.jenis);
   const beli = tx.jenis === 'beli';
@@ -1631,6 +1606,7 @@ function ActiveTx({
       }
       xrfJalan={live.xrfProcessing?.itemId === item.id}
       onItem={setSel}
+      onTahap={(t) => run(() => api(`/api/items/${item.id}/tahap`, { body: { phase, tahap: t } }))}
       foto={<GoldPhoto itemId={item.id} phase={phase} saved={p.foto} live={live} run={run} />}
       berat={
         <>
@@ -1667,6 +1643,10 @@ function ActiveTx({
               {ubahKadar ? 'Tutup pilihan kadar' : `Ubah kadar untuk ${cek ? 'hasil' : 'harga'}`}
             </button>
           </>
+        ) : !fokus && itemSelesaiNow && nextItem ? (
+          <button type="button" className="cs-tahap-link" onClick={() => setSel(nextItem.id)}>
+            Periksa barang berikutnya
+          </button>
         ) : undefined
       }
     />
@@ -1816,7 +1796,6 @@ function ActiveTx({
               {tx.step === 'validasi' && <small>validasi</small>}
             </header>
             {awal && <AddItem txId={tx.id} run={run} />}
-            {autoNote && !awal && <div className="auto-next">{autoNote}</div>}
             <ItemTable
               tx={tx}
               phase={phase}
@@ -1964,7 +1943,7 @@ function ActiveTx({
 }
 
 
-type Tahap = 'merek' | 'foto' | 'berat' | 'xrf' | 'bongkar' | 'xrf2' | 'air' | 'kode';
+type Tahap = TahapCek;
 /** The check stages of one item and which are saved. Jewellery, first check: XRF 1 → the customer agrees on the
  *  tablet to take it apart → XRF 2 → water scale. */
 /** Jual of a logam mulia: checked by its code (serial, weight, photo) in the first check; nothing in Validasi. */
@@ -2003,8 +1982,8 @@ function tahapItem(tx: Transaction, item: Item, phase: Phase, xrfJalan: boolean)
 }
 /**
  * Figma "Periksa emas pelanggan": the stage of the selected item on the left (camera + its controls), and on the
- * right the item with arrows to the other items and its four stages (Tersimpan / Sekarang / Belum). The stage
- * moves on by itself when one is saved; a tapped stage stays until the next save.
+ * right the item with arrows to the other items and its four stages (Tersimpan / Sekarang / Belum). A saved stage
+ * stays open until CS presses "Selanjutnya" (or a stage in the list); the customer tablet shows the same stage.
  */
 function TahapPeriksa({
   tx,
@@ -2012,6 +1991,7 @@ function TahapPeriksa({
   phase,
   xrfJalan,
   onItem,
+  onTahap,
   foto,
   berat,
   beratSub,
@@ -2035,6 +2015,8 @@ function TahapPeriksa({
   /** the XRF test of this item is running: its stage is not done yet, however many points are in */
   xrfJalan: boolean;
   onItem: (id: string) => void;
+  /** CS opened this stage: the customer tablet follows */
+  onTahap: (t: Tahap) => void;
   foto: ReactNode;
   berat: ReactNode;
   beratSub: string;
@@ -2049,13 +2031,24 @@ function TahapPeriksa({
   const wajib = phase === 'awal' && wajibAir(item.jenis);
   const { bongkar, xrf1, done, urutan } = tahapItem(tx, item, phase, xrfJalan);
   const buka = urutan.find((t) => !done[t]) ?? 'air';
-  const [tahap, setTahap] = useState<Tahap>(buka);
-  const last = useRef<string | null>(null);
+  // the stage recorded for this item (reopened item, other console); one that no longer applies does not count
+  const rekam = tx.tahapTablet?.itemId === item.id && tx.tahapTablet.phase === phase && urutan.includes(tx.tahapTablet.tahap) ? tx.tahapTablet.tahap : null;
+  const [pilih, setPilih] = useState<{ item: string; tahap: Tahap } | null>(null);
+  const tahap: Tahap = pilih?.item === item.id && urutan.includes(pilih.tahap) ? pilih.tahap : (rekam ?? buka);
+  const bukaTahap = (t: Tahap) => {
+    setPilih({ item: item.id, tahap: t });
+    if (t !== rekam) onTahap(t);
+  };
   useEffect(() => {
-    const k = `${item.id}:${phase}:${buka}`;
-    if (last.current !== k) setTahap(buka);
-    last.current = k;
-  }, [item.id, phase, buka]);
+    if (rekam) setPilih({ item: item.id, tahap: rekam });
+  }, [rekam]);
+  // an item just opened (or its stages changed): its current stage goes to the tablet
+  const berlaku = urutan.includes(tahap);
+  useEffect(() => {
+    if (!rekam) bukaTahap(tahap);
+  }, [item.id, phase, berlaku, urutan.join()]);
+  // a finished item has its own next action (kaki); its other stages, e.g. an optional water scale, open from the list
+  const berikut = done[tahap] && !kaki ? urutan[urutan.indexOf(tahap) + 1] : undefined;
   const at = tx.items.findIndex((i) => i.id === item.id);
   const prev = tx.items[at - 1];
   const next = tx.items[at + 1];
@@ -2109,7 +2102,7 @@ function TahapPeriksa({
         {/* XRF 1 done, the customer has not answered yet: CS chooses the XRF 1 result shown on the tablet */}
         {bongkar && done.xrf && !p.bongkar && (tahap === 'xrf' || tahap === 'bongkar') && pilihXrf1}
         {/* XRF 2 done, no water scale yet: CS may already choose the kadar (the XRF 2 average counts by default). The
-            stage moves on to the water scale by itself, so the card stays there until that one is saved or skipped. */}
+            card stays at the water scale too, until that one is saved or skipped. */}
         {bongkar && done.xrf2 && !done.air && (tahap === 'xrf2' || tahap === 'air') && pilihXrf2}
       </div>
       <div className="card cs-tahap">
@@ -2133,7 +2126,7 @@ function TahapPeriksa({
         <ol className="cs-tahap-daftar">
           {urutan.map((t, i) => (
             <li key={t}>
-              <button type="button" className={`${tahap === t ? 'now' : ''}${done[t] ? ' done' : ''}`} aria-current={tahap === t ? 'step' : undefined} onClick={() => setTahap(t)}>
+              <button type="button" className={`${tahap === t ? 'now' : ''}${done[t] ? ' done' : ''}`} aria-current={tahap === t ? 'step' : undefined} onClick={() => bukaTahap(t)}>
                 <span className="cs-tahap-no">{i + 1}</span>
                 <span className="cs-tahap-nama">
                   {bongkar && (t === 'xrf2' || t === 'air') ? (t === 'xrf2' ? 'Uji XRF 2' : 'Timbangan air') : label[t]}
@@ -2145,7 +2138,16 @@ function TahapPeriksa({
             </li>
           ))}
         </ol>
-        {kaki && <div className="cs-tahap-kaki">{kaki}</div>}
+        {(berikut || kaki) && (
+          <div className="cs-tahap-kaki">
+            {berikut && (
+              <button type="button" className="btn cs-tahap-lanjut" onClick={() => bukaTahap(berikut)}>
+                Selanjutnya
+              </button>
+            )}
+            {kaki}
+          </div>
+        )}
       </div>
     </div>
   );

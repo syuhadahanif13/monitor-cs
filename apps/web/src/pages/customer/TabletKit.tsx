@@ -27,6 +27,7 @@ import {
   wajibAir,
   type Item,
   type Phase,
+  type TahapCek,
   type Transaction,
   kadarXrf1,
 } from '@rajaemas/shared';
@@ -184,6 +185,8 @@ function BeratLangsung({ live }: { live: Live }) {
   );
 }
 type Tahap = 'foto' | 'timbang' | 'air' | 'xrf' | 'bongkar' | 'xrf2';
+/** Console stage → stage on this tablet (LM checked by its code has its own screen; brand and condition have none). */
+const DARI_KONSOL: Record<TahapCek, Tahap | null> = { merek: 'foto', foto: 'foto', berat: 'timbang', xrf: 'xrf', bongkar: 'bongkar', xrf2: 'xrf2', air: 'air', kode: null };
 
 /**
  * "Tahapan pemeriksaan" of the item being checked. A logam mulia in a jual is checked by its code (serial number,
@@ -288,7 +291,10 @@ function TahapanUji({
   const airBaru = !airJalan && airs.some((a) => Date.now() - new Date(a.at).getTime() < 120_000);
   // XRF 1 done and the customer has not answered yet: the question stays in front until they do
   const tanya = bongkar && xrfSelesai && !p.bongkar && !xrfJalan ? cari('bongkar') : undefined;
-  const otomatis = (tanya ?? tahap.find((t) => t.jalan) ?? (airBaru ? cari('air') : undefined) ?? tahap.find((t) => !t.selesai && !t.opsional) ?? tahap.find((t) => t.selesai && t.key === 'air') ?? cari('xrf')!).key;
+  // CS opened a stage: a finished stage stays here until CS opens the next one; only a test running now goes before it.
+  const rekam = tx.tahapTablet?.itemId === item.id && tx.tahapTablet.phase === phase ? tx.tahapTablet.tahap : null;
+  const dibuka = rekam ? cari(DARI_KONSOL[rekam] as Tahap) : undefined;
+  const otomatis = ((dibuka && (tahap.find((t) => t.jalan) ?? dibuka)) ?? tanya ?? tahap.find((t) => t.jalan) ?? (airBaru ? cari('air') : undefined) ?? tahap.find((t) => !t.selesai && !t.opsional) ?? tahap.find((t) => t.selesai && t.key === 'air') ?? cari('xrf')!).key;
   const [pilih, setPilih] = useState<Tahap | null>(null);
   useEffect(() => setPilih(null), [otomatis, item.id]); // a new stage starts: follow it again
   const aktif = pilih ?? otomatis;
@@ -346,7 +352,7 @@ function TahapanUji({
           {aktif === 'air' && (
             <AirReveal cek={tx.jenis === 'cek'} item={item} phase={phase} live={live.airLive} feed={live.frames.air ? live.feed : undefined} running={airJalan} since={live.airRun?.startedAt} />
           )}
-          {aktif === 'bongkar' && <TanyaBongkar tx={tx} item={item} siap={xrfSelesai} onJawab={onBongkar} />}
+          {aktif === 'bongkar' && <TanyaBongkar tx={tx} item={item} siap={xrfSelesai && (!dibuka || tahap.indexOf(dibuka) >= tahap.findIndex((t) => t.key === 'bongkar'))} onJawab={onBongkar} />}
           {(aktif === 'xrf' || aktif === 'xrf2') && <XrfReveal cek={tx.jenis === 'cek'} item={item} phase={phase} tahap={aktif === 'xrf2' ? 2 : 1} processing={!!proc && proc.itemId === item.id} since={proc?.itemId === item.id ? proc.startedAt : undefined} />}
         </div>
       </section>

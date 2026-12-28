@@ -1822,7 +1822,6 @@ td .rek-badge { white-space: nowrap; }
 .display .doc-tile b { white-space: normal; text-align: center; }
 
 /* console: notice when the next unfinished item was selected automatically */
-.auto-next { margin: 0 var(--s5) var(--s3); padding: 10px 14px; border-radius: var(--r-md); background: var(--c-success-soft, #F0FDF4); color: var(--c-success, #16A34A); font-size: 14px; font-weight: 600; }
 /* Timbangan air dari kamera: angka di layar alat → berat di udara / di air / kadar */
 .air-cam-take { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; font-size: 13px; }
 
@@ -3145,7 +3144,6 @@ html body.has-appnav.cs-nav-bawah .toast { bottom: calc(92px + env(safe-area-ins
 
 .card.cs-rincian { padding: 20px; overflow: visible; }
 html body .card.cs-rincian > header { padding: 0 0 14px; font-size: 18px; line-height: 26px; font-weight: 700; color: var(--fg-text); }
-.cs-rincian > .auto-next { margin: 0 0 12px; }
 .cs-rincian > .body { padding: 0; }
 .cs-rincian > .items-wrap, .cs-rincian > table.items { margin: 0; }
 .cs-jumlah { padding-top: 12px !important; text-align: right; font-size: 15px; color: var(--fg-text-2); }

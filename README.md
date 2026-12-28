@@ -56,6 +56,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 | XRF satu alat per cabang | Selama satu counter menguji, counter lain menunggu; hasil alat masuk ke counter yang sedang menguji | [5.5a](#55a-alat-xrf-truex-lanscientific--tablet-edge--xrf_device_readings) |
 | Timbangan edge Head Store bergantian | Counter yang dilayani satu edge Head Store berbagi timbangannya: satu counter menimbang pada satu waktu, dari *Mulai uji timbangan* sampai berat ditetapkan atau dibatalkan; counter lain mendapat *Timbangan sedang dipakai Counter N*. Seperti XRF yang sudah bergantian | [8](#edge-linux-orange-pi--mini-pc--laptop) |
 | Edge akun Head Store | Edge yang login dengan akun Head Store terpasang di satu counter dan melayani semua CS di sana | [8](#edge-linux-orange-pi--mini-pc--laptop) |
+| Tablet mengikuti tahap CS | Tahap cek yang selesai tetap tampil di tablet pelanggan (dan di konsol) sampai CS menekan **Selanjutnya** atau membuka tahap lain; begitu juga barang yang selesai, sampai CS membuka barang berikutnya. Uji yang sedang berjalan selalu tampil. Migrasi `0040_tahap_tablet.sql` | [6](#6-alur-kerja-di-counter-8-tahap) |
 | Bongkar perhiasan | Setelah XRF 1, pelanggan menyetujui pembongkaran di tablet, lalu XRF 2 dan timbangan air. Ditanya ulang untuk setiap item perhiasan: tolak di satu item = item itu dikembalikan dan item lain lanjut; tolak di item terakhir = tidak jadi | [6](#6-alur-kerja-di-counter-8-tahap) |
 | Pelanggan lama IONBIT | Pelanggan dari CRM IONBIT dikenali; No. HP dan status ulasan Google terisi | [5.8](#58-identitas-pelanggan-ktp--verifikasi-dukcapil-atau-sim--paspor) |
 | Bukti tunai & ulasan | Foto serah terima uang tunai wajib dan tampil di Finance; ulasan Google ditandai dengan foto bukti | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
@@ -1588,6 +1589,7 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | POST | `/api/counters/:cid/close` | Kosongkan counter setelah selesai/batal |
 | POST | `/api/counters/:cid/weighing` | `{on}` mulai/berhenti membaca timbangan |
 | GET | `/api/tx/:id` | Detail transaksi |
+| POST | `/api/items/:id/tahap` | `{phase, tahap}` tahap cek yang dibuka CS (`merek`, `foto`, `berat`, `xrf`, `bongkar`, `xrf2`, `air`, `kode`); tablet pelanggan ikut |
 | POST | `/api/tx/:id/step` | `{step}` pindah tahap (dengan pemeriksaan syarat) |
 | POST | `/api/tx/:id/cancel` | `{alasanKode, catatan?}` tidak jadi / batalkan |
 | POST | `/api/tx/:id/split` | Jual di tahap Tinjau: `{jumlah1, pihak2?}` bagi dana ke dua rekening (rekening 1 = `jumlah1`, rekening 2 = sisa, masing-masing ≥ Rp10.000); `pihak2: {ktpRef, nik, nama, hubungan}` bila rekening 2 atas nama orang lain (`ktpRef` dari `POST /api/counters/:cid/ktp`), `'tetap'` untuk memakai KTP kedua yang sudah tersimpan; `{jumlah1: null}` kembali ke satu rekening |
@@ -1907,6 +1909,7 @@ Migrasi sesudah baseline:
 | `0037_biaya_transfer.sql` | `transactions.biaya_transfer` (biaya admin bank Rp6.500 untuk transfer selain BCA di bawah Rp20 juta) |
 | `0038_meterai_kertas.sql` | `transactions.meterai_kertas` (surat kepemilikan di kertas dengan meterai tempel, bukan e-meterai) |
 | `0039_lm_merek.sql` | `items.lm_merek`, `lm_kondisi`, `lm_serial` (logam mulia di Jual: merek, kondisi, nomor seri LM Raja Emas) |
+| `0040_tahap_tablet.sql` | `transactions.tahap_tablet` (tahap cek yang dibuka CS: item, fase, tahap; diikuti tablet pelanggan) |
 
 Status transaksi jual: `aktif` → `menunggu_validasi` (Head Store) → `menunggu_pembayaran` → `lunas`, atau `batal`.
 Revisi mengembalikan `menunggu_pembayaran` ke `menunggu_validasi` selama belum dibayar.

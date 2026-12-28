@@ -373,7 +373,8 @@ function Checking({
 }) {
   const proc = live.xrfProcessing;
   const air = live.airRun?.phase === phase ? live.airRun.itemId : null;
-  const item = (proc && tx.items.find((i) => i.id === proc.itemId)) || (air && tx.items.find((i) => i.id === air)) || currentItem(tx, phase);
+  // the item CS has open stays here when it is done, until CS opens another one
+  const item = (proc && tx.items.find((i) => i.id === proc.itemId)) || (air && tx.items.find((i) => i.id === air)) || (tx.tahapTablet?.phase === phase && tx.items.find((i) => i.id === tx.tahapTablet!.itemId)) || currentItem(tx, phase);
   return (
     <>
       <h1 className="tb-judul">{phase === 'awal' ? 'Pemeriksaan Emas' : 'Validasi Emas'}</h1>

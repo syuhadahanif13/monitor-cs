@@ -596,6 +596,10 @@ export interface DocRef {
   meterai?: { status: MeteraiStatus; at: string | null; pdfUrl: string | null; error?: string | null } | null;
 }
 
+/** Stages of checking one item, as CS opens them on the console ("xrf" = XRF 1 for jewellery). */
+export const TAHAP_CEK = ['merek', 'foto', 'berat', 'xrf', 'bongkar', 'xrf2', 'air', 'kode'] as const;
+export type TahapCek = (typeof TAHAP_CEK)[number];
+
 export interface Transaction {
   id: string;
   no: string;
@@ -653,6 +657,8 @@ export interface Transaction {
   googleReview: { status: GoogleReview; requestedAt: string | null; reviewedAt: string | null; /** photo of the posted review, taken by CS */ buktiUrl?: string | null };
   documents: DocRef[];
   items: Item[];
+  /** The check stage CS has open; the customer tablet stays on it until CS opens another (null = none opened yet). */
+  tahapTablet?: { itemId: string; phase: Phase; tahap: TahapCek } | null;
   /** Beli: bars bought, with serial numbers. Empty for jual. */
   beli: BeliItem[];
   /** Beli: sell-price list frozen when the transaction started. */

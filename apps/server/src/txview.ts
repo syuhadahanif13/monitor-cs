@@ -209,6 +209,7 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
       return { kind: d.kind, no: d.no, url: docUrl(d.id), signedAt: d.signed_at.toISOString(), meterai: m && { ...m, error: d.m_error } };
     }),
     items,
+    tahapTablet: t.tahap_tablet ?? null,
     beli,
     hargaJual: t.harga_jual ?? null,
     pembayaran: t.pembayaran ?? null,

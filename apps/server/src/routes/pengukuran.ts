@@ -21,6 +21,7 @@ import {
   type LmMerek,
   type LmKondisi,
   serialLm,
+  TAHAP_CEK,
   type AirReading,
   type Phase,
 } from '@rajaemas/shared';
@@ -194,6 +195,22 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     endAirRun(it.counter_id, id);
     await publishTx(it.counter_id);
     return { ok: true, lewat };
+  });
+
+  // CS opens a check stage on the console: the customer tablet shows that stage, and stays on it when its measurement
+  // is saved, until CS opens the next one.
+  app.post('/api/items/:id/tahap', async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const it = await itemForStaff(s, id);
+    const b = (req.body ?? {}) as { phase?: string; tahap?: string };
+    const phase = parsePhase(b.phase);
+    if (!phaseOpen(it.step, phase)) throw bad('Pemeriksaan fase ini tidak sedang terbuka');
+    const tahap = TAHAP_CEK.find((t) => t === b.tahap);
+    if (!tahap) throw bad('Tahap pemeriksaan tidak dikenal');
+    await q('UPDATE transactions SET tahap_tablet = $1 WHERE id = $2', [JSON.stringify({ itemId: id, phase, tahap }), it.tx_id]);
+    await publishTx(it.counter_id);
+    return { ok: true };
   });
 
   // CS chooses which single measurement sets the kadar for the price: one XRF point, one water-scale
