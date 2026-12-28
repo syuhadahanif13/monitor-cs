@@ -23,6 +23,7 @@ import { AIR_DEVICES, AirScaleReader, DEFAULT_AIR_SCALE } from './airscale.js';
 import { LcdThread } from './lcdthread.js';
 import { createOta, otaSupported } from './ota.js';
 import { cariEncoder, periksaPerangkat, pesanH264 } from './h264.js';
+import { PenjagaCpu, cekWebp, pesanWebp } from './webp.js';
 
 const VERSION = '1.8.0';
 // cameras: tray, scale, XRF device, water scale (density meter)
@@ -284,14 +285,16 @@ const videoDiminta = {};
 const jpegRate = {};
 const videoStat = {}; // role → { bytes, au, since, buang }
 /** Cameras this edge can encode: the analyzer's screen (adb:layar) stays JPEG. */
-const kameraVideo = () => (encoder ? cameras.filter((c) => c instanceof Camera).map((c) => c.role) : []);
+const kameraFfmpeg = () => cameras.filter((c) => c instanceof Camera).map((c) => c.role);
+const kameraVideo = () => (encoder ? kameraFfmpeg() : []);
 
 function laporKemampuan() {
   if (ws?.readyState !== WebSocket.OPEN) return;
-  ws.send(JSON.stringify({ type: 'edge_capabilities', h264: !!encoder, encoder: encoder?.name ?? null, version: VERSION, cams: kameraVideo(), alasan: encoder ? null : h264Alasan, perangkat }));
+  ws.send(JSON.stringify({ type: 'edge_capabilities', h264: !!encoder, encoder: encoder?.name ?? null, version: VERSION, cams: kameraVideo(), alasan: encoder ? null : h264Alasan, webp: !webpAlasan, webpAlasan, webpCams: webpAlasan ? [] : kameraFfmpeg(), perangkat }));
 }
-void Promise.all([cariEncoder(), periksaPerangkat()])
-  .then(([e, p]) => {
+void Promise.all([cariEncoder(), periksaPerangkat(), cekWebp()])
+  .then(([e, p, w]) => {
+    webpAlasan = w;
     encoder = e.encoder;
     h264Alasan = e.alasan;
     perangkat = p;
@@ -319,6 +322,7 @@ function hentikanVideo(role) {
 /** No server, no viewers: nothing is encoded, and the JPEG rate is the configured one again. */
 function hentikanSemuaVideo() {
   for (const r of Object.keys(videoDiminta)) hentikanVideo(r);
+  for (const r of Object.keys(webpDiminta)) hentikanWebp(r);
   for (const r of Object.keys(jpegRate)) delete jpegRate[r];
 }
 function onH264(role, au, key) {
@@ -331,6 +335,62 @@ function onH264(role, au, key) {
   st.bytes += au.length;
   st.au++;
   ws.send(pesanH264(role, key, Date.now(), au), { binary: true });
+}
+
+// ---------- WebP (apps/agent/src/webp.js) ----------
+/** Why this edge makes no WebP now; null = it can. */
+let webpAlasan = 'encoder belum diperiksa';
+const webpDiminta = {}; // role → { fps, quality }
+const webpStat = {}; // role → { bytes, n, since }
+const webpAkhir = {}; // role → newest picture, to skip repeated ones
+const WEBP_ISTIRAHAT_MS = 30 * 60_000;
+const penjagaCpu = new PenjagaCpu((persen) => {
+  const alasan = `CPU ${persen}%, WebP dihentikan 30 menit`;
+  matikanWebp(alasan);
+  setTimeout(() => {
+    if (webpAlasan !== alasan) return;
+    webpAlasan = null;
+    laporKemampuan();
+  }, WEBP_ISTIRAHAT_MS);
+});
+setInterval(() => Object.keys(webpDiminta).length && penjagaCpu.periksa(), 10_000);
+
+function mulaiWebp(msg) {
+  if (webpAlasan || !kameraFfmpeg().includes(msg.cam)) return laporKemampuan(); // the server goes back to JPEG
+  if (!Object.keys(webpDiminta).length) penjagaCpu.mulai();
+  webpDiminta[msg.cam] = { fps: angka(msg.fps, 1, 20, 5), quality: angka(msg.quality, 20, 95, 60) };
+  webpStat[msg.cam] = { bytes: 0, n: 0, since: Date.now() };
+  log.info(`[cam ${msg.cam}] WebP mulai (maks ${webpDiminta[msg.cam].fps} gbr/dtk, mutu ${webpDiminta[msg.cam].quality})`);
+  cameras.find((c) => c.role === msg.cam)?.setWebp?.(webpDiminta[msg.cam]);
+}
+function hentikanWebp(role) {
+  if (!webpDiminta[role]) return;
+  delete webpDiminta[role];
+  delete webpStat[role];
+  delete webpAkhir[role];
+  log.info(`[cam ${role}] WebP berhenti`);
+  cameras.find((c) => c.role === role)?.setWebp?.(null);
+}
+function matikanWebp(alasan) {
+  log.warn(`WebP mati, kamera kembali ke JPEG: ${alasan}`);
+  webpAlasan = alasan;
+  for (const r of Object.keys(webpDiminta)) hentikanWebp(r);
+  laporKemampuan();
+}
+function onWebp(role, gambar) {
+  const st = webpStat[role];
+  const sock = ws;
+  if (!st || !(active || testing()) || sock?.readyState !== WebSocket.OPEN || sock.bufferedAmount > 2_000_000) return;
+  if (webpAkhir[role]?.equals(gambar)) return; // the camera is slower than the rate asked for
+  // as for JPEG: the next picture only when the previous one has left this box
+  const sending = (sock.sendingCams ??= new Set());
+  const key = `webp:${role}`;
+  if (sending.has(key)) return;
+  sending.add(key);
+  webpAkhir[role] = gambar;
+  st.bytes += gambar.length;
+  st.n++;
+  sock.send(pesanWebp(role, gambar), { binary: true }, () => sending.delete(key));
 }
 
 const testing = () => testUntil > Date.now();
@@ -415,6 +475,8 @@ function connect() {
     else if (msg.type === 'edge_update') ota.handle(msg);
     else if (msg.type === 'h264_start') mulaiVideo(msg);
     else if (msg.type === 'h264_stop') hentikanVideo(msg.cam);
+    else if (msg.type === 'webp_start') mulaiWebp(msg);
+    else if (msg.type === 'webp_stop') hentikanWebp(msg.cam);
     else if (msg.type === 'jpeg_rate') {
       if (msg.fps > 0) jpegRate[msg.cam] = Math.min(5, Number(msg.fps));
       else delete jpegRate[msg.cam];
@@ -591,6 +653,8 @@ function applyConfig() {
           hentikanSemuaVideo();
           laporKemampuan();
         },
+        onWebp: (g) => onWebp(w.role, g),
+        onWebpGagal: (alasan) => matikanWebp(alasan),
       };
       keep.push(w.url === SCREEN_URL ? new XrfScreen(w.role, w.url, { ...opts, xrf: cfg.xrf }) : new Camera(w.role, w.url, opts));
       if (!first) changed.push(`kamera ${w.role}`);
@@ -603,7 +667,10 @@ function applyConfig() {
       if (!want.some((w) => w.role === c.role)) changed.push(`kamera ${c.role} dilepas`);
     }
   cameras = keep;
-  for (const c of cameras) c.setH264?.(videoDiminta[c.role] ?? null);
+  for (const c of cameras) {
+    c.setH264?.(videoDiminta[c.role] ?? null);
+    c.setWebp?.(webpDiminta[c.role] ?? null);
+  }
   if (!first) laporKemampuan();
   applyCameras();
 
@@ -797,6 +864,11 @@ function statusJson() {
       encoder: encoder?.name ?? null,
       alasan: encoder ? null : h264Alasan,
       stream: Object.entries(videoStat).map(([cam, v]) => ({ cam, kbps: Math.round((v.bytes * 8) / Math.max(1, Date.now() - v.since)), fps: Math.round((v.au * 10_000) / Math.max(1, Date.now() - v.since)) / 10 })),
+    },
+    webp: {
+      alasan: webpAlasan,
+      cpu: Object.keys(webpDiminta).length ? penjagaCpu.persen : null,
+      stream: Object.entries(webpStat).map(([cam, v]) => ({ cam, kbps: Math.round((v.bytes * 8) / Math.max(1, Date.now() - v.since)), fps: Math.round((v.n * 10_000) / Math.max(1, Date.now() - v.since)) / 10 })),
     },
     ota: otaSupported(), // can be updated by the server (package install, 1.7.8+)
   };

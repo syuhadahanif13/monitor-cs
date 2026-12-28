@@ -462,7 +462,8 @@ export function LiveImg({ feed, cam, alt }: { feed: FrameFeed; cam: string; alt:
   const ref = useRef<HTMLImageElement>(null);
   const vref = useRef<HTMLVideoElement>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
-  // WebRTC while it plays, the JPEG pictures otherwise (both arrive through the feed)
+  const [webp, setWebp] = useState(false);
+  // WebRTC while it plays, the pictures (JPEG or WebP) otherwise (both arrive through the feed)
   useEffect(() => feed.video.tonton(cam, setStream), [feed, cam]);
   useLayoutEffect(() => {
     const v = vref.current;
@@ -481,6 +482,7 @@ export function LiveImg({ feed, cam, alt }: { feed: FrameFeed; cam: string; alt:
       if (busy) return void (next = src);
       busy = true;
       img.src = src;
+      if (feed.tandai) setWebp(feed.webp(cam));
     };
     const done = (ok: boolean) => {
       img.style.visibility = ok ? '' : 'hidden';
@@ -502,7 +504,7 @@ export function LiveImg({ feed, cam, alt }: { feed: FrameFeed; cam: string; alt:
     <>
       <img ref={ref} alt={alt} style={stream ? { display: 'none' } : undefined} />
       {stream && <video ref={vref} muted playsInline autoPlay aria-label={alt || undefined} />}
-      {feed.tandai && <span className={`jalur ${stream ? 'rtc' : ''}`}>{stream ? 'WebRTC' : 'JPEG'}</span>}
+      {feed.tandai && <span className={`jalur ${stream ? 'rtc' : ''}`}>{stream ? 'WebRTC' : webp ? 'WebP' : 'JPEG'}</span>}
     </>
   );
 }

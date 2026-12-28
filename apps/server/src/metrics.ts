@@ -14,6 +14,8 @@ const METRICS: [keyof FrameStat, string, string][] = [
   ['receivedBytes', 'mcs_frame_received_bytes_total', 'Byte frame kamera dari proses lain yang diterima'],
   ['skippedSepi', 'mcs_frame_skipped_no_viewer_total', 'Frame yang tidak dikirim ke Redis karena tidak ada layar lain yang menonton'],
   ['skippedFps', 'mcs_frame_skipped_fps_total', 'Frame yang dibuang karena melebihi FRAME_MAX_FPS'],
+  ['webp', 'mcs_frame_webp_total', 'Gambar WebP yang diterima dari edge'],
+  ['webpBytes', 'mcs_frame_webp_bytes_total', 'Byte gambar WebP yang diterima dari edge'],
   ['snapshotBytes', 'mcs_frame_snapshot_bytes_total', 'Byte gambar terakhir (snapshot) yang ditulis ke Redis'],
 ];
 

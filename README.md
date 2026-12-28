@@ -2058,6 +2058,24 @@ Edge Linux 1.8.0+ di papan dengan encoder H.264 Rockchip (`/dev/mpp_service`, le
 Allwinner A733, bukan Rockchip, sehingga kemungkinan besar tidak punya `/dev/mpp_service` dan tetap JPEG sampai jalur
 encoder lain dipilih.
 
+### 16.3 Gambar live WebP
+
+Untuk papan tanpa encoder H.264 yang didukung (mis. Orange Pi 4 Pro, Allwinner A733). Edge Linux 1.8.0+ membuat WebP dengan
+ffmpeg `libwebp` di CPU; server hanya meneruskannya. Bawaannya mati (`FRAME_WEBP=off`); mulai dari `pilot` dengan
+`FRAME_WEBP_PILOT=<kode cabang atau id counter>`.
+
+- **Hanya saat ditonton.** `webp_start` per kamera saat ada layar yang menampilkannya, `webp_stop` ±10 detik setelah yang
+  terakhir pergi. Kamera yang bisa H.264 tidak memakai WebP.
+- **Foto bukti, pembacaan angka, dan AI tetap JPEG.** JPEG turun ke 1 gambar/detik selama WebP berjalan. Layar yang belum
+  dimuat ulang atau tidak mendukung WebP tetap mendapat JPEG dengan laju penuh.
+- **Laju** mengikuti pengaturan fps edge, paling banyak `FRAME_MAX_FPS`. Mutu: `FRAME_WEBP_QUALITY` (bawaan 60).
+- **Pengaman.** CPU papan di atas 85% selama 30 detik, atau encoder gagal: edge kembali ke JPEG. Karena CPU, WebP dicoba lagi
+  30 menit kemudian. Alasan, bitrate, dan CPU tampil di panel `/edge`.
+- **Metrik.** `mcs_frame_webp_total`, `mcs_frame_webp_bytes_total`.
+
+Ukuran pada dua gambar contoh 960 px, SSIM setara: timbangan 48 → 22 KB, XRF 55 → 22 KB. Beban CPU di Orange Pi belum
+diukur; periksa angka CPU di `/edge` pada satu counter pilot sebelum dinyalakan di cabang lain.
+
 ## 17. Keamanan & privasi
 
 - **Data pribadi (UU PDP)**: NIK, nomor HP, rekening, dan tanda tangan disimpan untuk keperluan

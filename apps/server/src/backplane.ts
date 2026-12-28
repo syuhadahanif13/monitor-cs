@@ -88,12 +88,15 @@ export interface FrameStat {
   skippedSepi: number;
   /** Not taken at all: above FRAME_MAX_FPS. */
   skippedFps: number;
+  /** WebP pictures taken from the edge held here. */
+  webp: number;
+  webpBytes: number;
   snapshotBytes: number;
 }
 const stats = new Map<string, FrameStat>();
 export function frameStat(counterId: string): FrameStat {
   let s = stats.get(counterId);
-  if (!s) stats.set(counterId, (s = { published: 0, publishedBytes: 0, received: 0, receivedBytes: 0, skippedSepi: 0, skippedFps: 0, snapshotBytes: 0 }));
+  if (!s) stats.set(counterId, (s = { published: 0, publishedBytes: 0, received: 0, receivedBytes: 0, skippedSepi: 0, skippedFps: 0, webp: 0, webpBytes: 0, snapshotBytes: 0 }));
   return s;
 }
 export const frameStats = () => stats;

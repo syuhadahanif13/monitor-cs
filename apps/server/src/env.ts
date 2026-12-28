@@ -76,6 +76,13 @@ export const env = {
   h264Fps: angka(process.env.H264_FPS, 15, 1, 30),
   h264Bitrate: angka(process.env.H264_KBPS, 800, 100, 8000) * 1000,
   h264Gop: angka(process.env.H264_GOP, 25, 1, 300),
+  /**
+   * Live pictures as WebP instead of JPEG, encoded on edges without H.264: off (default) | pilot (counter ids or branch
+   * codes in FRAME_WEBP_PILOT) | on. Photo proof and readings stay JPEG (one a second). See video.ts.
+   */
+  frameWebp: (['pilot', 'on'].includes((process.env.FRAME_WEBP || '').trim()) ? (process.env.FRAME_WEBP || '').trim() : 'off') as 'off' | 'pilot' | 'on',
+  frameWebpPilot: daftar(process.env.FRAME_WEBP_PILOT).map((s) => s.toLowerCase()),
+  frameWebpQuality: angka(process.env.FRAME_WEBP_QUALITY, 60, 20, 95),
   /** UDP ports for WebRTC, "40000-40399"; must be open to the browsers. Empty = any free port. */
   webrtcPorts: rentang(process.env.WEBRTC_UDP_PORTS),
   /** Address(es) the browsers reach this pod at, when it is not the pod's own address (NAT, host port). */

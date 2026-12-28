@@ -22,6 +22,9 @@ export interface KemampuanEdge {
   encoder: string | null;
   version: string | null;
   cams: string[];
+  /** Cameras it can also send as WebP (webp.js on the edge); [] = JPEG only. */
+  webp: string[];
+  webpAlasan: string | null;
   alasan: string | null;
   perangkat: unknown;
 }
@@ -34,8 +37,8 @@ interface Ruang {
   counters: (ws: WebSocket) => string[];
   /** Send to one screen of this process; false when it is gone. */
   keLayar: (layar: string, msg: unknown) => boolean;
-  /** Cameras the screens of this counter (on this process) show as JPEG. */
-  butuhJpeg: (counterId: string) => Cam[];
+  /** Cameras the screens of this counter (on this process) show as pictures: only JPEG, or WebP if there is any. */
+  butuhJpeg: (counterId: string) => { jpeg: Cam[]; webp: Cam[] };
 }
 let ruang: Ruang;
 export function mulaiVideo(r: Ruang) {
@@ -48,15 +51,21 @@ export const ingatCabang = (counterId: string, kode: string) => void kodeCabang.
 const diizinkan = (counterId: string) =>
   env.h264Stream === 'on' || (env.h264Stream === 'pilot' && (env.h264Pilot.includes(counterId.toLowerCase()) || env.h264Pilot.includes(kodeCabang.get(counterId) ?? '')));
 
+const webpDiizinkan = (counterId: string) =>
+  env.frameWebp === 'on' || (env.frameWebp === 'pilot' && (env.frameWebpPilot.includes(counterId.toLowerCase()) || env.frameWebpPilot.includes(kodeCabang.get(counterId) ?? '')));
+
 const kemampuan = new WeakMap<WebSocket, KemampuanEdge>();
 export function bacaKemampuan(msg: any): KemampuanEdge {
   const teks = (v: unknown, n: number) => (typeof v === 'string' && v ? v.slice(0, n) : null);
+  const kamera = (v: unknown[]) => v.filter((c): c is string => typeof c === 'string' && /^[a-z]{1,20}$/.test(c)).slice(0, 8);
   return {
     h264: msg?.h264 === true,
     encoder: teks(msg?.encoder, 40),
     version: teks(msg?.version, 20),
     // not named: every camera
-    cams: Array.isArray(msg?.cams) ? msg.cams.filter((c: unknown) => typeof c === 'string' && /^[a-z]{1,20}$/.test(c)).slice(0, 8) : ['baki', 'timbangan', 'xrf', 'air'],
+    cams: Array.isArray(msg?.cams) ? kamera(msg.cams) : ['baki', 'timbangan', 'xrf', 'air'],
+    webp: msg?.webp === true && Array.isArray(msg.webpCams) ? kamera(msg.webpCams) : [],
+    webpAlasan: teks(msg?.webpAlasan, 200),
     alasan: teks(msg?.alasan, 300),
     perangkat: msg?.perangkat && JSON.stringify(msg.perangkat).length < 4000 ? msg.perangkat : null,
   };
@@ -74,6 +83,15 @@ export function terimaKemampuan(ws: WebSocket, msg: any) {
 export function kameraVideo(counterId: string, k: KemampuanEdge | null): Cam[] {
   return k?.h264 && diizinkan(counterId) ? k.cams : [];
 }
+
+/** The cameras this counter's edge sends as WebP: only those it cannot send as H.264, which is lighter still. */
+function kameraWebp(counterId: string, k: KemampuanEdge | null): Cam[] {
+  if (!k?.webp.length || !webpDiizinkan(counterId)) return [];
+  const h264 = kameraVideo(counterId, k);
+  return k.webp.filter((c) => !h264.includes(c));
+}
+/** Both paths off: nothing of this file runs for the pictures. */
+const mati = () => env.h264Stream === 'off' && env.frameWebp === 'off';
 
 // ---------- Counters for /metrics ----------
 export const videoMetrik = { sinyalGagal: 0, iceGagal: 0, fallback: new Map<string, number>() };
@@ -321,7 +339,7 @@ onBackplane((ev) => {
   else if (ev.t === 'jpeg_butuh') {
     const k = String(ev.counterId);
     const m = butuhLain.get(k) ?? new Map();
-    m.set(String(ev.o), { cams: Array.isArray(ev.cams) ? ev.cams : [], until: Date.now() + 25_000 });
+    m.set(String(ev.o), { jpeg: Array.isArray(ev.cams) ? ev.cams : [], webp: Array.isArray(ev.webp) ? ev.webp : [], until: Date.now() + 25_000 });
     butuhLain.set(k, m);
     aturJpeg(k);
   }
@@ -329,29 +347,53 @@ onBackplane((ev) => {
 
 // ---------- JPEG rate beside the video ----------
 /** counter → other process → cameras its screens show as JPEG (heartbeat, expires by itself). */
-const butuhLain = new Map<string, Map<string, { cams: Cam[]; until: number }>>();
+const butuhLain = new Map<string, Map<string, { jpeg: Cam[]; webp: Cam[]; until: number }>>();
 const jpegTerakhir = new WeakMap<WebSocket, string>();
 const butuhTerakhir = new Map<string, string>();
 
 /** A screen came, left, or changed what it shows: the edge's process hears which cameras still need full-rate JPEG. */
 export function kabariJpeg(counterId: string, denyut = false) {
-  if (env.h264Stream === 'off') return;
-  const cams = ruang.butuhJpeg(counterId);
-  const key = cams.join();
+  if (mati()) return;
+  const { jpeg: cams, webp } = ruang.butuhJpeg(counterId);
+  const key = `${cams}|${webp}`;
   if (ruang.agent(counterId)) aturJpeg(counterId);
-  else if (denyut ? cams.length : butuhTerakhir.get(counterId) !== key) publish({ t: 'jpeg_butuh', counterId, cams });
+  else if (denyut ? cams.length || webp.length : butuhTerakhir.get(counterId) !== key) publish({ t: 'jpeg_butuh', counterId, cams, webp });
   butuhTerakhir.set(counterId, key);
 }
 
-/** One JPEG a second for a camera no screen shows as JPEG; the configured rate otherwise. */
+/** edge → camera → when a screen last wanted its WebP pictures. A camera stops WEBP_LEPAS_MS after that (each start or stop pauses its picture for a moment). */
+const webpJalan = new WeakMap<WebSocket, Map<Cam, number>>();
+const WEBP_LEPAS_MS = 10_000;
+/** Cameras an edge held here sends as WebP now (for /metrics). */
+export const webpAktif = (counterId: string) => [...(webpJalan.get(ruang.agent(counterId)!)?.keys() ?? [])];
+
+/** One JPEG a second for a camera no screen shows as JPEG; the configured rate otherwise. WebP only while a screen wants it. */
 function aturJpeg(counterId: string) {
   const ws = ruang.agent(counterId);
   if (!ws) return;
   const ids = ruang.counters(ws);
-  const hidup = ids.flatMap((id) => kameraVideo(id, kemampuanEdge(ws)));
+  const k = kemampuanEdge(ws);
+  const bisaWebp = new Set(ids.flatMap((id) => kameraWebp(id, k)));
+  const hidup = [...new Set([...ids.flatMap((id) => kameraVideo(id, k)), ...bisaWebp])];
   if (!hidup.length && !jpegTerakhir.has(ws)) return;
-  const penuh = new Set(ids.flatMap((id) => [...ruang.butuhJpeg(id), ...[...(butuhLain.get(id)?.values() ?? [])].filter((x) => x.until > Date.now()).flatMap((x) => x.cams)]));
-  const jarang = [...new Set(hidup)].filter((c) => !penuh.has(c)).sort();
+  const butuh = ids.flatMap((id) => [ruang.butuhJpeg(id), ...[...(butuhLain.get(id)?.values() ?? [])].filter((x) => x.until > Date.now())]);
+  const mauWebp = new Set(butuh.flatMap((x) => x.webp));
+  const penuh = new Set([...butuh.flatMap((x) => x.jpeg), ...[...mauWebp].filter((c) => !bisaWebp.has(c))]);
+
+  const jalan = webpJalan.get(ws) ?? new Map<Cam, number>();
+  webpJalan.set(ws, jalan);
+  for (const cam of bisaWebp)
+    if (mauWebp.has(cam)) {
+      if (!jalan.has(cam)) keEdge(ws, { type: 'webp_start', counterId, cam, fps: env.frameMaxFps, quality: env.frameWebpQuality });
+      jalan.set(cam, Date.now());
+    }
+  for (const [cam, at] of jalan)
+    if (!bisaWebp.has(cam) || (!mauWebp.has(cam) && Date.now() - at > WEBP_LEPAS_MS)) {
+      jalan.delete(cam);
+      keEdge(ws, { type: 'webp_stop', counterId, cam });
+    }
+
+  const jarang = hidup.filter((c) => !penuh.has(c)).sort();
   const lama = (jpegTerakhir.get(ws) ?? '').split(',').filter(Boolean);
   if (lama.join() === jarang.join()) return;
   jpegTerakhir.set(ws, jarang.join());
@@ -359,7 +401,7 @@ function aturJpeg(counterId: string) {
 }
 /** Every few seconds from realtime.ts, for the counters with a screen or edge here. */
 export function denyutVideo(counterId: string) {
-  if (env.h264Stream === 'off') return;
+  if (mati()) return;
   kabariJpeg(counterId, true);
 }
 export const idLayar = () => randomUUID();

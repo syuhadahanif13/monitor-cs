@@ -87,15 +87,31 @@ export interface UnassignedXrf {
  * console or tablet for each one would be far too heavy. <LiveImg> draws straight from here.
  */
 export class FrameFeed {
+  /** Newest picture to show (JPEG or WebP). */
   latest: Record<string, string> = {};
+  /** Newest JPEG: the one to save as photo proof. */
+  foto: Record<string, string> = {};
+  private webpAt: Record<string, number> = {};
   private subs = new Map<string, Set<(src: string) => void>>();
   /** The same cameras as WebRTC video, when the counter's edge can encode H.264 (see video.ts). */
   readonly video = new JalurVideo(this);
   /** Staff screens show which path a camera uses now (WebRTC or JPEG). */
   tandai = false;
-  push(cam: string, src: string) {
-    this.latest[cam] = src;
+  /** WebP pictures are playing: the JPEG that comes beside them once a second is not drawn. */
+  webp = (cam: string) => Date.now() - (this.webpAt[cam] ?? 0) < 2000;
+  kosongkan() {
+    this.latest = {};
+    this.foto = {};
+    this.webpAt = {};
+  }
+  push(cam: string, src: string, webp = false) {
     this.video.jpeg(cam);
+    if (webp) this.webpAt[cam] = Date.now();
+    else {
+      this.foto[cam] = src;
+      if (this.webp(cam)) return;
+    }
+    this.latest[cam] = src;
     this.subs.get(cam)?.forEach((fn) => fn(src));
   }
   subscribe(cam: string, fn: (src: string) => void) {
@@ -104,6 +120,14 @@ export class FrameFeed {
     return () => void set.delete(fn);
   }
 }
+
+/** Can this browser show WebP? (Every current one; asked once, with a 1×1 picture.) */
+const bisaWebp = new Promise<boolean>((resolve) => {
+  const img = new Image();
+  img.onload = () => resolve(img.width === 1);
+  img.onerror = () => resolve(false);
+  img.src = 'data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA';
+});
 
 /** A queue ticket called to this counter (queue machine API, or typed by CS). */
 export interface AntrianCall {
@@ -221,8 +245,18 @@ export function useCounterLive(path: string | null, opts: { kamera?: boolean } =
       lepas(lamaState, cam);
       setS((p) => ({ ...p, frames: { ...p.frames, [cam]: src } }));
     };
-    const open = () => {
-      const q = kamera ? `${path!.includes('?') ? '&' : '?'}biner=1&lihat=${dilihat.current.join(',')}` : '';
+    // shown only by LiveImg: photo proof and React state keep the JPEG
+    const urlWebp: Record<string, string> = {};
+    const gambarWebp = (cam: string, src: string) => {
+      const lama = urlWebp[cam];
+      urlWebp[cam] = src;
+      if (lama) setTimeout(() => URL.revokeObjectURL(lama), 3000);
+      feed.push(cam, src, true);
+    };
+    const open = async () => {
+      const webp = await bisaWebp;
+      if (stop) return;
+      const q = `${path!.includes('?') ? '&' : '?'}webp=${webp ? 1 : 0}${kamera ? `&biner=1&lihat=${dilihat.current.join(',')}` : ''}`;
       const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}${q}`);
       ws.binaryType = 'arraybuffer';
       ref.current = ws;
@@ -246,9 +280,10 @@ export function useCounterLive(path: string | null, opts: { kamera?: boolean } =
           ws.send(JSON.stringify({ type: 'lihat', cams: dilihat.current }));
         }
         if (e.data instanceof ArrayBuffer) {
-          // [length of the camera name][camera name][JPEG]
+          // [length of the camera name][camera name][JPEG], or "webp:" + camera name and a WebP picture
           const b = new Uint8Array(e.data);
           const cam = String.fromCharCode(...b.subarray(1, 1 + b[0]));
+          if (cam.startsWith('webp:')) return gambarWebp(cam.slice(5), URL.createObjectURL(new Blob([b.subarray(1 + b[0])], { type: 'image/webp' })));
           gambar(cam, URL.createObjectURL(new Blob([b.subarray(1 + b[0])], { type: 'image/jpeg' })));
           return;
         }
@@ -265,7 +300,7 @@ export function useCounterLive(path: string | null, opts: { kamera?: boolean } =
         }
         if (m.type === 'agent' && !m.online) {
           shownAt = {};
-          feed.latest = {};
+          feed.kosongkan();
         }
         setS((p) => {
           switch (m.type) {

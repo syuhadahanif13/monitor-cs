@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { GST, PemotongAu, argumenGst, keluaranFfmpeg } from './h264.js';
+import { PemotongWebp, keluaranWebp } from './webp.js';
 
 /**
  * ffmpeg: FFMPEG env, else the system ffmpeg (Linux / Orange Pi: apt install ffmpeg — can use
@@ -44,11 +45,14 @@ const EOI = Buffer.from([0xff, 0xd9]);
  * avf:0 (macOS webcam), lavfi:… (simulation).
  */
 export class Camera {
-  constructor(role, url, { fps = 1, width = 960, onFrame, onH264, onH264Gagal, log = console }) {
-    Object.assign(this, { role, url, fps, width, onFrame, onH264, onH264Gagal, log });
+  constructor(role, url, { fps = 1, width = 960, onFrame, onH264, onH264Gagal, onWebp, onWebpGagal, log = console }) {
+    Object.assign(this, { role, url, fps, width, onFrame, onH264, onH264Gagal, onWebp, onWebpGagal, log });
     /** H.264 asked for by the server: { encoder, width, fps, bitrate, gop }, or null (JPEG only). */
     this.h264 = null;
     this.h264Gagal = 0;
+    /** WebP asked for by the server: { fps, quality }, or null. Not next to H.264. */
+    this.webp = null;
+    this.webpGagal = 0;
     this.gst = null;
     this.proc = null;
     this.running = false;
@@ -88,6 +92,18 @@ export class Camera {
     if (JSON.stringify(p) === JSON.stringify(this.h264)) return;
     this.h264 = p;
     this.h264Gagal = 0;
+    this.ulang();
+  }
+  /** The same for WebP pictures. */
+  setWebp(p) {
+    if (JSON.stringify(p) === JSON.stringify(this.webp)) return;
+    this.webp = p;
+    this.webpGagal = 0;
+    if (!this.h264) this.ulang();
+  }
+
+  /** ffmpeg again, with other outputs. */
+  ulang() {
     if (!this.running) return;
     const lama = this.proc;
     this.matikan();
@@ -100,6 +116,7 @@ export class Camera {
   spawn() {
     const u = this.url;
     const h = this.h264;
+    const w = h ? null : this.webp;
     const input = u.startsWith('lavfi:')
       ? ['-re', '-f', 'lavfi', '-i', u.slice(6)]
       : u.startsWith('v4l2:')
@@ -114,12 +131,12 @@ export class Camera {
     const args = [
       '-hide_banner', '-loglevel', 'error',
       ...input,
-      ...(h ? ['-map', '0:v:0'] : []),
+      ...(h || w ? ['-map', '0:v:0'] : []),
       '-an',
       '-vf', `fps=${this.fps},scale=${this.width}:-2`,
       '-q:v', '6',
       '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1',
-      ...(h ? keluaranFfmpeg(h.encoder, h) : []),
+      ...(h ? keluaranFfmpeg(h.encoder, h) : w ? keluaranWebp(w, this.fps, this.width) : []),
     ];
     let gstErr = '';
     let gst = null;
@@ -131,7 +148,7 @@ export class Camera {
       this.gst = gst;
     }
     // GStreamer reads ffmpeg's raw pictures from the pipe directly: they never pass through this process
-    const p = spawn(ffmpegPath, args, { stdio: ['ignore', 'pipe', 'pipe', ...(gst?.pid ? [gst.stdin] : h ? ['pipe'] : [])] });
+    const p = spawn(ffmpegPath, args, { stdio: ['ignore', 'pipe', 'pipe', ...(gst?.pid ? [gst.stdin] : h || w ? ['pipe'] : [])] });
     if (gst?.pid) gst.stdin.destroy();
     this.proc = p;
     let auMasuk = false;
@@ -144,6 +161,16 @@ export class Camera {
       const keluar = gst ? gst.stdio[3] : p.stdio[3];
       keluar.on('data', (d) => this.proc === p && potong.push(d));
       keluar.on('error', () => {});
+    }
+    let webpMasuk = false;
+    if (w) {
+      const potong = new PemotongWebp((g) => {
+        webpMasuk = true;
+        this.webpGagal = 0;
+        this.onWebp?.(g);
+      });
+      p.stdio[3].on('data', (d) => this.proc === p && potong.push(d));
+      p.stdio[3].on('error', () => {});
     }
     p.on('error', (e) => (this.lastError = e.message));
     this.startedAt = Date.now();
@@ -183,7 +210,14 @@ export class Camera {
         this.log.warn(`[cam ${this.role}] encoder H.264 gagal, kembali ke JPEG: ${alasan}`);
         this.onH264Gagal?.(alasan);
       }
-      if (!encoderProblem && u.startsWith('v4l2:') && this.lastFrameAt < (this.startedAt ?? 0) && !deviceProblem && step < (bandwidth ? V4L2_LAST_MJPEG : V4L2_STEPS.length - 1)) {
+      const webpProblem = !!w && !webpMasuk && !deviceProblem && !bandwidth && /webp|encod|pipe:3|Broken pipe/i.test(errText);
+      if (webpProblem && ++this.webpGagal >= 2) {
+        const alasan = errText.trim().split('\n').at(-1).slice(0, 200);
+        this.webp = null;
+        this.log.warn(`[cam ${this.role}] encoder WebP gagal, kembali ke JPEG: ${alasan}`);
+        this.onWebpGagal?.(alasan);
+      }
+      if (!encoderProblem && !webpProblem && u.startsWith('v4l2:') && this.lastFrameAt < (this.startedAt ?? 0) && !deviceProblem && step < (bandwidth ? V4L2_LAST_MJPEG : V4L2_STEPS.length - 1)) {
         this.v4l2Step = step + 1;
         this.log.warn(`[cam ${this.role}] webcam: format ${V4L2_LABEL[step]} gagal — dicoba ${V4L2_LABEL[step + 1]}`);
       }

@@ -28,6 +28,8 @@ interface EdgeStatus {
   /** Edge Linux ≥ 1.7.8 installed from the .deb: the server can update it. */
   ota?: boolean;
   /** Edge Linux ≥ 1.8: hardware H.264 encoder of the board, or why there is none; the videos it sends now. */
+  /** Edge Linux ≥ 1.8: pictures as WebP (alasan: why not); CPU of the board while it encodes. */
+  webp?: { alasan: string | null; cpu: number | null; stream: { cam: string; kbps: number; fps: number }[] };
   h264?: { encoder: string | null; alasan: string | null; stream: { cam: string; kbps: number; fps: number }[] };
   config: { cameras: Record<Role, string>; fps: number; width: number; xrf: { mode: string; host: string }; scale?: ScaleCfg; airScale?: ScaleCfg & { alat?: string } };
   videoDevices: string[];
@@ -261,6 +263,19 @@ function EdgeCard({ c, run, target }: { c: EdgeCounter; run: (fn: () => Promise<
                   </span>
                 ) : (
                   <span className="ok">{e.h264.encoder} · tidak ada yang menonton, encoder berhenti</span>
+                )}
+              </div>
+            )}
+            {e.webp && (e.webp.alasan || e.webp.stream.length > 0) && (
+              <div className="edge-xrf">
+                <b>Gambar WebP</b>{' '}
+                {e.webp.alasan ? (
+                  <span className="muted">tidak dipakai ({e.webp.alasan})</span>
+                ) : (
+                  <span className="ok">
+                    {e.webp.stream.map((v) => `${v.cam} ${v.kbps} kbps ${v.fps} gbr/dtk`).join(' · ')}
+                    {e.webp.cpu != null && ` · CPU ${e.webp.cpu}%`}
+                  </span>
                 )}
               </div>
             )}
