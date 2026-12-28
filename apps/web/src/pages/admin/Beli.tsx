@@ -8,7 +8,6 @@ import { api } from '../../api';
 import TidakJadi from '../../components/TidakJadi';
 import { TtdCs } from '../../components/TtdCs';
 import RekeningBeli from '../../components/RekeningBeli';
-import { BATAS_TUNAI } from '../../components/customer';
 
 type Run = (fn: () => Promise<unknown>, ok?: string) => void;
 
@@ -426,11 +425,6 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                       {bagianTunai >= total ? 'Tunai harus kurang dari total — sisanya transfer' : `Transfer ${rupiah(total - bagianTunai)}`}
                     </div>
                   )}
-                  {bagianTunai > BATAS_TUNAI && (
-                    <div style={{ marginTop: 6 }} className="pill bad">
-                      Tunai melebihi batas {rupiah(BATAS_TUNAI)} per transaksi
-                    </div>
-                  )}
                 </>
               )}
               {metode === 'bagi' && (
@@ -741,7 +735,6 @@ function SplitBill({ bagian, setBagian, total, jumlah, tunai, demo, rekening }: 
         <span className={`pill ${sisa === 0 ? 'ok' : 'bad'}`}>
           {sisa === 0 ? `Pas ${rupiah(total)}` : sisa > 0 ? `Kurang ${rupiah(sisa)}` : `Lebih ${rupiah(-sisa)}`}
         </span>
-        {tunai > BATAS_TUNAI && <span className="pill bad">Tunai melebihi batas {rupiah(BATAS_TUNAI)}</span>}
       </div>
     </div>
   );
@@ -797,7 +790,6 @@ export function MetodeBeli({ tx, run }: { tx: Transaction; run: Run }) {
   const terhitung = hitungRencana(rows, rek);
   const bagian = terhitung.map((r) => ({ cara: r.cara, jumlah: r.nilai, untuk: r.untuk }));
   const salah = cekRencanaSplit(bagian, rek);
-  const tunaiSplit = bagian.filter((b) => b.cara === 'tunai').reduce((s, b) => s + b.jumlah, 0);
   const kirim = (body: object, ok: string) => run(() => api(`/api/tx/${tx.id}/metode-beli`, { body }), ok);
 
   if (tx.pembayaran?.metode) {
@@ -908,9 +900,9 @@ export function MetodeBeli({ tx, run }: { tx: Transaction; run: Run }) {
               </section>
             );
           })}
-          {(salah || tunaiSplit > BATAS_TUNAI) && (
+          {salah && (
             <p className="bl-split-salah" role="alert">
-              {tunaiSplit > BATAS_TUNAI ? `Tunai melebihi batas ${rupiah(BATAS_TUNAI)} per transaksi` : salah}
+              {salah}
             </p>
           )}
           <div className="bl-split-aksi">
@@ -920,7 +912,7 @@ export function MetodeBeli({ tx, run }: { tx: Transaction; run: Run }) {
             <button
               type="button"
               className="btn"
-              disabled={!!salah || tunaiSplit > BATAS_TUNAI}
+              disabled={!!salah}
               onClick={() => kirim({ metode: 'bagi', bagian }, 'Metode pembayaran tampil di tablet pembeli')}
             >
               Selanjutnya
@@ -961,12 +953,10 @@ export function MetodeBeli({ tx, run }: { tx: Transaction; run: Run }) {
               </button>
             ))}
           </div>
-          {pilih === 'tunai' && total > BATAS_TUNAI && <span className="pill bad">Tunai melebihi batas {rupiah(BATAS_TUNAI)} per transaksi — pilih Transfer atau Split</span>}
         </div>
         <button
           type="button"
           className="btn"
-          disabled={pilih === 'tunai' && total > BATAS_TUNAI}
           onClick={() => (pilih === 'bagi' ? setSplit(true) : kirim({ metode: pilih }, 'Metode pembayaran tampil di tablet pembeli'))}
         >
           Selanjutnya

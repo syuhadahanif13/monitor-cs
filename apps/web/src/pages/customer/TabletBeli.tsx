@@ -3,7 +3,7 @@
 // CS to confirm the payment, then ticks every bar received and signs the handover.
 import { useState, type ReactNode } from 'react';
 import { METODE_BAYAR_LABEL, gramasi, pernyataanPembelian, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type Transaction } from '@rajaemas/shared';
-import { BatasTunai, Timeline } from '../../components/customer';
+import { Timeline } from '../../components/customer';
 import TidakJadi from '../../components/TidakJadi';
 import { Baris, Centang } from './TabletKit';
 import RekeningBeli from '../../components/RekeningBeli';
@@ -163,8 +163,6 @@ export function BeliApproval({ tx, post, SignaturePad }: { tx: Transaction; post
               </div>
             </div>
           )}
-          {/* CS already kept the cash within the limit when choosing the method */}
-          {!metode && <BatasTunai total={total} tunai={false} beli />}
           <hr />
           <div className="sapa-isian">
             <label>Tanda tangan Anda</label>

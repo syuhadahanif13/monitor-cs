@@ -202,11 +202,11 @@ export function AirReveal({ item, phase, live, feed, running, since }: { item: I
 
 export type AirLive = { densitas: number | null; kadar: number | null; karat: number | null; at: string };
 
-/** Cash payments are limited to this per transaction (anything above goes by bank transfer). */
+/** Cash payments for Jual (Raja Emas pays the seller) are limited to this per transaction; Beli LM has no cash limit. */
 export const BATAS_TUNAI = 10_000_000;
 
 /** Shown to the customer before signing: the cash limit, louder when this transaction is above it and cash is chosen. */
-export function BatasTunai({ total, tunai, beli = false }: { total: number; tunai: boolean; beli?: boolean }) {
+export function BatasTunai({ total, tunai }: { total: number; tunai: boolean }) {
   const lewat = total > BATAS_TUNAI;
   return (
     <div className="batas-tunai" role="note">
@@ -214,12 +214,11 @@ export function BatasTunai({ total, tunai, beli = false }: { total: number; tuna
         payments
       </span>
       <div>
-        Pembayaran tunai maksimal <b>{rupiah(BATAS_TUNAI)}</b> per transaksi. Di atas jumlah itu, pembayaran melalui transfer bank
-        {beli ? <>, atau <b>transfer + tunai</b> (tunai paling banyak {rupiah(BATAS_TUNAI)}, sisanya transfer)</> : null}.
+        Pembayaran tunai maksimal <b>{rupiah(BATAS_TUNAI)}</b> per transaksi. Di atas jumlah itu, pembayaran melalui transfer bank.
         {lewat && tunai && (
           <>
             {' '}
-            <b>Total transaksi ini {rupiah(total)}: mohon pilih transfer{beli ? ' atau transfer + tunai' : ''}.</b>
+            <b>Total transaksi ini {rupiah(total)}: mohon pilih transfer.</b>
           </>
         )}
       </div>
