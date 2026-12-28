@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { DOC_SHORT, type DocRef } from '@rajaemas/shared';
-import { api } from '../../api';
+import { DOC_SHORT, rupiah, type DocRef } from '@rajaemas/shared';
+import { api, getToken, tautanFile } from '../../api';
 import { DalamBerkas } from '../../components/berkas';
 import Nota from './Nota';
 import HasilCek from './HasilCek';
@@ -20,8 +20,86 @@ interface Isi {
 interface Bagian {
   key: string;
   judul: string;
-  href: string;
+  /** its own page; none for the staff-only attachments */
+  href?: string;
   isi: ReactNode;
+}
+
+/** Staff-only attachments (GET /api/tx/:id/lampiran): never part of the public data behind the link. */
+interface Lampiran {
+  ktp: boolean;
+  ktp2: boolean;
+  idJenis: string | null;
+  tunai: { url: string; jumlah: number | null }[];
+}
+const LABEL_ID: Record<string, string> = { ktp: 'KTP', sim: 'SIM', paspor: 'Paspor', kitas: 'KITAS' };
+
+/**
+ * Only for signed-in staff who may see this transaction (same check as the raw photos): the ID photo, opened through
+ * the audited /api/tx/:id/ktp link, and the cash photos. Without a login, or another branch, nothing is asked or shown.
+ */
+function useLampiran(txId: string) {
+  const [l, setL] = useState<Lampiran | null>(null);
+  useEffect(() => {
+    const tok = getToken();
+    if (!tok || !/^[0-9a-f-]{36}$/.test(txId)) return;
+    // plain fetch: an expired login must not send a customer-facing page to the login screen
+    fetch(`/api/tx/${txId}/lampiran`, { headers: { authorization: `Bearer ${tok}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: Lampiran | null) => setL(d && (d.ktp || d.ktp2 || d.tunai.length) ? d : null), () => setL(null));
+  }, [txId]);
+  return l;
+}
+
+function FotoKtp({ txId, ke2, judul }: { txId: string; ke2?: boolean; judul: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [gagal, setGagal] = useState(false);
+  useEffect(() => {
+    tautanFile(`/api/tx/${txId}/ktp${ke2 ? '?ke=2' : ''}`).then(setUrl, () => setGagal(true));
+  }, [txId, ke2]);
+  return (
+    <figure className="lampiran-foto">
+      {url ? <img src={url} alt={judul} /> : <div className="lampiran-kosong">{gagal ? 'Foto tidak bisa dibuka' : 'Memuat…'}</div>}
+      <figcaption>{judul}</figcaption>
+    </figure>
+  );
+}
+
+function LampiranIsi({ txId, no, l }: { txId: string; no: string; l: Lampiran }) {
+  const id = LABEL_ID[l.idJenis ?? 'ktp'] ?? 'Identitas';
+  return (
+    <div className="doc lampiran">
+      <h2>Lampiran transaksi {no}</h2>
+      <p className="muted noprint">Hanya tampil untuk petugas yang masuk. Pelanggan yang membuka link ini tidak melihat lampiran.</p>
+      {(l.ktp || l.ktp2) && (
+        <>
+          <h3>Foto identitas</h3>
+          <div className="lampiran-grid">
+            {l.ktp && <FotoKtp txId={txId} judul={`Foto ${id} pelanggan`} />}
+            {l.ktp2 && <FotoKtp txId={txId} ke2 judul="Foto identitas pemilik rekening 2" />}
+          </div>
+        </>
+      )}
+      {l.tunai.length > 0 && (
+        <>
+          <h3>Foto uang tunai</h3>
+          <div className="lampiran-grid">
+            {l.tunai.map((b, i) => (
+              <figure key={i} className="lampiran-foto">
+                <a href={b.url} target="_blank" rel="noreferrer">
+                  <img src={b.url} alt={`Foto uang tunai ${i + 1}`} />
+                </a>
+                <figcaption>
+                  Uang tunai{l.tunai.length > 1 ? ` ${i + 1}` : ''}
+                  {b.jumlah != null && <> · {rupiah(b.jumlah)}</>}
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 /** Width a document needs at full size (A4 at 96 dpi ≈ 794 px, the letters 820 px) plus its column padding. */
@@ -42,6 +120,8 @@ export default function Berkas() {
   useEffect(() => {
     api<Isi>(`/api/public/berkas/${slug}`, { auth: false }).then(setD, (e) => setErr(e.message));
   }, [slug]);
+  const txId = slug.split('.')[0];
+  const lampiran = useLampiran(txId);
 
   const bagian: Bagian[] = !d
     ? []
@@ -55,6 +135,9 @@ export default function Berkas() {
           isi: <Laporan slug={l.slug} />,
         })),
         ...d.dokumen.map((x) => ({ key: `dok-${x.slug}`, judul: `${DOC_SHORT[x.kind]} · ${x.no}`, href: `/dokumen/${x.slug}`, isi: <Dokumen slug={x.slug} /> })),
+        ...(lampiran
+          ? [{ key: 'lampiran', judul: 'Lampiran · foto identitas & uang tunai', isi: <LampiranIsi txId={txId} no={d.no} l={lampiran} /> }]
+          : []),
       ];
 
   // Side by side: every document gets an equal column; when the screen is too narrow, the documents are scaled down
@@ -111,22 +194,28 @@ export default function Berkas() {
         </button>
       </div>
       <nav className="noprint berkas-daftar" aria-label="Dokumen terpisah">
-        {bagian.map((b) => (
-          <a key={b.key} href={b.href} target="_blank" rel="noreferrer">
-            {b.judul}
-          </a>
-        ))}
+        {bagian.map((b) =>
+          b.href ? (
+            <a key={b.key} href={b.href} target="_blank" rel="noreferrer">
+              {b.judul}
+            </a>
+          ) : (
+            <span key={b.key}>{b.judul}</span>
+          ),
+        )}
       </nav>
       <div ref={baris} className={`berkas ${berdampingan ? 'berdampingan' : ''}`} style={berdampingan ? { gap: CELAH, padding: CELAH } : undefined}>
         {bagian.map((b) => (
           <section key={b.key} className="berkas-bagian" style={berdampingan ? { flexBasis: LEBAR_DOKUMEN * skala } : undefined}>
             <div className="noprint berkas-judul">
               <span>{b.judul}</span>
-              <a href={b.href} target="_blank" rel="noreferrer" title="Buka dokumen ini saja">
-                <span className="ms" aria-hidden>
-                  open_in_new
-                </span>
-              </a>
+              {b.href && (
+                <a href={b.href} target="_blank" rel="noreferrer" title="Buka dokumen ini saja">
+                  <span className="ms" aria-hidden>
+                    open_in_new
+                  </span>
+                </a>
+              )}
             </div>
             <div className="berkas-isi" style={berdampingan ? { zoom: skala } : undefined}>
               {b.isi}

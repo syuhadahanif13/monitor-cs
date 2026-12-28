@@ -83,4 +83,16 @@ test('foto identitas dari riwayat', { skip: TEST_DATABASE_URL ? false : 'TEST_DA
   assert.equal((await app.inject({ url: `/api/tx/${tx}/ktp` })).statusCode, 401);
   assert.equal((await app.inject({ url: `/files/${path}` })).statusCode, 404, 'tidak terbuka publik');
   assert.equal((await one(`SELECT count(*)::int AS n FROM audit_log WHERE tx_id = $1 AND action = 'ktp.buka'`, [tx])).n, 4);
+
+  // Combined page /berkas: the attachments (ID photo, cash photos) come only from this staff route, never public.
+  const bukti = await saveFile('bukti', Buffer.from('foto-uang'), 'jpg');
+  await q(`UPDATE transactions SET total = 7500000, pembayaran = '{"metode":"tunai"}', paid_proof_path = $2 WHERE id = $1`, [tx, bukti]);
+  const lamp = await lihat(csA, `/api/tx/${tx}/lampiran`);
+  assert.equal(lamp.statusCode, 200);
+  assert.deepEqual(lamp.json(), { ktp: true, ktp2: false, idJenis: null, tunai: [{ url: `/files/${bukti}`, jumlah: 7_500_000 }] });
+  assert.equal((await lihat(adminB, `/api/tx/${tx}/lampiran`)).statusCode, 404, 'lampiran: cabang lain');
+  assert.equal((await app.inject({ url: `/api/tx/${tx}/lampiran` })).statusCode, 401, 'lampiran: tanpa login');
+  const { notaSlug } = await import('./auth.ts');
+  const publik = JSON.stringify((await app.inject({ url: `/api/public/berkas/${notaSlug(tx)}` })).json());
+  assert.ok(!publik.includes(path) && !publik.includes(bukti) && !/ktp/i.test(publik), 'berkas publik tanpa lampiran');
 });

@@ -4575,5 +4575,13 @@ body.has-appnav .cs-halaman .karat { background: var(--secondary-50); color: var
   .berkas-isi { zoom: 1 !important; }
   .berkas-bagian + .berkas-bagian { margin-top: 0; break-before: page; }
 }
+/* staff-only attachments of /berkas: ID photo and cash photos */
+.lampiran h2 { margin: 0 0 4px; font-size: 20px; }
+.lampiran h3 { margin: 22px 0 10px; font-size: 15px; }
+.lampiran-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
+.lampiran-foto { margin: 0; break-inside: avoid; }
+.lampiran-foto img { display: block; width: 100%; max-height: 360px; object-fit: contain; background: #f6f4f7; border: 1px solid var(--line); border-radius: 8px; }
+.lampiran-foto figcaption { margin-top: 6px; font-size: 13px; color: var(--muted, #6b6475); }
+.lampiran-kosong { display: grid; place-items: center; height: 160px; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted, #6b6475); font-size: 13px; }
 .rw-berdampingan { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; text-decoration: none; }
 .rw-berdampingan .ms { font-size: 16px; }

@@ -605,6 +605,27 @@ export async function transaksiRoutes(app: FastifyInstance) {
     );
     return rows.map((r) => ({ ...r, url: `/api/foto-mentah/${r.id}` }));
   });
+  // Staff-only attachments of the combined page /berkas: whether an ID photo is kept (opened through /api/tx/:id/ktp,
+  // audited) and the photos of the cash that changed hands. The public /api/public/berkas never carries them.
+  app.get('/api/tx/:id/lampiran', async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const t = /^[0-9a-f-]{36}$/.test(id)
+      ? await one(
+          `SELECT branch_id, total, pembayaran, paid_proof_path, paid_proof2_path, bukti_bagian, ktp_path IS NOT NULL AS ktp,
+                  (split_pihak2->>'ktp_path') IS NOT NULL AS ktp2, customer->>'idJenis' AS id_jenis
+             FROM transactions WHERE id = $1`,
+          [id],
+        )
+      : null;
+    if (!t || !(await fotoMentahBoleh(s, t.branch_id))) throw new HttpError(404, 'Transaksi tidak ditemukan');
+    return {
+      ktp: t.ktp,
+      ktp2: t.ktp2,
+      idJenis: t.id_jenis ?? null,
+      tunai: buktiTunaiOf(t.total, t.pembayaran, t.paid_proof_path, t.paid_proof2_path, t.bukti_bagian),
+    };
+  });
   app.get('/api/foto-mentah/:id', async (req, reply) => {
     const s = staffOf(req);
     const { id } = req.params as { id: string };
