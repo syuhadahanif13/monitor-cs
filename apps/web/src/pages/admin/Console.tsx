@@ -21,6 +21,9 @@ import {
   airDilewati,
   bongkarSetuju,
   itemSelesai,
+  itemBeres,
+  kodeLmItem,
+  lmPakaiKode,
   perluBongkar,
   wajibAir,
   beratBersih,
@@ -43,6 +46,7 @@ import {
   LM_JENIS,
   teksPembatalan,
   LM_KADAR_MIN,
+  LM_KADAR_KODE,
   type StepKey,
   type Transaction,
   type TxJenis,
@@ -1449,7 +1453,7 @@ function ActiveTx({
   // An item whose XRF test is still running is not done yet: CS may shoot more points than the minimum and
   // presses Selesai when the test is complete.
   const xrfJalanItem = live.xrfProcessing?.itemId ?? null;
-  const selesai = (it: Transaction['items'][number]) => itemSelesai(it[phase], phase, it.jenis) && xrfJalanItem !== it.id;
+  const selesai = (it: Transaction['items'][number]) => itemBeres(it, phase) && xrfJalanItem !== it.id;
   // Without a choice by CS: the first item that is not done yet.
   const item = useMemo(() => tx.items.find((i) => i.id === sel) ?? tx.items.find((i) => !selesai(i)) ?? tx.items[0] ?? null, [tx, sel, phase]);
   // When the item being checked becomes done, move on to the next unfinished one (after it, then from the
@@ -1566,7 +1570,7 @@ function ActiveTx({
     window.scrollTo(0, 0);
     if (tx.step === 'welcome' && tx.status === 'aktif') goto('cek');
   };
-  const tahap = item && p ? tahapItem(item, phase, live.xrfProcessing?.itemId === item.id) : null;
+  const tahap = item && p ? tahapItem(tx, item, phase, live.xrfProcessing?.itemId === item.id) : null;
   // every stage saved but the measurement for the price is not chosen yet: the kadar screen
   const layarKadar = !!(fokus && item && p && tahap?.lengkap && !selesai(item) && perluPilihKadar(p));
   const itemSelesaiNow = !!(item && selesai(item));
@@ -1628,6 +1632,7 @@ function ActiveTx({
       }
       beratSub={scaleSourceText(live.scaleSource, live.scaleLive, scaleOcr)}
       xrf={<XrfUpload item={item} phase={phase} run={run} live={live} />}
+      kodeLm={<KodeLm tx={tx} item={item} phase={phase} run={run} />}
       air={
         <>
           <AirScalePanel item={item} phase={phase} run={run} cek={cek} live={live} counterId={counterId} ai={scaleOcr} roi={airRoi} />
@@ -1950,11 +1955,17 @@ function ActiveTx({
 }
 
 
-type Tahap = 'foto' | 'berat' | 'xrf' | 'bongkar' | 'xrf2' | 'air';
+type Tahap = 'foto' | 'berat' | 'xrf' | 'bongkar' | 'xrf2' | 'air' | 'kode';
 /** The check stages of one item and which are saved. Jewellery, first check: XRF 1 → the customer agrees on the
  *  tablet to take it apart → XRF 2 → water scale. */
-function tahapItem(item: Item, phase: Phase, xrfJalan: boolean) {
+/** Jual of a logam mulia: checked by its code (serial, weight, photo) in the first check; nothing in Validasi. */
+const pakaiKodeLm = (tx: Transaction, item: Item, phase: Phase) => (phase === 'awal' ? lmPakaiKode(tx.jenis, item) : kodeLmItem(item));
+function tahapItem(tx: Transaction, item: Item, phase: Phase, xrfJalan: boolean) {
   const p = item[phase];
+  if (pakaiKodeLm(tx, item, phase)) {
+    const done = { foto: false, berat: false, xrf: false, bongkar: false, xrf2: false, air: false, kode: kodeLmItem(item) } as Record<Tahap, boolean>;
+    return { bongkar: false, xrf1: 0, done, urutan: ['kode'] as Tahap[], lengkap: done.kode };
+  }
   const bongkar = perluBongkar(item.jenis, phase);
   const xrf1 = bongkar ? xrfSebelumBongkar(p).length : p.xrf.length;
   const done: Record<Tahap, boolean> = {
@@ -1964,6 +1975,7 @@ function tahapItem(item: Item, phase: Phase, xrfJalan: boolean) {
     bongkar: bongkarSetuju(p),
     xrf2: xrfSetelahBongkar(p).length >= XRF_SETELAH_BONGKAR && !xrfJalan,
     air: (bongkar ? airSetelahBongkar(p) : p.airs ?? []).length > 0 || airDilewati(p),
+    kode: false,
   };
   const urutan: Tahap[] = bongkar ? ['foto', 'berat', 'xrf', 'bongkar', 'xrf2', 'air'] : ['foto', 'berat', 'xrf', 'air'];
   // the water scale is optional for some items: the stages are complete once everything required is saved
@@ -1987,6 +1999,7 @@ function TahapPeriksa({
   beratSub,
   xrf,
   air,
+  kodeLm,
   kaki,
   pilihXrf1,
 }: {
@@ -2005,10 +2018,12 @@ function TahapPeriksa({
   beratSub: string;
   xrf: ReactNode;
   air: ReactNode;
+  /** logam mulia in a jual: serial number, weight and photo of the code instead of the measurements */
+  kodeLm: ReactNode;
 }) {
   const p = item[phase];
   const wajib = phase === 'awal' && wajibAir(item.jenis);
-  const { bongkar, xrf1, done, urutan } = tahapItem(item, phase, xrfJalan);
+  const { bongkar, xrf1, done, urutan } = tahapItem(tx, item, phase, xrfJalan);
   const buka = urutan.find((t) => !done[t]) ?? 'air';
   const [tahap, setTahap] = useState<Tahap>(buka);
   const last = useRef<string | null>(null);
@@ -2027,6 +2042,7 @@ function TahapPeriksa({
     bongkar: 'Persetujuan bongkar',
     xrf2: 'Uji XRF 2 (setelah bongkar)',
     air: bongkar ? 'Timbangan air (setelah bongkar)' : 'Timbangan air',
+    kode: 'Kode LM',
   };
   const sub: Record<Tahap, string> = {
     foto: `Barang ${item.no}`,
@@ -2034,6 +2050,7 @@ function TahapPeriksa({
     xrf: `${xrf1} titik · min. ${XRF_POINTS[phase]}`,
     bongkar: p.bongkar?.status === 'setuju' ? 'disetujui pelanggan' : done.xrf ? 'menunggu jawaban pelanggan di tablet' : 'setelah uji XRF 1',
     xrf2: `${xrfSetelahBongkar(p).length} titik · min. ${XRF_SETELAH_BONGKAR}`,
+    kode: item.awal.acuan?.sumber === 'lm' ? `No. seri ${item.awal.acuan.serial}` : 'tanpa XRF & timbangan',
     air: p.airLewat ? `dilewati · ${p.airLewat.alasan}` : wajib && !done.air ? `wajib · ${item.jenis} barang solid` : `${(bongkar ? airSetelahBongkar(p) : p.airs ?? []).length} pengukuran`,
   };
   const panelBongkar = (
@@ -2061,7 +2078,7 @@ function TahapPeriksa({
           <header>
             {label[tahap]} <small>{sub[tahap]}</small>
           </header>
-          <div className="body">{{ foto, berat, xrf, bongkar: panelBongkar, xrf2: xrf, air }[tahap]}</div>
+          <div className="body">{{ foto, berat, xrf, bongkar: panelBongkar, xrf2: xrf, air, kode: kodeLm }[tahap]}</div>
         </div>
         {/* XRF 1 done, the customer has not answered yet: CS chooses the XRF 1 result shown on the tablet */}
         {bongkar && done.xrf && !p.bongkar && (tahap === 'xrf' || tahap === 'bongkar') && pilihXrf1}
@@ -3394,6 +3411,99 @@ function ScaleRoiEditor({ counterId, frame, initial, kind = 'scale' }: { counter
               <div className="eyebrow">Yang dibaca sistem</div>
               <img src={preview} alt="Area layar yang dibaca" style={{ width: '100%', borderRadius: 8, border: '1px solid var(--line)' }} />
             </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Jual of a logam mulia: no XRF, scale or water scale. CS types the serial number and the weight printed on the bar,
+ * takes a photo of the code, and picks the LM product (its price per gram).
+ */
+function KodeLm({ tx, item, phase, run }: { tx: Transaction; item: Item; phase: Phase; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
+  const a = item.awal.acuan?.sumber === 'lm' ? item.awal.acuan : null;
+  const [serial, setSerial] = useState(a?.serial ?? '');
+  const [berat, setBerat] = useState(a && item.awal.berat != null ? String(item.awal.berat).replace('.', ',') : '');
+  const [foto, setFoto] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    setSerial(a?.serial ?? '');
+    setBerat(a && item.awal.berat != null ? String(item.awal.berat).replace('.', ',') : '');
+    setFoto(null);
+  }, [item.id, a?.serial, item.awal.berat]); // eslint-disable-line react-hooks/exhaustive-deps
+  const terkunci = phase !== 'awal' || !(tx.step === 'welcome' || tx.step === 'cek') || tx.status !== 'aktif';
+  const gram = Number(berat.replace(',', '.'));
+  const bisa = serial.trim().length >= 3 && gram > 0 && (!!foto || !!a?.foto || tx.demo);
+  const simpan = () =>
+    run(async () => {
+      await api(`/api/items/${item.id}/kode-lm`, { body: { serial, berat: gram, image: foto ?? undefined } });
+      setFoto(null);
+    }, `Kode LM barang ${item.no} dicatat`);
+  return (
+    <div className="kode-lm">
+      <p className="muted" style={{ marginTop: 0 }}>
+        Logam mulia tidak diuji XRF, ditimbang, atau diuji timbangan air: catat nomor seri dan berat yang tertera di LM, lalu foto
+        kodenya. Kadar dihitung {persen(LM_KADAR_KODE)}, harga dari produk LM.
+      </p>
+      {terkunci ? (
+        <p>
+          {a ? (
+            <>
+              <span className="pill ok">✓ Kode LM</span> No. seri <b>{a.serial}</b> · {gram ? `${berat} g` : '–'}
+            </>
+          ) : (
+            'Kode LM belum dicatat.'
+          )}
+        </p>
+      ) : (
+        <div className="kode-lm-isian">
+          <label>
+            Nomor seri / kode LM
+            <input className="in" value={serial} onChange={(e) => setSerial(e.target.value.toUpperCase())} placeholder="mis. ABC123456" autoComplete="off" />
+          </label>
+          <label>
+            Berat tertera (gram)
+            <input className="in" inputMode="decimal" value={berat} onChange={(e) => setBerat(e.target.value.replace(/[^\d.,]/g, ''))} placeholder="mis. 5" />
+          </label>
+          <div>
+            Produk LM
+            <LmProduct tx={tx} it={item} run={run} />
+          </div>
+        </div>
+      )}
+      <div className="kode-lm-foto">
+        {(foto || a?.foto) && <img src={foto ?? a!.foto!} alt="Foto kode LM" />}
+        {!terkunci && (
+          <>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              hidden
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) setFoto(await kecilkanGambar(await fileToDataUrl(f)));
+              }}
+            />
+            <button type="button" className="btn ghost sm" onClick={() => fileRef.current?.click()}>
+              📷 {foto || a?.foto ? 'Foto ulang kode LM' : 'Foto kode LM'}
+            </button>
+          </>
+        )}
+      </div>
+      {!terkunci && (
+        <div className="row" style={{ gap: 8, marginTop: 10 }}>
+          <button type="button" className="btn gold" disabled={!bisa} onClick={simpan}>
+            {a ? 'Simpan perubahan' : 'Simpan kode LM'}
+          </button>
+          {a && (
+            <button type="button" className="btn ghost sm" onClick={() => run(() => api(`/api/items/${item.id}/kode-lm`, { body: { hapus: true } }), 'Kode LM dihapus')}>
+              Hapus
+            </button>
           )}
         </div>
       )}

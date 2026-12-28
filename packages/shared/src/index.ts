@@ -316,6 +316,12 @@ export type AcuanPilihan =
   | { sumber: 'rata' }
   /** Kadar typed by CS in the options row, e.g. one karat lower than the XRF reading when silver is high. */
   | { sumber: 'ketik'; kadar: number; alasan: string | null }
+  /**
+   * Jual of a logam mulia: no XRF, scale or water scale — CS records the serial number (kode LM) printed on the bar,
+   * a photo of it, and the weight printed on it. The kadar counts as LM_KADAR_KODE; the price is the LM product's.
+   * foto: the storage path in the database, its URL in the API.
+   */
+  | { sumber: 'lm'; serial: string; foto: string | null }
   | null;
 
 /** Density of water at ~25 °C, used when the density is computed from the two weights. */
@@ -851,6 +857,7 @@ export function kadarAcuan(p: PhaseData): number | null {
   if (!a || a.sumber === 'rata') return kadar(p);
   if (a.sumber === 'xrf') return p.xrf.find((x) => x.id === a.id)?.au ?? null;
   if (a.sumber === 'ketik') return a.kadar;
+  if (a.sumber === 'lm') return LM_KADAR_KODE;
   return p.airs?.find((x) => x.id === a.id)?.kadar ?? null;
 }
 
@@ -962,6 +969,7 @@ export const perluPilihKadar = (p: PhaseData): boolean => !!p.airs?.length && (!
  */
 export function itemSelesai(p: PhaseData, phase: Phase, jenis?: string): boolean {
   if (p.berat == null) return false;
+  if (p.acuan?.sumber === 'lm') return true; // logam mulia checked by its code: no test
   if (perluBongkar(jenis, phase))
     return (
       siapTanyaBongkar(p) &&
@@ -992,6 +1000,7 @@ export function labelAcuan(p: PhaseData): string {
     return x.setelahBongkar ? `XRF 2 titik ${no}` : p.xrf.some((y) => y.setelahBongkar) ? `XRF 1 titik ${no}` : `XRF titik ${no}`;
   }
   if (a.sumber === 'ketik') return `Diketik petugas${a.alasan ? ` (${a.alasan})` : ''}`;
+  if (a.sumber === 'lm') return `Kode LM ${a.serial}`;
   const i = (p.airs ?? []).findIndex((x) => x.id === a.id);
   return i >= 0 ? `Timbangan air #${i + 1}` : 'Timbangan air (dihapus — pilih ulang)';
 }
@@ -1011,6 +1020,22 @@ export function kelasKarat(kadarPct: number | null): string | null {
 
 /** Below this kadar a "logam mulia" item is not priced as a bar but by its karat class. */
 export const LM_KADAR_MIN = 99.5;
+/** Kadar of a logam mulia checked by its code (no XRF): fine gold, priced as its LM product. */
+export const LM_KADAR_KODE = 99.99;
+/**
+ * Jual (also old tukar) of a logam mulia: checked by its code (serial number + photo + weight printed on the bar) instead
+ * of XRF, scale and water scale. Cek Emas still tests.
+ */
+export const lmPakaiKode = (txJenis: TxJenis | null | undefined, it: Pick<Item, 'jenis'>) => (txJenis === 'jual' || txJenis === 'tukar') && it.jenis === LM_JENIS;
+/** The item was checked by its LM code (in the first check; it is never measured again in Validasi). */
+export const kodeLmItem = (it: Pick<Item, 'awal'>) => it.awal.acuan?.sumber === 'lm';
+/** Item done in this phase: as itemSelesai, and an item checked by its LM code needs nothing in Validasi. */
+export const itemBeres = (it: Pick<Item, 'awal' | 'validasi' | 'jenis'>, phase: Phase) => (phase === 'validasi' && kodeLmItem(it)) || itemSelesai(it[phase], phase, it.jenis);
+/** Serial number of a bar as CS types it: upper case, letters, digits, - and /, 3–40 characters (null = not valid). */
+export const serialLm = (v: unknown): string | null => {
+  const s = String(v ?? '').toUpperCase().replace(/\s+/g, '').trim();
+  return /^[A-Z0-9\-/.]{3,40}$/.test(s) ? s : null;
+};
 
 type Priced = Pick<Transaction, 'hargaMurni' | 'hargaTabel'>;
 

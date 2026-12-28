@@ -30,6 +30,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 | Lampiran di dokumen gabungan | `/berkas/<slug>` menambah halaman *Lampiran* (foto identitas, foto uang tunai) khusus petugas yang masuk dan berhak; link pelanggan tetap tanpa lampiran | [5.9](#59-dokumen-dan-arsip) |
 | Foto uang tunai di Riwayat | Kolom Total di Riwayat menampilkan thumbnail foto uang tunai (Beli tunai, tunai + transfer, split, Jual tunai) | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | E-meterai mulai Rp5 juta | Di bawah Rp5.000.000 surat kepemilikan tidak dibubuhi e-meterai dan Jual tidak dipotong biaya materai | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
+| Jual LM cek kode, tanpa XRF | Logam mulia di transaksi Jual tidak diuji XRF, ditimbang, atau diuji timbangan air: CS mencatat nomor seri dan berat yang tertera di LM lalu memotret kodenya; kadar dihitung 99,99%, harga dari produk LM. Cek Emas tetap menguji | [5.5b](#55b-jual-logam-mulia-cek-kode-lm-tanpa-xrf) |
 | Beli LM tunai tanpa Finance | Beli yang dibayar tunai saja (tunai, atau split yang semua bagiannya tunai) cukup divalidasi Head Store: begitu divalidasi transaksi `dibayar` dan langsung ke serah terima, tidak masuk *Uang masuk* Finance. Ada transfer → tetap Head Store lalu Finance | [6a](#6a-alur-beli-emas) |
 | Beli LM tanpa batas tunai | Tunai berapa pun untuk Beli (juga bagian tunai di split / tunai + transfer); batas tunai Rp10 juta tetap untuk Jual | [6a](#6a-alur-beli-emas) |
 | Update jarak jauh edge Linux (OTA) | Server mengirim perintah update (versi target, alamat paket, SHA-256) ke edge Linux lewat koneksinya sendiri saat loket idle; edge mengecek lagi, pemasang root mengunduh hanya dari rilis edge, mencocokkan checksum, memasang, dan kembali ke versi lama sendiri bila versi baru tidak jalan atau tidak tersambung dalam 150 detik (juga setelah listrik mati di tengah update). Hasil tercatat di `edge_updates`, tampil di panel `/edge`, dan dibaca watcher DevOps lewat `/api/ops/edge-versions`. `EDGE_OTA` bawaan mati. Butuh edge Linux 1.7.8 yang dipasang manual sekali | [Update jarak jauh](#update-jarak-jauh-edge-linux-ota) |
@@ -488,6 +489,20 @@ dan pemeriksaan pindah tahap menerima skip; XRF 2 perhiasan tetap wajib). Skip d
 pelanggan; konsol dan tablet menampilkan tahap *Timbangan air* sebagai **Dilewati** beserta alasannya. **Batalkan
 skip** (`{phase, batal: true}`, audit `item.air_lewat_batal`) bisa selama fase masih terbuka, dan hasil timbangan air
 yang disimpan sesudahnya menggantikan skip.
+
+### 5.5b Jual logam mulia: cek kode LM, tanpa XRF
+
+Item **Logam mulia** di transaksi **Jual** (juga tukar lama) tidak diuji XRF, tidak ditimbang, dan tidak diuji
+timbangan air. Di konsol, tahap pemeriksaannya hanya **Kode LM**: CS mengetik **nomor seri** (huruf besar, 3–40
+karakter) dan **berat yang tertera** di LM, memilih **produk LM**, lalu **memotret kodenya** (kamera perangkat atau
+unggah). `POST /api/items/:id/kode-lm {serial, berat, image}` menyimpannya sebagai pengukuran untuk harga
+(`items.awal_acuan = {sumber: 'lm', serial, foto}`, berat `manual`; foto kode juga menjadi foto barang bila belum ada),
+audit `item.kode_lm`; `{hapus: true}` menghapusnya (`item.kode_lm_hapus`). Kadar dihitung **99,99%**
+(`LM_KADAR_KODE`), jadi harga per gram dari produk LM di daftar harga. Hanya selama cek emas; tidak diukur ulang di
+Validasi. Tablet pelanggan menampilkan *Kode logam mulia* (foto, nomor seri, berat, kadar) sebagai ganti
+timbangan/XRF; nota menulis *no. seri … · tanpa uji XRF*; tidak ada laporan XRF untuk item itu. Item LM yang sudah
+terlanjur diuji XRF tetap bisa lanjut seperti biasa. **Cek Emas** tetap menguji logam mulia dengan XRF dan timbangan air.
+
 ### 5.5 Uji kadar XRF (PEDX → PDF → server)
 
 1. Petugas menembak XRF di beberapa titik (standar: **3 titik** untuk cek awal, **2 titik** untuk
@@ -1534,6 +1549,7 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | POST | `/api/items/:id/photo` | `{phase}` foto dari kamera baki, atau `{phase, image}` dari kamera perangkat/unggah |
 | POST | `/api/items/:id/xrf-pdf` | `{phase, fileName, pdf(base64)}` upload & baca PDF PEDX |
 | POST | `/api/xrf/:mid/exclude` | `{alasan}` batalkan satu titik XRF |
+| POST | `/api/items/:id/kode-lm` | Jual logam mulia: `{serial, berat, image}` catat kode LM (nomor seri, berat tertera, foto kode) sebagai ganti XRF dan timbangan; `{hapus: true}` hapus; hanya saat cek emas |
 | POST | `/api/items/:id/air-lewat` | Lewati timbangan air yang wajib: `{phase, alasan}`; `{phase, batal: true}` batalkan skip (selama fase masih terbuka) |
 | POST | `/api/items/:id/air` | Timbangan air: `{phase, from:'device'}` (hasil alat terakhir) atau `{phase, from:'manual', beratUdara?, beratAir?, densitas?, kadar?}`; `{phase, hapus: id}` batalkan satu hasil |
 | GET | `/api/admin/latih-air` | Admin pusat: foto latih timbangan air `?status=belum\|cs\|benar\|buang&before=id`; `.tar` di `/api/admin/latih-air.tar` |

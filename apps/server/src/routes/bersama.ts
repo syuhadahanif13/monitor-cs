@@ -5,6 +5,8 @@ import {
   BANK_CODES,
   kadarAcuan,
   wajibAir,
+  kodeLmItem,
+  lmPakaiKode,
   perluBongkar,
   bongkarSetuju,
   siapTanyaBongkar,
@@ -345,10 +347,13 @@ export function stepGuard(tx: Transaction, to: StepKey) {
   if (to === 'persetujuan' || (cek && to === 'selesai')) {
     need(tx.items.length > 0, 'Tambahkan minimal 1 item');
     for (const it of tx.items) {
+      // jual of a logam mulia: its code (serial + photo + weight on the bar) instead of XRF and water scale
+      const kode = kodeLmItem(it);
+      if (lmPakaiKode(tx.jenis, it) && !kode && !it.awal.xrf.length && !it.awal.airs?.length) need(false, `Item ${it.no}: catat kode LM (nomor seri, berat, foto kode)`);
       need(it.awal.berat != null, `Item ${it.no}: berat belum ditetapkan`);
-      need(it.awal.xrf.length > 0 || !!it.awal.airs?.length, `Item ${it.no}: belum ada hasil XRF / timbangan air`);
-      if (!tx.demo) need(!wajibAir(it.jenis) || !!it.awal.airs?.length || airDilewati(it.awal), `Item ${it.no}: ${it.jenis} (barang solid) wajib diuji timbangan air`);
-      if (!tx.demo && perluBongkar(it.jenis, 'awal')) {
+      need(kode || it.awal.xrf.length > 0 || !!it.awal.airs?.length, `Item ${it.no}: belum ada hasil XRF / timbangan air`);
+      if (!tx.demo && !kode) need(!wajibAir(it.jenis) || !!it.awal.airs?.length || airDilewati(it.awal), `Item ${it.no}: ${it.jenis} (barang solid) wajib diuji timbangan air`);
+      if (!tx.demo && !kode && perluBongkar(it.jenis, 'awal')) {
         // jewellery: XRF 1 → customer agrees to take it apart → XRF 2 → water scale
         need(bongkarSetuju(it.awal), `Item ${it.no}: ${siapTanyaBongkar(it.awal) ? 'menunggu persetujuan bongkar dari pelanggan di tablet' : `uji XRF pertama belum ${XRF_POINTS.awal} titik`}`);
         need(xrfSetelahBongkar(it.awal).length >= XRF_SETELAH_BONGKAR, `Item ${it.no}: uji XRF kedua (setelah dibongkar) belum ada`);

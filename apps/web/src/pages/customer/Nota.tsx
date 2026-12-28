@@ -148,7 +148,8 @@ function NotaJual({ tx }: { tx: NotaTx }) {
                     <span className="nota-kadar-singkat"> · {persen(kadarAcuan(p))} · SNI {teksSni(kadarAcuan(p))}</span>
                     <small className="muted">
                       {' '}
-                      · kadar {persen(kadarAcuan(p))} · kode SNI {teksSni(kadarAcuan(p))} · berat kotor {gram(p.berat)}
+                      {it.awal.acuan?.sumber === 'lm' ? ` · no. seri ${it.awal.acuan.serial} · tanpa uji XRF` : ''}
+                      · kadar {persen(kadarAcuan(p))} · kode SNI {teksSni(kadarAcuan(p))} · berat {it.awal.acuan?.sumber === 'lm' ? 'tertera' : 'kotor'} {gram(p.berat)}
                       {p.nonEmas > 0 ? ` · non-emas ${gram(p.nonEmas)}` : ''}
                       {(it.parts ?? []).length > 0 ? ` · termasuk ${(it.parts ?? []).map((pt, i) => `${subNo(it.no, i)} ${pt.nama}`).join(', ')}` : ''}
                     </small>

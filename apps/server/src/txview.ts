@@ -16,7 +16,8 @@ function phase(row: any, prefix: 'awal' | 'val', xrf: XrfPoint[]): PhaseData {
     xrf,
     // water-scale readings: an array (older rows may hold a single object)
     airs: ((v) => (Array.isArray(v) ? v : v ? [{ id: 'lama', ...v }] : []))(row[`${prefix}_air`]).map((a: any) => (a.foto ? { ...a, foto: fileUrl(a.foto) } : a)),
-    acuan: row[`${prefix}_acuan`] ?? null,
+    // logam mulia checked by its code: the photo's storage path becomes its URL
+    acuan: ((a) => (a?.sumber === 'lm' ? { ...a, foto: fileUrl(a.foto) } : (a ?? null)))(row[`${prefix}_acuan`]),
     airLewat: row[`${prefix}_air_lewat`] ?? null,
     ...(prefix === 'awal' ? { bongkar: row.awal_bongkar ?? null } : {}),
   };
@@ -143,7 +144,8 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
       nama: r.nama,
       kondisi: r.kondisi,
       reportCode: r.report_code,
-      reportUrl: `/laporan/${reportSlug(r.id)}`,
+      // a logam mulia checked by its code has no XRF test: no XRF report
+      reportUrl: r.awal_acuan?.sumber === 'lm' && !pts('awal').length && !pts('validasi').length ? null : `/laporan/${reportSlug(r.id)}`,
       kodeBarang: r.kode_barang ?? null,
       awal: phase(r, 'awal', pts('awal')),
       validasi: phase(r, 'val', pts('validasi')),

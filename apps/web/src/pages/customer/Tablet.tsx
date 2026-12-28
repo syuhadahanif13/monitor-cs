@@ -14,6 +14,7 @@ import {
   KEPEMILIKAN_OPTIONS,
   SUMBER_OPTIONS, 
   itemSelesai,
+  itemBeres,
   beratBersih,
   gram,
   persen,
@@ -341,7 +342,7 @@ function Welcome({ tx, post }: { tx: Transaction; post: (p: string, b: unknown) 
  * Validasi: the re-measured values once CS started re-measuring an item, else the first check.
  */
 function currentItem(tx: Transaction, phase: Phase): Item | null {
-  return tx.items.find((it) => !itemSelesai(it[phase], phase, it.jenis)) ?? tx.items[tx.items.length - 1] ?? null;
+  return tx.items.find((it) => !itemBeres(it, phase)) ?? tx.items[tx.items.length - 1] ?? null;
 }
 
 /** Step 4 without re-measuring: CS reviews the first check, the customer sees its results. */

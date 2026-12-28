@@ -9,8 +9,9 @@ export default function MeteraiInfo({ tx, run, pilih = false }: { tx: Transactio
   const [busy, setBusy] = useState(false);
   const m = tx.documents.find((d) => d.kind === 'kepemilikan')?.meterai;
   const perlu = tx.jenis === 'jual' && !tx.demo && perluMeterai(nilaiEmasTx(tx, 'final'));
-  // e-meterai (default) or the letter signed on paper with a physical meterai: CS picks until the nota is signed
-  const bisaPilih = pilih && perlu && tx.status === 'aktif' && !tx.ttdCs && m?.status !== 'proses' && m?.status !== 'selesai';
+  // e-meterai (default) or the letter signed on paper with a physical meterai: CS picks until the nota is signed.
+  // Shown for every running jual (also demo, and before the value is known); below Rp5 juta neither is needed.
+  const bisaPilih = pilih && tx.jenis === 'jual' && tx.status === 'aktif' && !tx.ttdCs && m?.status !== 'proses' && m?.status !== 'selesai';
   const ubah = (kertas: boolean) => async () => {
     setBusy(true);
     await run(() => api(`/api/tx/${tx.id}/meterai-kertas`, { body: { kertas } }), kertas ? 'Surat ditandatangani di kertas (meterai tempel)' : 'Surat memakai e-meterai');

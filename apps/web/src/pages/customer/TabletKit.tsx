@@ -14,6 +14,10 @@ import {
   gram,
   hargaItem,
   itemSelesai,
+  kodeLmItem,
+  lmPakaiKode,
+  LM_KADAR_KODE,
+  itemBeres,
   kadarAcuan,
   karatAcuan,
   nilaiPhase,
@@ -92,7 +96,7 @@ export function Baris({ rows }: { rows: [string, ReactNode][] }) {
 
 function statusItem(it: Item, phase: Phase, aktifId?: string | null) {
   const p = it[phase];
-  if (itemSelesai(p, phase, it.jenis)) return <span className="tb-st ok"><span className="ms" aria-hidden>check_circle</span>Selesai</span>;
+  if (itemBeres(it, phase)) return <span className="tb-st ok"><span className="ms" aria-hidden>check_circle</span>Selesai</span>;
   if (it.id === aktifId || phaseStarted(p)) return <span className="tb-st run"><span className="ms" aria-hidden>progress_activity</span>Diperiksa</span>;
   return <span className="tb-st wait"><span className="ms" aria-hidden>hourglass_top</span>Menunggu</span>;
 }
@@ -181,8 +185,68 @@ function BeratLangsung({ live }: { live: Live }) {
 }
 type Tahap = 'foto' | 'timbang' | 'air' | 'xrf' | 'bongkar' | 'xrf2';
 
+/**
+ * "Tahapan pemeriksaan" of the item being checked. A logam mulia in a jual is checked by its code (serial number,
+ * weight printed on the bar, photo of the code) instead of the scale, XRF and water scale.
+ */
+export function TahapanPemeriksaan(props: Parameters<typeof TahapanUji>[0]) {
+  const { tx, item, phase } = props;
+  if (phase === 'awal' ? lmPakaiKode(tx.jenis, item) : kodeLmItem(item)) return <PeriksaKodeLm tx={tx} item={item} />;
+  return <TahapanUji {...props} />;
+}
+
+/** Logam mulia in a jual: one stage, its code. */
+function PeriksaKodeLm({ tx, item }: { tx: Transaction; item: Item }) {
+  const p = item.awal;
+  const a = p.acuan?.sumber === 'lm' ? p.acuan : null;
+  return (
+    <div className="tb-periksa">
+      <section className="card tb-tahapan">
+        <h2>
+          Tahapan pemeriksaan
+          {tx.items.length > 1 && <small>Barang {item.no} dari {tx.items.length}</small>}
+        </h2>
+        <ul>
+          <li>
+            <button type="button" className={`on ${a ? 'done' : ''}`}>
+              <span className="tt-no">1</span>
+              <span className="tt-label">Kode logam mulia</span>
+              <span className={`tt-st ${a ? 'ok' : ''}`}>{a ? 'Selesai' : 'Berjalan'}</span>
+              <span className="ms tt-cam" aria-hidden>photo_camera</span>
+            </button>
+          </li>
+        </ul>
+      </section>
+      <section className="card tb-kamera">
+        <div className="tb-kamera-isi">
+          <div className="tb-bongkar">
+            <h3>Logam mulia diperiksa lewat kodenya</h3>
+            <p>Logam mulia tidak perlu diuji XRF atau ditimbang ulang: petugas mencatat nomor seri dan berat yang tertera, lalu memotret kodenya.</p>
+            <div className="tb-tawar1">
+              {a?.foto ? <img src={a.foto} alt="Foto kode logam mulia" /> : <div className="tb-tawar1-kosong">Foto kode belum ada</div>}
+              <dl>
+                <dt>Barang</dt>
+                <dd>
+                  {item.no}. {item.jenis}
+                  {item.produkLm ? ` · ${item.produkLm}` : ''}
+                </dd>
+                <dt>Nomor seri</dt>
+                <dd>{a ? <b>{a.serial}</b> : 'menunggu petugas'}</dd>
+                <dt>Berat</dt>
+                <dd>{a ? gram(p.berat) : '–'}</dd>
+                <dt>Kadar</dt>
+                <dd>{a ? <b>{persen(LM_KADAR_KODE)}</b> : '–'}</dd>
+              </dl>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 /** "Tahapan pemeriksaan" (photo, scale, XRF, water scale) of the item being checked + the panel of one stage. */
-export function TahapanPemeriksaan({
+function TahapanUji({
   tx,
   live,
   phase,

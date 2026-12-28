@@ -13,6 +13,8 @@ import {
   kadarDariDensitas,
   kadarAcuan,
   labelAcuan,
+  lmPakaiKode,
+  serialLm,
   type AirReading,
   type Phase,
 } from '@rajaemas/shared';
@@ -216,6 +218,48 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     await q(`UPDATE items SET ${phaseCols(phase)}_acuan = $1 WHERE id = $2`, [JSON.stringify(acuan), id]);
     const chosen = { ...p, acuan };
     await audit(it.tx_id, s.nama, 'item.acuan', { itemId: id, phase, ...acuan, label: labelAcuan(chosen), kadar: kadarAcuan(chosen) });
+    await publishTx(it.counter_id);
+    return { ok: true };
+  });
+
+  // Jual of a logam mulia: checked by its code instead of XRF, scale and water scale. CS types the serial number and
+  // the weight printed on the bar and takes a photo of the code; the kadar counts as fine gold and the price is the
+  // LM product's. First check only (the bar is not measured again in Validasi). {hapus: true} takes it back.
+  app.post('/api/items/:id/kode-lm', { bodyLimit: 20 * 1024 * 1024 }, async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const it = await itemForStaff(s, id);
+    if (!phaseOpen(it.step, 'awal')) throw bad('Kode LM hanya bisa diubah saat cek emas');
+    const tx = (await loadTx(it.tx_id))!;
+    const item = tx.items.find((x) => x.id === id)!;
+    if (!lmPakaiKode(tx.jenis, item)) throw bad('Kode LM hanya untuk logam mulia di transaksi jual');
+    const b = (req.body ?? {}) as { serial?: unknown; berat?: unknown; image?: string; hapus?: boolean };
+    const lama = item.awal.acuan?.sumber === 'lm' ? (await one('SELECT awal_acuan FROM items WHERE id = $1', [id])).awal_acuan : null;
+    if (b.hapus) {
+      if (!lama) throw bad('Kode LM item ini belum dicatat');
+      await q(`UPDATE items SET awal_acuan = NULL, awal_berat = NULL, awal_berat_src = NULL WHERE id = $1`, [id]);
+      await audit(it.tx_id, s.nama, 'item.kode_lm_hapus', { itemId: id, serial: lama.serial });
+      await publishTx(it.counter_id);
+      return { ok: true };
+    }
+    const serial = serialLm(b.serial);
+    if (!serial) throw bad('Nomor seri LM: 3–40 huruf/angka');
+    const berat = Math.round(Number(b.berat) * 1000) / 1000;
+    if (!Number.isFinite(berat) || berat <= 0 || berat > 5000) throw bad('Isi berat yang tertera di LM (gram)');
+    // the photo of the code: required the first time (not for demo accounts), kept when only the serial / weight change
+    let foto: string | null = lama?.foto ?? null;
+    if (b.image) {
+      const img = decodeUpload(b.image, false);
+      foto = await saveFile('lm', img.buf, img.ext);
+    }
+    if (!foto && !tx.demo) throw bad('Foto kode LM dulu');
+    const acuan: AcuanPilihan = { sumber: 'lm', serial, foto };
+    // the photo also shows the item (nota, tablet) when there is no tray photo yet
+    await q(
+      `UPDATE items SET awal_acuan = $1, awal_berat = $2, awal_berat_src = 'manual', awal_foto = COALESCE(awal_foto, $3) WHERE id = $4`,
+      [JSON.stringify(acuan), berat, foto, id],
+    );
+    await audit(it.tx_id, s.nama, 'item.kode_lm', { itemId: id, serial, berat, foto });
     await publishTx(it.counter_id);
     return { ok: true };
   });
