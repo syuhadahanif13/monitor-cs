@@ -15,10 +15,15 @@ const workers = Math.max(1, Math.min(16, Number(process.env.CLUSTER_WORKERS || 1
 
 if (workers > 1 && cluster.isPrimary) {
   console.log(`[cluster] ${workers} worker dalam pod ini`);
-  for (let i = 0; i < workers; i++) cluster.fork();
+  // WORKER_SLOT: which part of the WebRTC port range a worker uses (video.ts); its replacement takes the same one
+  const slot = new Map<number, number>();
+  const mulai = (n: number) => slot.set(cluster.fork({ WORKER_SLOT: String(n) }).id, n);
+  for (let i = 0; i < workers; i++) mulai(i);
   cluster.on('exit', (worker, code) => {
     console.warn(`[cluster] worker ${worker.process.pid} keluar (kode ${code}) — hidupkan lagi`);
-    setTimeout(() => cluster.fork(), 1000);
+    const n = slot.get(worker.id) ?? 0;
+    slot.delete(worker.id);
+    setTimeout(() => mulai(n), 1000);
   });
 } else {
   await import('./server.ts');

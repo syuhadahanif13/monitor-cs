@@ -1,0 +1,221 @@
+{
+  "name": "Edge auto update (Monitor CS)",
+  "nodes": [
+    {
+      "id": "a1",
+      "name": "Tiap 30 menit jam toko",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0,30 8-20 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a2",
+      "name": "Pengaturan",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s1",
+              "name": "server",
+              "value": "https://monitor-cs.rajaemas.cloud",
+              "type": "string"
+            },
+            {
+              "id": "s2",
+              "name": "cabang",
+              "value": "ISI-KODE-CABANG-PILOT",
+              "type": "string"
+            },
+            {
+              "id": "s3",
+              "name": "maksPerPutaran",
+              "value": 5,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a3",
+      "name": "Baca versi edge",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "url": "={{ $json.server }}/api/ops/edge-versions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Monitor CS EDGE_OTA_TOKEN"
+        }
+      },
+      "retryOnFail": true
+    },
+    {
+      "id": "a4",
+      "name": "Pilih edge",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        -100
+      ],
+      "parameters": {
+        "jsCode": "// Edge yang perlu update dan loketnya kosong. Server dan edge mengecek lagi sebelum memasang.\nconst cfg = $('Pengaturan').first().json;\nconst cabang = String(cfg.cabang || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);\nconst data = $json;\nif (!data.target) return [];\nconst jam = 3600 * 1000;\n// Sedang dipasang, atau versi ini baru gagal di loket itu (server menunggu 6 jam): jangan memakai jatah putaran.\nconst tunggu = (u) => {\n  if (!u || u.ke !== data.target.version) return false;\n  const umur = Date.now() - new Date(u.at).getTime();\n  return ['dikirim', 'mulai'].includes(u.status) ? umur < jam / 4 : ['ditolak', 'gagal', 'rollback'].includes(u.status) && umur < 6 * jam;\n};\nconst antre = data.edges.filter((e) => !tunggu(e.updateTerakhir) && e.perluUpdate && e.ota && !e.melayani && (!cabang.length || cabang.includes(String(e.kode).toLowerCase())));\n// Satu edge Head Store melayani beberapa counter: cukup diminta sekali per perangkat.\nconst unik = [...new Map(antre.map((e) => [`${e.kode}|${e.host || e.counterId}`, e])).values()];\nreturn unik.slice(0, Number(cfg.maksPerPutaran) || 5).map((e) => ({ json: { counterId: e.counterId, nama: `${e.cabang} / ${e.counter}`, dari: e.version, ke: data.target.version } }));"
+      }
+    },
+    {
+      "id": "a5",
+      "name": "Minta update",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        -100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Pengaturan').first().json.server }}/api/ops/edge-update/{{ $json.counterId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 2000
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Monitor CS EDGE_OTA_TOKEN"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a6",
+      "name": "Update gagal",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        120
+      ],
+      "parameters": {
+        "jsCode": "// Update yang gagal, ditolak, atau kembali ke versi lama dalam putaran terakhir (untuk notifikasi).\nconst jeda = 31 * 60 * 1000; // sedikit lebih dari jeda jadwal\nreturn $json.edges\n  .filter((e) => e.updateTerakhir && ['gagal', 'rollback', 'ditolak'].includes(e.updateTerakhir.status) && Date.now() - new Date(e.updateTerakhir.at).getTime() < jeda)\n  .map((e) => ({ json: { nama: `${e.cabang} / ${e.counter}`, ...e.updateTerakhir } }));"
+      }
+    },
+    {
+      "id": "a7",
+      "name": "Sambungkan notifikasi di sini",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        880,
+        120
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Pengaturan": {
+      "main": [
+        [
+          {
+            "node": "Baca versi edge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Baca versi edge": {
+      "main": [
+        [
+          {
+            "node": "Pilih edge",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Update gagal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pilih edge": {
+      "main": [
+        [
+          {
+            "node": "Minta update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update gagal": {
+      "main": [
+        [
+          {
+            "node": "Sambungkan notifikasi di sini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tiap 30 menit jam toko": {
+      "main": [
+        [
+          {
+            "node": "Pengaturan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Jakarta"
+  }
+}

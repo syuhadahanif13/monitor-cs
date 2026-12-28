@@ -22,3 +22,13 @@ test('archDari: paket sesuai platform edge, edge Android tidak', async () => {
   assert.equal(archDari('android arm64'), null);
   assert.equal(archDari(undefined), null);
 });
+
+test('protokol OTA: nama field baru dan nama lama untuk edge 1.7.8/1.7.9', async () => {
+  const { perintahUpdate, bacaHasilUpdate } = await import('./edgeota.ts');
+  const p = perintahUpdate('1.8.0', { url: 'https://x.test/a.deb', sha256: 'f'.repeat(64) }, 'arm64');
+  assert.deepEqual([p.targetVersion, p.packageUrl, p.version, p.url], ['1.8.0', 'https://x.test/a.deb', '1.8.0', 'https://x.test/a.deb']);
+  const t = 'edge_update_result';
+  assert.deepEqual(bacaHasilUpdate({ type: t, fromVersion: '1.7.9', toVersion: '1.8.0', status: 'success', error: null }), { status: 'sukses', dari: '1.7.9', ke: '1.8.0', alasan: undefined });
+  assert.deepEqual(bacaHasilUpdate({ type: t, status: 'rollback', from: '1.7.8', to: '1.7.9', reason: 'x' }), { status: 'rollback', dari: '1.7.8', ke: '1.7.9', alasan: 'x' });
+  assert.equal(bacaHasilUpdate({ type: t, status: 'aneh' }), null);
+});

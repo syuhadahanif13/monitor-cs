@@ -1,0 +1,81 @@
+// "rajaemas-edge cek-h264 [/dev/video0] [width] [fps] [kbps]": is this board able to encode H.264, and at what cost?
+// Prints the report asked for before H.264 is switched on: board and SoC, kernel, /dev/mpp_service, encoder, input,
+// output bitrate, CPU. Reads only; changes nothing. The camera must be free (no transaction, no camera test).
+import fs from 'node:fs';
+import os from 'node:os';
+import { Camera } from './camera.js';
+import { cariEncoder, periksaPerangkat } from './h264.js';
+
+const [dev, width = 960, fps = 15, kbps = 800, detik = 20] = process.argv.slice(2);
+const sumber = !dev ? null : /^(rtsp|v4l2|lavfi|avf):/.test(dev) ? dev : `v4l2:${dev}`;
+const cpu = () => os.cpus().reduce((a, c) => ({ idle: a.idle + c.times.idle, total: a.total + Object.values(c.times).reduce((x, y) => x + y, 0) }), { idle: 0, total: 0 });
+const pakai = (a, b) => Math.round((1 - (b.idle - a.idle) / Math.max(1, b.total - a.total)) * 1000) / 10;
+const tunggu = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const p = await periksaPerangkat();
+const { encoder, alasan } = await cariEncoder();
+const baris = [
+  ['Model', p.model ?? '(tidak terbaca)'],
+  ['SoC', p.soc ?? '(tidak terbaca)'],
+  ['Kernel', p.kernel],
+  ['/dev/mpp_service', p.mppService ? 'ada' : 'TIDAK ada'],
+  ['ffmpeg h264_rkmpp', p.ffmpegRkmpp ? 'ada' : 'tidak ada'],
+  ['GStreamer mpph264enc', p.gstMpp ? 'ada' : 'tidak ada'],
+  ['Node video', p.video.map((v) => `${v.node} (${v.name ?? '?'})`).join(', ') || '(tidak ada)'],
+  ['Encoder dipakai', encoder ? encoder.name : `tidak ada: ${alasan}`],
+];
+const cetak = (b) => b.forEach(([k, v]) => console.log(`${k.padEnd(22)}: ${v}`));
+cetak(baris);
+
+// Without MPP: what else the kernel offers, for deciding the next path (nothing is chosen here).
+if (!p.mppService) {
+  const lain = fs.existsSync('/dev') ? fs.readdirSync('/dev').filter((d) => /cedar|^ve$|vcodec|dma_heap|^media\d/.test(d)) : [];
+  console.log(`${'Node codec lain'.padEnd(22)}: ${lain.map((d) => `/dev/${d}`).join(', ') || '(tidak ada)'}`);
+}
+if (!encoder) {
+  console.log('\nEdge ini tetap memakai JPEG. Kirim keluaran ini sebelum jalur encoder lain ditentukan.');
+  process.exit(2);
+}
+if (!sumber) {
+  console.log('\nUntuk mengukur bitrate dan CPU: rajaemas-edge cek-h264 /dev/video0');
+  process.exit(0);
+}
+
+let bytes = 0;
+let au = 0;
+let kunci = 0;
+let jpeg = 0;
+const cam = new Camera('uji', sumber, {
+  fps: 1,
+  width: Number(width),
+  onFrame: () => jpeg++,
+  onH264: (b, key) => ((bytes += b.length), au++, key && kunci++),
+  onH264Gagal: (e) => (console.log(`Encoder gagal: ${e}`), process.exit(1)),
+  log: { info() {}, warn: (...a) => console.warn(...a) },
+});
+const diam = cpu();
+await tunggu(3000);
+const cpuDiam = pakai(diam, cpu());
+cam.setH264({ encoder, width: Number(width), fps: Number(fps), bitrate: Number(kbps) * 1000, gop: 25 });
+cam.start();
+for (let i = 0; i < 150 && !au; i++) await tunggu(100);
+if (!au) {
+  console.log(`Tidak ada gambar dari ${dev}: ${cam.status}`);
+  cam.stop();
+  process.exit(1);
+}
+bytes = au = kunci = jpeg = 0;
+const t0 = Date.now();
+const c0 = cpu();
+await tunggu(Number(detik) * 1000);
+const s = (Date.now() - t0) / 1000;
+console.log('');
+cetak([
+  ['Input', `${dev}, lebar ${width}px, ${fps} fps diminta`],
+  ['Hasil', `${(au / s).toFixed(1)} fps, ${kunci} keyframe dalam ${s.toFixed(0)} detik`],
+  ['Bitrate H.264', `${((bytes * 8) / s / 1000).toFixed(0)} kbps (diminta ${kbps})`],
+  ['Snapshot JPEG', `${(jpeg / s).toFixed(1)} per detik`],
+  ['CPU seluruh board', `${pakai(c0, cpu())}% saat encode, ${cpuDiam}% sebelum encode (${os.cpus().length} core)`],
+]);
+cam.stop();
+process.exit(0);

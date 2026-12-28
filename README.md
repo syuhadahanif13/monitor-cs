@@ -1315,7 +1315,7 @@ sekali. Sesudah itu semua rilis berikutnya masuk otomatis. Edge Android tidak ik
 1. **Versi target ditentukan server.** Bawaannya rilis `edge-v*` terbaru di GitHub (`EDGE_OTA_REPO`).
    SHA-256 tiap paket diambil dari *digest* aset rilis. Bisa juga dipatok ke versi tertentu
    (`EDGE_OTA_VERSION`) atau diambil dari manifest staging (`EDGE_OTA_MANIFEST`). Target disimpan
-   sementara 10 menit.
+   sementara 30 menit.
 2. **Pengecekan berkala.** Setiap edge melaporkan status tiap ±5 detik. Paling banyak sekali per menit,
    server memeriksa empat syarat:
    - edge mendukung OTA;
@@ -1355,7 +1355,10 @@ sekali. Sesudah itu semua rilis berikutnya masuk otomatis. Edge Android tidak ik
 - `EDGE_OTA` bawaannya `off`.
 - Untuk uji, pakai `EDGE_OTA=pilot` dengan `EDGE_OTA_PILOT=<kode cabang atau id counter>,…` di satu
   Orange Pi pusat atau staging.
-- Setelah uji lancar, pakai `EDGE_OTA=on` untuk semua cabang.
+- Setelah uji lancar, pakai `EDGE_OTA=on` untuk semua cabang. Rilis baru lalu masuk ke semua edge yang idle pada waktu
+  hampir bersamaan; patok `EDGE_OTA_VERSION` bila ingin bertahap.
+- `EDGE_OTA=perintah`: server hanya memperbarui bila diminta lewat `POST /api/ops/edge-update/<counterId>`. Dipakai oleh
+  workflow n8n yang menaikkan versi per cabang: [docs/n8n](docs/n8n/README.md).
 
 **Melihat hasil:**
 - Panel `/edge` menampilkan versi target dan update terakhir tiap counter.
@@ -2003,16 +2006,75 @@ Hasil ukur lokal (3 proses server + Redis, 3 counter × 4 kamera, edge 10 gambar
 `mcs_frame_snapshot_bytes_total`, `mcs_frame_subscribed`. Satu scrape mengenai satu worker; jumlahkan per pod.
 Di Redis: `PUBSUB NUMSUB mcs:frame:<counterId>` dan `PUBSUB CHANNELS 'mcs:frame:*'`.
 
+**Dua shard frame.** `FRAME_REDIS_URLS=redis://frame-0:6379,redis://frame-1:6379` memindahkan `mcs:frame:*`, `mcs:snap:*`,
+dan `mcs:airfoto:*` ke Redis tersendiri. Sesi, cache, dan `mcs:room` tetap di `REDIS_URL`. Shard = SHA-1 `counterId` modulo
+jumlah URL, jadi urutan daftar tidak boleh berbeda antar-proses. Satu URL atau kosong tetap jalan (dev, rollback). Metrik:
+label `shard` di `mcs_frame_*`, serta `mcs_frame_shard_{out_bytes,publish,receivers,lost}_total` dan
+`mcs_frame_backplane_down`. Saat rolling deploy yang menyalakan shard, layar di pod lama tidak menerima gambar dari edge di
+pod baru sampai semua pod baru.
+
+Hasil ukur lokal (2 proses, 2 shard, 24 counter × 4 kamera × 5 gambar/detik × 100 KB = ±2 MiB/dtk per counter, 2 layar):
+
+| | Sampai (counter terendah) | p95 |
+|---|---|---|
+| Kedua shard hidup | 98,7–100% (96,8%) | 17 ms |
+| Shard 0 mati: counter shard 1 | 100% (100%) | 8 ms |
+| Shard 0 mati: counter shard 0 | 50% (hanya layar yang satu proses dengan edge) | 5 ms |
+| Shard 0 hidup lagi | 98,7–99,4% (97,5%) | 17 ms |
+
 **Uji beban di staging** sebelum menambah cabang (jangan ke produksi: skrip memakai token edge counter):
 
 ```bash
-# counters.csv: satu baris per counter, <agent_token>,<display_token>
+# counters.csv: satu baris per counter, <agent_token>,<display_token>[,<kelompok, mis. shard>]
 node apps/server/scripts/loadtest-frames.mjs --servers https://staging.../ --tokens counters.csv \
   --cams 4 --fps 5 --kb 60 --viewers 2 --seconds 120 --redis redis://...
 ```
 
 Skrip melaporkan gambar terkirim dan sampai, jeda p50/p95 ke layar, serta byte masuk/keluar Redis dan
 fan-out. Pakai minimal 20 counter, lalu lihat CPU pod dan HPA selama berjalan. `--json` meniru edge lama.
+
+### 16.2 Video H.264 (WebRTC)
+
+Edge Linux 1.8.0+ di papan dengan encoder H.264 Rockchip (`/dev/mpp_service`, lewat GStreamer `mpph264enc` atau ffmpeg
+`h264_rkmpp`) mengirim H.264; server meneruskannya sebagai WebRTC tanpa decode atau encode ulang. Bawaannya mati
+(`H264_STREAM=off`); nyalakan dulu `pilot` dengan `H264_PILOT`.
+
+- **Kemampuan.** Saat tersambung edge mengirim `edge_capabilities`. `h264: false` berarti kamera tetap JPEG (16.1).
+- **Hanya saat ditonton.** Server mengirim `h264_start` (lebar, fps, bitrate) untuk penonton pertama kamera itu dan
+  `h264_stop` 3 detik setelah yang terakhir pergi. Tanpa penonton edge tidak meng-encode.
+- **Foto bukti.** Di samping video edge tetap mengirim JPEG 1 gambar/detik; foto baki, timbangan, XRF, dan pembacaan angka
+  memakai gambar itu seperti sebelumnya.
+- **Kembali ke JPEG.** Bila WebRTC tidak tersambung dalam 12 detik, macet, atau encoder gagal, layar memakai JPEG dan mencoba
+  lagi nanti (15 detik sampai 5 menit). Konsol menampilkan jalur yang dipakai (WebRTC/JPEG).
+- **Jaringan.** WebRTC berakhir di pod yang memegang edge. Browser harus bisa mencapai pod itu lewat UDP
+  (`WEBRTC_UDP_PORTS`, dibagi rata per worker; `WEBRTC_PUBLIC_IP` bila di belakang NAT). Ingress HTTP tidak meneruskan UDP. Bila
+  port tidak bisa dibuka ke tiap pod, pasang TURN (coturn, `WEBRTC_TURN_URLS` + `WEBRTC_TURN_SECRET`), termasuk
+  `turns:` 5349/TCP untuk jaringan cabang yang memblokir UDP.
+- **Metrik.** `mcs_h264_streams_active`, `mcs_h264_bitrate_bps`, `mcs_h264_received_bytes_total`, `mcs_webrtc_viewers`,
+  `mcs_webrtc_signaling_failures_total`, `mcs_webrtc_ice_failures_total`, `mcs_webrtc_fallback_jpeg_total`.
+
+**Periksa papan dulu.** `rajaemas-edge cek-h264` mencetak model, SoC, kernel, `/dev/mpp_service`, dan encoder;
+`rajaemas-edge cek-h264 /dev/video0` (saat loket kosong) juga mengukur fps, bitrate, dan CPU. Orange Pi 4 Pro memakai
+Allwinner A733, bukan Rockchip, sehingga kemungkinan besar tidak punya `/dev/mpp_service` dan tetap JPEG sampai jalur
+encoder lain dipilih.
+
+### 16.3 Gambar live WebP
+
+Untuk papan tanpa encoder H.264 yang didukung (mis. Orange Pi 4 Pro, Allwinner A733). Edge Linux 1.8.0+ membuat WebP dengan
+ffmpeg `libwebp` di CPU; server hanya meneruskannya. Bawaannya mati (`FRAME_WEBP=off`); mulai dari `pilot` dengan
+`FRAME_WEBP_PILOT=<kode cabang atau id counter>`.
+
+- **Hanya saat ditonton.** `webp_start` per kamera saat ada layar yang menampilkannya, `webp_stop` ±10 detik setelah yang
+  terakhir pergi. Kamera yang bisa H.264 tidak memakai WebP.
+- **Foto bukti, pembacaan angka, dan AI tetap JPEG.** JPEG turun ke 1 gambar/detik selama WebP berjalan. Layar yang belum
+  dimuat ulang atau tidak mendukung WebP tetap mendapat JPEG dengan laju penuh.
+- **Laju** mengikuti pengaturan fps edge, paling banyak `FRAME_MAX_FPS`. Mutu: `FRAME_WEBP_QUALITY` (bawaan 60).
+- **Pengaman.** CPU papan di atas 85% selama 30 detik, atau encoder gagal: edge kembali ke JPEG. Karena CPU, WebP dicoba lagi
+  30 menit kemudian. Alasan, bitrate, dan CPU tampil di panel `/edge`.
+- **Metrik.** `mcs_frame_webp_total`, `mcs_frame_webp_bytes_total`.
+
+Ukuran pada dua gambar contoh 960 px, SSIM setara: timbangan 48 → 22 KB, XRF 55 → 22 KB. Beban CPU di Orange Pi belum
+diukur; periksa angka CPU di `/edge` pada satu counter pilot sebelum dinyalakan di cabang lain.
 
 ## 17. Keamanan & privasi
 

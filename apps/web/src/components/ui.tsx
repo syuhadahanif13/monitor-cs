@@ -460,6 +460,18 @@ export function rataXrf(xs: { au: number }[]): string {
 /** Live camera picture at the full rate of the edge, drawn without rendering React for every picture. */
 export function LiveImg({ feed, cam, alt }: { feed: FrameFeed; cam: string; alt: string }) {
   const ref = useRef<HTMLImageElement>(null);
+  const vref = useRef<HTMLVideoElement>(null);
+  const [stream, setStream] = useState<MediaStream | null>(null);
+  const [webp, setWebp] = useState(false);
+  // WebRTC while it plays, the pictures (JPEG or WebP) otherwise (both arrive through the feed)
+  useEffect(() => feed.video.tonton(cam, setStream), [feed, cam]);
+  useLayoutEffect(() => {
+    const v = vref.current;
+    if (!v || !stream) return;
+    v.srcObject = stream;
+    v.play().catch(() => {});
+    return () => void (v.srcObject = null);
+  }, [stream]);
   useLayoutEffect(() => {
     const img = ref.current!;
     let busy = false;
@@ -470,6 +482,7 @@ export function LiveImg({ feed, cam, alt }: { feed: FrameFeed; cam: string; alt:
       if (busy) return void (next = src);
       busy = true;
       img.src = src;
+      if (feed.tandai) setWebp(feed.webp(cam));
     };
     const done = (ok: boolean) => {
       img.style.visibility = ok ? '' : 'hidden';
@@ -487,7 +500,13 @@ export function LiveImg({ feed, cam, alt }: { feed: FrameFeed; cam: string; alt:
       img.onload = img.onerror = null;
     };
   }, [feed, cam]);
-  return <img ref={ref} alt={alt} />;
+  return (
+    <>
+      <img ref={ref} alt={alt} style={stream ? { display: 'none' } : undefined} />
+      {stream && <video ref={vref} muted playsInline autoPlay aria-label={alt || undefined} />}
+      {feed.tandai && <span className={`jalur ${stream ? 'rtc' : ''}`}>{stream ? 'WebRTC' : webp ? 'WebP' : 'JPEG'}</span>}
+    </>
+  );
 }
 
 /** src: a still photo, or the last picture of a camera; with `live` that camera's moving picture is drawn. */
