@@ -578,6 +578,12 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
    (pesan WebSocket `xrf_lock`). Pembacaan yang ditarik edge mana pun di cabang masuk ke counter yang sedang
    menguji, termasuk sampai 2 menit setelah *Selesai*. Alat bebas lagi saat CS menekan *Selesai*, transaksinya
    berakhir, atau 5 menit tanpa bacaan.
+   Bila tidak ada uji yang berjalan (CS menembak sebelum menekan *Mulai uji*, atau uji berhenti sendiri), pembacaan
+   masuk ke counter yang sedang mengecek emas: transaksi berjalan di tahap Cek emas atau Validasi. Bila ada beberapa,
+   yang uji XRF-nya terakhir selesai (30 menit terakhir), lalu counter edge itu sendiri, lalu yang terakhir bergerak
+   (`counterSedangCek` di `routes/websocket.ts`). Baru bila tidak ada, ke counter edge (counter pilihan Head Store,
+   atau counter tablet akun CS) atau counter pertama cabang. Edge akun Head Store memakai cabang akunnya; edge akun CS
+   tanpa tablet memakai cabang akunnya.
 6. **Hasil per titik langsung di tablet.** Begitu CS menautkan pembacaan, kadar Au titik itu tampil di tablet
    pelanggan bersamaan dengan konsol (tanpa jeda animasi), dan rata-ratanya begitu semua titik tahap itu masuk,
    walau CS belum menetapkan hasil akhir. Setelah ditetapkan, tablet menampilkan hasil akhir seperti biasa.

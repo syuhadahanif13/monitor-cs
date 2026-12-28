@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { audit, one, q, urutCounter } from '../db.ts';
 import { checkPin, loginFailed, loginOk, randomToken, readStaffToken } from '../auth.ts';
 import { checkReading, saveReading, type TruexReading } from '../xrfdevice.ts';
-import { publishUnassigned, joinAgent, leaveAgent, servesCounter, edgeOnline, markSharedAgent, joinClient, joinDeviceCam, parseCams, touchXrfRun, xrfReadingCounter } from '../realtime.ts';
+import { publishUnassigned, joinAgent, leaveAgent, servesCounter, edgeOnline, markSharedAgent, joinClient, joinDeviceCam, parseCams, touchXrfRun, xrfReadingCounter, xrfTerakhir } from '../realtime.ts';
 import { HttpError, bad, counterForDisplay, edgeSockets, edgeTarget, isEdgeLogin, loginCheck } from './bersama.ts';
 
 export async function websocketRoutes(app: FastifyInstance) {
@@ -82,16 +82,38 @@ export async function websocketRoutes(app: FastifyInstance) {
 
   // Tablet edge → hasil ukur alat XRF TrueX (satu pembacaan per kiriman, foto opsional).
   // Satu-satunya jalur data alat ke server; otentikasi = token agent counter (header).
+  /**
+   * No XRF test runs in the branch (CS shot before pressing "Mulai uji XRF", or the test stopped by itself): the reading
+   * belongs to the counter checking gold now — a running transaction at the Cek emas or Validasi step. Several: the one
+   * whose XRF test ended last, then the edge's own counter, then the one that moved most recently.
+   */
+  async function counterSedangCek(branchId: string, milik: string | null): Promise<string | null> {
+    const list = await q<{ id: string }>(
+      `SELECT c.id FROM counters c JOIN transactions t ON t.id = c.active_tx_id
+        WHERE c.branch_id = $1 AND t.status = 'aktif' AND t.step IN ('cek', 'validasi')
+        ORDER BY COALESCE(t.updated_at, t.created_at) DESC`,
+      [branchId],
+    );
+    if (list.length <= 1) return list[0]?.id ?? null;
+    const ada = (id: string | null) => !!id && list.some((c) => c.id === id);
+    const terakhir = xrfTerakhir(branchId);
+    return ada(terakhir) ? terakhir : ada(milik) ? milik : list[0].id;
+  }
+
   app.post('/api/agent/xrf-readings', { bodyLimit: 8 * 1024 * 1024 }, async (req) => {
     const tgt = await edgeTarget(String(req.headers['x-agent-token'] ?? ''));
     if (!tgt) throw new HttpError(401, 'Token agent tidak valid');
     // The branch shares the analyzer: a reading belongs to the counter whose XRF test runs now, wherever the edge sits.
     // A Head Store edge serves the whole branch, so it needs no counter of its own for that.
-    const branchId = tgt.headStore
-      ? tgt.branchId
-      : tgt.counterId && (await one<{ branch_id: string }>('SELECT branch_id FROM counters WHERE id = $1', [tgt.counterId]))?.branch_id;
+    // A Head Store edge serves its account's branch; others the branch of their counter (a CS account without a tablet:
+    // the account's branch).
+    const branchId =
+      (tgt.headStore && tgt.branchId) ||
+      (tgt.counterId && (await one<{ branch_id: string }>('SELECT branch_id FROM counters WHERE id = $1', [tgt.counterId]))?.branch_id) ||
+      tgt.branchId;
     const id =
       (branchId && xrfReadingCounter(branchId)) ||
+      (branchId && (await counterSedangCek(branchId, tgt.counterId))) ||
       tgt.counterId ||
       (branchId && (await one<{ id: string }>(`SELECT id FROM counters WHERE branch_id = $1 ORDER BY ${urutCounter()} LIMIT 1`, [branchId]))?.id);
     if (!id) throw new HttpError(409, 'Akun edge ini belum memasang tablet pelanggan di counter mana pun');

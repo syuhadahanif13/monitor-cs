@@ -643,6 +643,12 @@ export function xrfReadingCounter(branchId: string): string | null {
   return last && last.until > Date.now() ? last.counterId : null;
 }
 
+/** The counter of the branch whose XRF test ended last, within the past `ms` (default 30 minutes); null = none. */
+export function xrfTerakhir(branchId: string, ms = 30 * 60_000): string | null {
+  const last = xrfLastRun.get(branchId);
+  return last && last.until - XRF_LATE_MS > Date.now() - ms ? last.counterId : null;
+}
+
 /** The counter of the branch whose XRF test runs now (other than `except`); null = the analyzer is free. */
 export function xrfInUse(branchId: string, except?: string): (XrfRun & { counterId: string }) | null {
   for (const [id, r] of rooms) if (id !== except && r.xrfRun?.branchId === branchId) return { ...r.xrfRun, counterId: id };
