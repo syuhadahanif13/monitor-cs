@@ -30,6 +30,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 | Lampiran di dokumen gabungan | `/berkas/<slug>` menambah halaman *Lampiran* (foto identitas, foto uang tunai) khusus petugas yang masuk dan berhak; link pelanggan tetap tanpa lampiran | [5.9](#59-dokumen-dan-arsip) |
 | Foto uang tunai di Riwayat | Kolom Total di Riwayat menampilkan thumbnail foto uang tunai (Beli tunai, tunai + transfer, split, Jual tunai) | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | E-meterai mulai Rp5 juta | Di bawah Rp5.000.000 surat kepemilikan tidak dibubuhi e-meterai dan Jual tidak dipotong biaya materai | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
+| Beli LM tunai tanpa Finance | Beli yang dibayar tunai saja (tunai, atau split yang semua bagiannya tunai) cukup divalidasi Head Store: begitu divalidasi transaksi `dibayar` dan langsung ke serah terima, tidak masuk *Uang masuk* Finance. Ada transfer → tetap Head Store lalu Finance | [6a](#6a-alur-beli-emas) |
 | Beli LM tanpa batas tunai | Tunai berapa pun untuk Beli (juga bagian tunai di split / tunai + transfer); batas tunai Rp10 juta tetap untuk Jual | [6a](#6a-alur-beli-emas) |
 | Update jarak jauh edge Linux (OTA) | Server mengirim perintah update (versi target, alamat paket, SHA-256) ke edge Linux lewat koneksinya sendiri saat loket idle; edge mengecek lagi, pemasang root mengunduh hanya dari rilis edge, mencocokkan checksum, memasang, dan kembali ke versi lama sendiri bila versi baru tidak jalan atau tidak tersambung dalam 150 detik (juga setelah listrik mati di tengah update). Hasil tercatat di `edge_updates`, tampil di panel `/edge`, dan dibaca watcher DevOps lewat `/api/ops/edge-versions`. `EDGE_OTA` bawaan mati. Butuh edge Linux 1.7.8 yang dipasang manual sekali | [Update jarak jauh](#update-jarak-jauh-edge-linux-ota) |
 | Index trigram pencarian | Migrasi `0032_pg_trgm.sql` memasang `pg_trgm` dan 5 index GIN untuk pencarian `ILIKE '%kata%'` (nomor dan nama pelanggan transaksi, kode dan nama barang, keterangan mutasi bank). Di staging dan produksi index ini sudah dipasang DevOps pada 27 Des 2026, jadi migrasinya tidak mengubah apa pun di sana; database baru atau hasil restore ikut mendapatnya | [14](#14-database) |
@@ -1020,7 +1021,7 @@ KTP + Dukcapil. Tahapnya sendiri (6 tahap):
 | 1 Selamat datang | Pilih **jenis emas, gramasi, harga**, jumlah keping | Sapaan + survei sumber |
 | 2 Pilih produk | Isi/scan **nomor seri tiap keping** (Enter pindah ke keping berikutnya) | Daftar keping, nomor seri, harga, total (langsung) |
 | 3 Persetujuan | Menunggu | Pilih **Tunai / Transfer bank**, baca **Surat Persetujuan Pembelian Logam Mulia** (SPB), TTD |
-| 4 Pembayaran | Catat pembayaran: tunai (uang diterima → kembalian) atau transfer (bukti wajib) | Instruksi bayar + rating |
+| 4 Pembayaran | Catat pembayaran: tunai (uang diterima → kembalian) atau transfer (bukti wajib) → validasi Head Store (→ Finance bila ada transfer) | Instruksi bayar + rating |
 | 5 Serah terima | Serahkan logam mulia | Cocokkan nomor seri di kemasan, centang, **TTD serah terima** |
 | 6 Selesai | Kirim WhatsApp, tutup counter | Nota penjualan (dengan nomor seri) |
 
@@ -1038,6 +1039,10 @@ KTP + Dukcapil. Tahapnya sendiri (6 tahap):
 - Jenis bisa diganti dari/ke *beli* hanya di tahap sambutan sebelum ada item.
 - **Tunai tanpa batas** untuk Beli: CS bisa memilih *Tunai* berapa pun totalnya, dan bagian tunai di split atau
   tunai + transfer tidak dibatasi. Batas tunai Rp10.000.000 hanya berlaku untuk Jual (Raja Emas membayar penjual).
+- **Validasi pembayaran**: **tunai saja** (`tunai`, atau `bagi` yang semua bagiannya tunai; `beliPerluFinance` di
+  `packages/shared`) cukup divalidasi Head Store — begitu divalidasi, status `dibayar`, tahap `tanda_terima`, dan CS
+  menyerahkan logam mulia; tidak masuk *Uang masuk* Finance (audit `hs.validasi` dengan `tanpaFinance`). **Ada
+  transfer** (transfer, tunai + transfer, split dengan transfer): Head Store lalu Finance memastikan uang masuk.
 - Pembeli sudah tanda tangan tetapi tidak jadi membayar: **Pembeli tidak jadi** di kartu Pembayaran.
 
 ### PO (pre-order) logam mulia

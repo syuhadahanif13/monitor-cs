@@ -382,7 +382,7 @@ function buildTimeline(logs: any[], items: Item[], jenis: Transaction['jenis']):
         push('koreksi', `Pembayaran ${d.headStore ? 'dikembalikan Head Store' : 'belum diterima Finance'}${d.alasan ? ` — ${d.alasan}` : ''}; pembayaran dicatat ulang`);
         break;
       case 'hs.validasi':
-        push('info', beli ? (d.tanpaFinance ? 'Pembayaran tunai divalidasi Head Store' : 'Pembayaran divalidasi Head Store — menunggu Finance memastikan uang masuk') : 'Transaksi divalidasi Head Store — dana diteruskan untuk dibayarkan');
+        push('info', beli ? (d.tanpaFinance ? `Pembayaran tunai divalidasi Head Store${d.po ? '' : ' — logam mulia siap diserahkan'}` : 'Pembayaran divalidasi Head Store — menunggu Finance memastikan uang masuk') : 'Transaksi divalidasi Head Store — dana diteruskan untuk dibayarkan');
         break;
       case 'hs.tolak':
         push('koreksi', `Transaksi tidak disetujui Head Store${d.alasan ? ` — ${d.alasan}` : ''}`);

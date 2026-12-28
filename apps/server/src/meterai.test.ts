@@ -197,6 +197,7 @@ test('antrean e-meterai', { skip: !DB }, async (t) => {
     const { notaDitandatangani } = await import('./meterai.ts');
     const s = await surat(false, false, 4_999_999);
     await antreMeterai({ demo: false }, s.doc); // queued from the estimate, before the final value
+    await q(`UPDATE meterai SET next_at = now() + interval '1 day' WHERE doc_id <> $1`, [s.doc.id]); // letters left by earlier tests (retrying) wait
     await q(`UPDATE transactions SET cs_ttd_path = 'ttd/uji.png', cs_ttd_nama = 'CS SAKSI', cs_ttd_at = now() WHERE id = $1`, [s.txId]);
     const n = uploads.length;
     await notaDitandatangani(s.txId);
@@ -215,6 +216,7 @@ test('antrean e-meterai', { skip: !DB }, async (t) => {
     const s = await surat(false, false);
     await antreMeterai({ demo: false }, s.doc);
     assert.equal((await row(s.doc.id))?.status, 'antre');
+    await q(`UPDATE meterai SET next_at = now() + interval '1 day' WHERE doc_id <> $1`, [s.doc.id]); // letters left by earlier tests (retrying) wait
     // CS chose paper: the letter leaves the queue and is never sent, also after the nota is signed
     await q(`UPDATE transactions SET meterai_kertas = true, cs_ttd_path = 'ttd/uji.png', cs_ttd_nama = 'CS SAKSI', cs_ttd_at = now() WHERE id = $1`, [s.txId]);
     const n = uploads.length;

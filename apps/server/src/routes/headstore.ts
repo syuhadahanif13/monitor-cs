@@ -1,7 +1,7 @@
 // Head Store: validasi transaksi jual cabangnya sebelum Finance membayar, dan pembayaran beli emas yang dicatat CS
 // sebelum Finance memverifikasi uang masuk.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { ALASAN_HEAD_STORE, poPerluFinance } from '@rajaemas/shared';
+import { ALASAN_HEAD_STORE, beliPerluFinance } from '@rajaemas/shared';
 import { audit, one, pool, q, urutCounter } from '../db.ts';
 import { type StaffSession } from '../auth.ts';
 import { loadTx } from '../txview.ts';
@@ -131,8 +131,9 @@ export async function headStoreRoutes(app: FastifyInstance) {
     await publishTx(t.counter_id);
     return { ok: true };
   });
-  // Beli: the payment the CS recorded is checked (order, serial numbers, proof); it goes on to Finance, which verifies
-  // the money came in before the bars are handed over. No signature: the beli nota has no Head Store line.
+  // Beli: the payment the CS recorded is checked (order, serial numbers, proof). A transfer goes on to Finance, which
+  // verifies the money came in before the bars are handed over; cash alone is settled here (no Finance). No signature:
+  // the beli nota has no Head Store line.
   async function validasiBeli(s: StaffSession, t: any, catatanIn: unknown) {
     if (t.status !== 'menunggu_pembayaran' || !t.masuk_diajukan_at || t.hs_validated_at) throw bad('Transaksi tidak sedang menunggu validasi Head Store');
     const catatan = String(catatanIn ?? '').trim().slice(0, 300) || null;
@@ -142,16 +143,18 @@ export async function headStoreRoutes(app: FastifyInstance) {
       [t.id, s.sid, s.nama, catatan],
     );
     if (!r.length) throw bad('Transaksi tidak sedang menunggu validasi Head Store');
-    await audit(t.id, `${s.nama} (Head Store)`, 'hs.validasi', { catatan, total: Number(t.total), metode: t.pembayaran?.metode ?? null, beli: true, ...(t.po ? { po: true, tanpaFinance: !poPerluFinance(t.pembayaran) } : {}) });
-    // PO paid in cash: the Head Store's check is enough (no Finance) — the order is paid and official now
-    if (t.po && !poPerluFinance(t.pembayaran)) {
+    const tanpaFinance = !beliPerluFinance(t.pembayaran);
+    await audit(t.id, `${s.nama} (Head Store)`, 'hs.validasi', { catatan, total: Number(t.total), metode: t.pembayaran?.metode ?? null, beli: true, tanpaFinance, ...(t.po ? { po: true } : {}) });
+    // Paid in cash: the Head Store's check is enough (no Finance). The bars are handed over now; a PO is paid and
+    // official now and waits for its goods.
+    if (tanpaFinance) {
       const d = await q(
-        `UPDATE transactions SET status = 'dibayar', step = 'selesai', paid_at = masuk_diajukan_at, paid_by = masuk_diajukan_by,
-                paid_by_nama = masuk_diajukan_nama, po_dipesan_at = now()
-          WHERE id = $1 AND po AND status = 'menunggu_pembayaran' AND hs_validated_at IS NOT NULL RETURNING id`,
+        `UPDATE transactions SET status = 'dibayar', step = CASE WHEN po THEN 'selesai' ELSE 'tanda_terima' END, paid_at = masuk_diajukan_at,
+                paid_by = masuk_diajukan_by, paid_by_nama = masuk_diajukan_nama, po_dipesan_at = CASE WHEN po THEN now() END
+          WHERE id = $1 AND status = 'menunggu_pembayaran' AND hs_validated_at IS NOT NULL RETURNING id, po`,
         [t.id],
       );
-      if (d.length) {
+      if (d.length && d[0].po) {
         await audit(t.id, `${s.nama} (Head Store)`, 'po.dipesan', { metode: t.pembayaran?.metode ?? null, total: Number(t.total), finance: false });
         void autoWhatsApp(t.id, 'po_dibuat');
       }

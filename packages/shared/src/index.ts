@@ -519,9 +519,13 @@ export function poTahap(t: { status: TxStatus; po?: Pick<PoInfo, 'tibaAt'> | nul
   if (t.status === 'dibayar') return t.po?.tibaAt ? 'tiba' : 'menunggu_barang';
   return 'dipesan';
 }
-/** A PO's payment needs Finance only when money came by transfer: cash alone is settled by the Head Store's validation. */
-export const poPerluFinance = (p: { metode?: string; bagian?: { cara: string }[] | null } | null | undefined) =>
+/**
+ * Beli (also PO): the payment needs Finance only when money came by transfer; cash alone (tunai, or a split paid
+ * entirely in cash) is settled by the Head Store's validation.
+ */
+export const beliPerluFinance = (p: { metode?: string; bagian?: { cara: string }[] | null } | null | undefined) =>
   !p || (p.metode !== 'tunai' && !(p.metode === 'bagi' && !!p.bagian?.length && p.bagian.every((b) => b.cara === 'tunai')));
+export const poPerluFinance = beliPerluFinance;
 /** "28 Desember 2026" from YYYY-MM-DD (estimasi tiba). */
 export const tanggalPanjang = (d: string | null | undefined) =>
   d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? new Date(`${d}T00:00:00`).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : '-';

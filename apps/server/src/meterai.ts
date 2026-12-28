@@ -199,14 +199,15 @@ export async function kerjakan(): Promise<void> {
       lagi = false;
       for (;;) {
         // Claim for 5 minutes: longer than one step can take, so nobody else works on the same letter.
-        // A letter not sent yet waits for the CS signature on the nota (it goes into the stamped PDF).
+        // A letter not sent yet waits for the CS signature on the nota (it goes into the stamped PDF), and is never sent
+        // when the CS chose a paper letter with a physical meterai.
         const row = await one(
           `UPDATE meterai SET next_at = now() + interval '5 minutes', percobaan = percobaan + 1
             WHERE doc_id = (SELECT m.doc_id FROM meterai m
                              WHERE m.next_at <= now()
                                AND (m.status = 'proses'
                                     OR m.status = 'antre' AND EXISTS (SELECT 1 FROM documents d JOIN transactions t ON t.id = d.tx_id
-                                                                      WHERE d.id = m.doc_id AND t.cs_ttd_path IS NOT NULL))
+                                                                      WHERE d.id = m.doc_id AND t.cs_ttd_path IS NOT NULL AND NOT t.meterai_kertas))
                              ORDER BY m.next_at LIMIT 1 FOR UPDATE OF m SKIP LOCKED) RETURNING *`,
         );
         if (!row) break;

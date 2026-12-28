@@ -1,4 +1,4 @@
-// PO (pre-order) beli LM: ordered without serial numbers, paid in full (cash: Head Store only; transfer: Finance too),
+// PO (pre-order) beli LM, and a cash beli without Finance: ordered without serial numbers, paid in full (cash: Head Store only; transfer: Finance too),
 // no cancellation once paid, Head Store marks the goods arrived, a CS picks it up at a counter of the same store
 // (serial numbers entered then), the customer signs the handover. Needs TEST_DATABASE_URL (see cek.test.ts).
 import assert from 'node:assert/strict';
@@ -213,4 +213,26 @@ test('PO beli LM: pesan, lunas, barang tiba, diambil', { skip: TEST_DATABASE_URL
   await q(`UPDATE transactions SET step = 'welcome' WHERE id = $1`, [c]);
   assert.equal((await call(cs.tok, 'POST', `/api/tx/${c}/jenis`, { jenis: 'jual' })).status, 200);
   assert.equal((await one('SELECT po, po_estimasi FROM transactions WHERE id = $1', [c])).po, false);
+
+  // ---- ordinary beli (not PO) paid in cash: the Head Store's validation is enough, straight to the handover ----
+  const e = await mulai();
+  const tb = await call(cs.tok, 'POST', `/api/tx/${e}/beli`, { sku: 'LMB-5', jumlah: 1 });
+  assert.equal(tb.status, 200, JSON.stringify(tb.body));
+  tx = await lihat(e);
+  assert.equal((await call(cs.tok, 'PATCH', `/api/beli/${tx.beli[0].id}`, { serial: `SN${x}D` })).status, 200);
+  assert.equal((await call(cs.tok, 'POST', `/api/tx/${e}/step`, { step: 'persetujuan' })).status, 200);
+  await call(cs.tok, 'POST', `/api/tx/${e}/metode-beli`, { metode: 'tunai' });
+  assert.equal((await display(tok1, 'approve', { setuju: true, pernyataan: true, signature: TTD })).status, 200);
+  assert.equal((await call(cs.tok, 'POST', `/api/tx/${e}/paid`, { metode: 'tunai', bukti: TTD })).status, 200);
+  assert.equal((await lihat(e)).status, 'menunggu_pembayaran', 'menunggu Head Store');
+  assert.equal((await call(hs.tok, 'POST', `/api/headstore/tx/${e}/validasi`, {})).status, 200);
+  tx = await lihat(e);
+  assert.equal(tx.status, 'dibayar');
+  assert.equal(tx.step, 'tanda_terima', 'langsung serah terima');
+  assert.ok(tx.paidAt);
+  assert.equal(tx.masuk.verifAt, null, 'tanpa Finance');
+  assert.equal(tx.po, null);
+  assert.deepEqual((await call(fin.tok, 'GET', `/api/finance/masuk?q=PO/${x}/`)).body.rows, [], 'tunai: tidak ke Finance');
+  assert.ok(tx.timeline.some((e: any) => /tunai divalidasi Head Store — logam mulia siap diserahkan/.test(e.text)));
+  assert.match((await call(fin.tok, 'POST', `/api/finance/masuk/${e}/verifikasi`)).body.error, /tidak sedang menunggu/);
 });

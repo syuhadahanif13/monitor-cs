@@ -3,7 +3,7 @@
 // per bar, each with its serial number (unique per brand across all sales). Payment: cash or bank transfer.
 import { useEffect, useRef, useState } from 'react';
 import BuktiBagianList, { DaftarPembayaran } from '../../components/BuktiBagian';
-import { BRAND_LAIN, LM_RAJA_EMAS, PO_TAHAP_LABEL, poPerluFinance, poTahap, tanggalPanjang, METODE_BAYAR_LABEL, METODE_BELI_CS, cekRencanaSplit, SPLIT_BILL_MAKS, SPLIT_BILL_MIN, bolehSplitBill, STATUS_LABEL, buktiRekeningKurang, gramasi, kurangSerial, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type ProdukLm, type RekeningBeli as Rek, type Transaction } from '@rajaemas/shared';
+import { BRAND_LAIN, LM_RAJA_EMAS, PO_TAHAP_LABEL, beliPerluFinance, poTahap, tanggalPanjang, METODE_BAYAR_LABEL, METODE_BELI_CS, cekRencanaSplit, SPLIT_BILL_MAKS, SPLIT_BILL_MIN, bolehSplitBill, STATUS_LABEL, buktiRekeningKurang, gramasi, kurangSerial, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type ProdukLm, type RekeningBeli as Rek, type Transaction } from '@rajaemas/shared';
 import { api } from '../../api';
 import TidakJadi from '../../components/TidakJadi';
 import { TtdCs } from '../../components/TtdCs';
@@ -377,9 +377,9 @@ function SerialInput({ b, run }: { b: BeliItem; run: Run }) {
 export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close: () => void }) {
   const total = totalTx(tx, 'final');
   const menungguFinance = tx.status === 'menunggu_pembayaran' && !!tx.masuk?.diajukanAt;
-  // PO paid, the bars not in the store yet (picked up later); and PO paid in cash: no Finance, the Head Store only
+  // PO paid, the bars not in the store yet (picked up later); and paid in cash: no Finance, the Head Store only
   const poMenunggu = !!tx.po && tx.status === 'dibayar' && tx.step === 'selesai';
-  const tanpaFinance = !!tx.po && !poPerluFinance(tx.pembayaran);
+  const tanpaFinance = !beliPerluFinance(tx.pembayaran);
   const [batal, setBatal] = useState(false);
   const [metode, setMetode] = useState<MetodeBayar>(tx.pembayaran?.metode ?? 'tunai');
   const [diterima, setDiterima] = useState('');
@@ -498,7 +498,8 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                     <>PO tercatat lunas begitu {tanpaFinance ? 'Head Store memvalidasinya' : 'Head Store dan Finance memverifikasinya'}; bukti pemesanan tampil di tablet pembeli dan dikirim ke WhatsApp.</>
                   ) : (
                     <>
-                      <b>Jangan serahkan logam mulia dulu</b> — halaman ini dan tablet pembeli berlanjut ke serah terima begitu Head Store dan Finance memverifikasinya.
+                      <b>Jangan serahkan logam mulia dulu</b> — halaman ini dan tablet pembeli berlanjut ke serah terima begitu{' '}
+                      {tanpaFinance ? 'Head Store memvalidasinya' : 'Head Store dan Finance memverifikasinya'}.
                     </>
                   )}
                 </p>
@@ -551,7 +552,8 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
               )}
               <p style={{ marginTop: 0 }}>
                 Metode pembayaran: <b>{tx.pembayaran ? METODE_BAYAR_LABEL[tx.pembayaran.metode] : '–'}</b>. Terima pembayaran <b>{rupiah(total)}</b>, lalu catat
-                di sini. Finance memastikan uangnya sudah masuk; setelah itu serahkan emasnya — pembeli menandatangani serah terima di tablet.
+                di sini. {tanpaFinance ? 'Head Store memvalidasi pembayaran tunai' : 'Head Store dan Finance memastikan uangnya sudah masuk'}; setelah itu serahkan emasnya — pembeli
+                menandatangani serah terima di tablet.
               </p>
               {/* chosen by CS at Persetujuan and signed by the buyer; older transactions without one still choose here */}
               {!tx.pembayaran?.metode && <div className="chips">
@@ -705,7 +707,7 @@ export function BeliDone({ tx, run, close }: { tx: Transaction; run: Run; close:
                           diterima: metode !== 'transfer' && uang ? uang : undefined,
                         },
                       }),
-                    'Pembayaran dicatat — menunggu validasi Head Store dan Finance',
+                    metode === 'tunai' ? 'Pembayaran dicatat — menunggu validasi Head Store' : 'Pembayaran dicatat — menunggu validasi Head Store dan Finance',
                   )
                 }
               >
@@ -1179,6 +1181,8 @@ function BayarSplit({ tx, run, onBatal }: { tx: Transaction; run: Run; onBatal: 
   const total = totalTx(tx, 'final');
   const rencana = tx.pembayaran?.bagian ?? [];
   const diajukan = !!tx.masuk?.diajukanAt;
+  // every payment in cash: the Head Store's validation is enough (no Finance)
+  const tanpaFinance = !beliPerluFinance(tx.pembayaran);
   const [bukti, setBukti] = useState<(string | null)[]>(() => rencana.map(() => null));
   // the proofs last sent: a failed send is retried once a proof is replaced, never twice with the same proofs
   const [terkirim, setTerkirim] = useState('');
@@ -1189,7 +1193,7 @@ function BayarSplit({ tx, run, onBatal }: { tx: Transaction; run: Run; onBatal: 
     setTerkirim(kunci);
     run(
       () => api(`/api/tx/${tx.id}/paid`, { body: { metode: 'bagi', bagian: rencana.map((b, i) => ({ cara: b.cara, jumlah: b.jumlah, bukti: bukti[i] ?? undefined })) } }),
-      'Bukti pembayaran terkirim — menunggu validasi Head Store dan Finance',
+      tanpaFinance ? 'Bukti pembayaran terkirim — menunggu validasi Head Store' : 'Bukti pembayaran terkirim — menunggu validasi Head Store dan Finance',
     );
   }, [kunci, diajukan]); // eslint-disable-line react-hooks/exhaustive-deps
   // Finance sent it back: start again with new proofs
@@ -1294,8 +1298,8 @@ function BayarSplit({ tx, run, onBatal }: { tx: Transaction; run: Run; onBatal: 
         </ol>
         {diajukan && (
           <p className="bl-bayar-catatan">
-            <b>Jangan serahkan logam mulia dulu.</b> Halaman ini dan tablet pembeli berlanjut ke serah terima begitu Head Store dan Finance memverifikasi
-            pembayaran.
+            <b>Jangan serahkan logam mulia dulu.</b> Halaman ini dan tablet pembeli berlanjut ke serah terima begitu{' '}
+            {tanpaFinance ? 'Head Store memvalidasi pembayaran tunai' : 'Head Store dan Finance memverifikasi pembayaran'}.
           </p>
         )}
         {!diajukan && (

@@ -2,7 +2,7 @@
 // live while CS records the bars, the customer picks how to pay and signs the purchase agreement, waits for
 // CS to confirm the payment, then ticks every bar received and signs the handover.
 import { useState, type ReactNode } from 'react';
-import { METODE_BAYAR_LABEL, gramasi, kurangSerial, pernyataanPembelian, pernyataanPemesanan, tanggalPanjang, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type Transaction } from '@rajaemas/shared';
+import { METODE_BAYAR_LABEL, beliPerluFinance, gramasi, kurangSerial, pernyataanPembelian, pernyataanPemesanan, tanggalPanjang, rincianBayar, rupiah, terbilang, totalTx, type BeliItem, type MetodeBayar, type Transaction } from '@rajaemas/shared';
 import { Timeline } from '../../components/customer';
 import TidakJadi from '../../components/TidakJadi';
 import { Baris, Centang } from './TabletKit';
@@ -253,7 +253,7 @@ export function BeliPayment({ tx, rating }: { tx: Transaction; rating: ReactNode
               {diajukan ? (
                 <>
                   <b>Menunggu validasi pembayaran</b>
-                  <span>Pembayaran sedang divalidasi oleh head store{m === 'tunai' ? '' : ' dan finance'}.</span>
+                  <span>Pembayaran sedang divalidasi oleh head store{beliPerluFinance(tx.pembayaran) ? ' dan finance' : ''}.</span>
                 </>
               ) : (
                 <>

@@ -1,13 +1,13 @@
 // Head Store: checks every transaction of the branch before money moves.
 // Jual: after the customer signed the agreement (BAST) and the CS signed the nota. Validasi → Finance (transfer) or
 // CS (cash) pays; the customer's tablet says the money is on its way.
-// Beli: after the CS recorded the buyer's payment. Validasi → Finance verifies the money came in, then the bars are
-// handed over. Kirim ke CS → the CS fixes the data (jual) or records the payment again (beli). Tolak (jual) → batal.
+// Beli: after the CS recorded the buyer's payment. Validasi → Finance verifies the money came in (transfer), then the
+// bars are handed over; paid in cash, the Head Store's validation is enough (no Finance). Kirim ke CS → the CS fixes the data (jual) or records the payment again (beli). Tolak (jual) → batal.
 import { useEffect, useState, type ReactNode } from 'react';
 import { DaftarPembayaran } from '../../components/BuktiBagian';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { finalPhase, identitas, jumlahSplit, rincianBayar, rupiah, totalTx, type MetodeBayar, type Transaction, type TxStatus } from '@rajaemas/shared';
+import { beliPerluFinance, finalPhase, identitas, jumlahSplit, rincianBayar, rupiah, totalTx, type MetodeBayar, type Transaction, type TxStatus } from '@rajaemas/shared';
 import { api, getToken, tautanFile } from '../../api';
 import { ItemTable, RekeningBadge, TopBar, namaCabang, useJudul, useToast } from '../../components/ui';
 import BranchSwitch from '../../components/BranchSwitch';
@@ -199,6 +199,8 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
   const campuran = beli && tx.pembayaran?.metode === 'campuran';
   const rinci = rincianBayar(tx.pembayaran, total);
   const idn = identitas(tx.customer);
+  // beli paid in cash only: the Head Store's validation settles it, no Finance
+  const beliTunai = beli && !beliPerluFinance(tx.pembayaran);
   const perlu = beli ? tx.status === 'menunggu_pembayaran' && !!tx.masuk?.diajukanAt && !tx.headStore : tx.status === 'menunggu_validasi';
   const revisiCs = !beli && perlu && tx.revisi?.ke === 'cs';
   const belumTtdCs = !beli && !tx.ttdCs && !tx.demo;
@@ -221,7 +223,11 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
   const lanjut = beli
     ? tx.masuk?.verifAt
       ? `Uang masuk diverifikasi Finance${tx.masuk.verifOleh ? ` (${tx.masuk.verifOleh})` : ''}${tx.status === 'dibayar' ? ' — logam mulia diserahkan CS.' : '.'}`
-      : 'Diteruskan ke finance untuk memastikan uang masuk.'
+      : beliTunai
+        ? tx.status === 'dibayar' || tx.status === 'lunas'
+          ? `Pembayaran tunai divalidasi Head Store${tx.po ? '.' : ' — logam mulia diserahkan CS.'}`
+          : 'Pembayaran tunai: cukup divalidasi Head Store, tanpa Finance.'
+        : 'Diteruskan ke finance untuk memastikan uang masuk.'
     : tx.status === 'lunas'
       ? `Dana sudah dibayarkan${tx.paidBy ? ` oleh ${tx.paidBy}` : ''}.`
       : tunai
@@ -622,7 +628,9 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
           <p>
             Transaksi {beli ? 'beli' : 'jual'} {tx.customer.nama} senilai {rupiah(total)} akan divalidasi.{' '}
             {beli
-              ? 'Setelah divalidasi, Finance memastikan uang pembeli sudah masuk sebelum logam mulia diserahkan.'
+              ? beliTunai
+                ? `Pembayaran tunai: tidak perlu verifikasi Finance — setelah divalidasi, ${tx.po ? 'PO tercatat lunas' : 'CS menyerahkan logam mulia'}.`
+                : 'Setelah divalidasi, Finance memastikan uang pembeli sudah masuk sebelum logam mulia diserahkan.'
               : tunai
                 ? 'Setelah divalidasi, CS membayar tunai di counter.'
                 : 'Setelah divalidasi, transaksi diteruskan ke finance untuk dibayar.'}
@@ -662,7 +670,7 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
                 void act(
                   'validasi',
                   beli ? { catatan } : { catatan, ttd },
-                  `${tx.no} divalidasi — diteruskan ke ${beli ? 'Finance (uang masuk)' : tunai ? 'CS (tunai)' : 'Finance'}`,
+                  `${tx.no} divalidasi — ${beliTunai ? 'pembayaran tunai selesai' : `diteruskan ke ${beli ? 'Finance (uang masuk)' : tunai ? 'CS (tunai)' : 'Finance'}`}`,
                 )
               }
             >
