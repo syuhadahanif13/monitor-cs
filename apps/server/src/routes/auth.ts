@@ -8,9 +8,16 @@ import { saveFile, fileUrl } from '../storage.ts';
 import { edgeOnline, publishTx, room } from '../realtime.ts';
 import { notaDitandatangani } from '../meterai.ts';
 import { env } from '../env.ts';
-import { branchTable, hargaApiEnabled, hargaStatus } from '../harga.ts';
-import { hargaJualStatus } from '../hargajual.ts';
+import { branchTable, hargaApiEnabled, hargaStatus, syncHargaMurni, tabelCabang } from '../harga.ts';
+import { hargaJual, hargaJualCabang, hargaJualStatus } from '../hargajual.ts';
+import { TABEL_MANUAL, hargaPusat, manualCabang, type TabelManual } from '../hargamanual.ts';
 import { HttpError, bad, decodeUpload, isAdmin, loginCheck, staffOf, txForStaff } from './bersama.ts';
+
+/** Store roles that change their own store's gold prices (CS, Head Store, admin cabang). Not finance / checker / superadmin. */
+export const PERAN_HARGA_MANUAL = ['cs', 'headstore', 'admin'];
+/** A manual price must stay within this factor of the central price: catches a digit too many or missing. */
+export const BATAS_HARGA_MANUAL = 0.5;
+const NAMA_TABEL: Record<TabelManual, string> = { karat: 'Harga per Karat', lm: 'Harga Kami Beli (LM)', jual: 'Harga jual LM' };
 
 export async function authRoutes(app: FastifyInstance) {
   // ---------- Auth ----------
@@ -173,7 +180,7 @@ export async function authRoutes(app: FastifyInstance) {
         googleReviewUrl: branch.google_review_url,
         hargaWilayahKarat: branch.harga_wilayah_karat,
         hargaWilayahBeli: branch.harga_wilayah_beli,
-        hargaTabel: branchTable(branch),
+        hargaTabel: await tabelCabang(branch),
       },
       harga: hargaStatus(),
       hargaJual: hargaJualStatus(),
@@ -194,13 +201,69 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.put('/api/branch/harga', async (req) => {
     const s = staffOf(req);
-    if (!isAdmin(s.role)) throw new HttpError(403, 'Hanya admin yang bisa mengubah harga');
-    if (hargaApiEnabled()) throw bad('Harga mengikuti api-harga Raja Emas — ubah di sheet harga pusat, atau pilih wilayah cabang');
+    if (!isAdmin(s.role) && !PERAN_HARGA_MANUAL.includes(s.role)) throw new HttpError(403, 'Anda tidak berhak mengubah harga');
+    if (hargaApiEnabled()) throw bad('Harga mengikuti api-harga Raja Emas — ubah harga produk store ini di menu Harga, atau pilih wilayah cabang');
     const { hargaMurni } = req.body as { hargaMurni: number };
     if (!Number.isInteger(hargaMurni) || hargaMurni < 100_000) throw bad('Harga tidak valid');
+    const lama = await one('SELECT harga_murni FROM branches WHERE id = $1', [s.branchId]);
     await q('UPDATE branches SET harga_murni = $1, harga_updated_at = now() WHERE id = $2', [hargaMurni, s.branchId]);
-    await audit(null, s.nama, 'harga.update', { branchId: s.branchId, hargaMurni });
+    await audit(null, s.nama, 'harga.update', { branchId: s.branchId, role: s.role, staffId: s.sid, dari: lama?.harga_murni == null ? null : Number(lama.harga_murni), hargaMurni });
     return { ok: true };
+  });
+
+  // ---------- Harga manual store: CS / Head Store change one price for their own store only ----------
+  // The store's LM sell-price list (Beli), central prices with the store's manual prices put in.
+  app.get('/api/branch/harga-lm', async (req) => {
+    const s = staffOf(req);
+    return { hargaJual: await hargaJualCabang(s.branchId), status: hargaJualStatus() };
+  });
+
+  // tabel karat / lm (Jual: Raja Emas buys, Rp/gram) or jual (Beli: LM sold to the customer, Rp per keping, produk = SKU).
+  // harga null (or equal to the central price) = back to the central price. Holds until the center changes that price.
+  app.put('/api/branch/harga-manual', async (req) => {
+    const s = staffOf(req);
+    if (!PERAN_HARGA_MANUAL.includes(s.role)) throw new HttpError(403, 'Hanya CS dan Head Store yang bisa mengubah harga store-nya');
+    const b = (req.body ?? {}) as { tabel?: string; produk?: string; harga?: number | null };
+    const tabel = b.tabel as TabelManual;
+    if (!TABEL_MANUAL.includes(tabel)) throw bad('Tabel harga tidak dikenal');
+    const produk = String(b.produk ?? '').trim();
+    if (!produk) throw bad('Pilih produk');
+    const branch = await one('SELECT id, nama, harga_wilayah_karat, harga_wilayah_beli FROM branches WHERE id = $1', [s.branchId]);
+    if (!branch) throw new HttpError(404, 'Cabang tidak ditemukan');
+    if (tabel !== 'jual' && !hargaApiEnabled()) throw bad('Harga beli diatur manual per cabang — ubah Harga emas murni');
+    const pusat = hargaPusat(tabel, produk, tabel === 'jual' ? null : branchTable(branch), tabel === 'jual' ? hargaJual() : null);
+    if (pusat == null) throw bad(`${produk} tidak ada di daftar ${NAMA_TABEL[tabel]} pusat untuk cabang ini`);
+    const ada = (await manualCabang(s.branchId)).find((r) => r.tabel === tabel && r.produk === produk && r.harga_pusat === pusat);
+    const dari = ada?.harga ?? pusat;
+    const harga = b.harga == null ? null : Number(b.harga);
+    if (harga != null && (!Number.isInteger(harga) || harga <= 0)) throw bad('Harga tidak valid');
+    if (harga != null && (harga < pusat * BATAS_HARGA_MANUAL || harga > pusat / BATAS_HARGA_MANUAL))
+      throw bad(`Harga terlalu jauh dari harga pusat (Rp ${pusat.toLocaleString('id-ID')}) — periksa jumlah digitnya`);
+    const ke = harga ?? pusat;
+    if (harga == null || harga === pusat) {
+      await q('DELETE FROM harga_manual WHERE branch_id = $1 AND tabel = $2 AND produk = $3', [s.branchId, tabel, produk]);
+    } else {
+      await q(
+        `INSERT INTO harga_manual (branch_id, tabel, produk, harga, harga_pusat, oleh, oleh_id) VALUES ($1,$2,$3,$4,$5,$6,$7)
+         ON CONFLICT (branch_id, tabel, produk) DO UPDATE SET harga = EXCLUDED.harga, harga_pusat = EXCLUDED.harga_pusat,
+           oleh = EXCLUDED.oleh, oleh_id = EXCLUDED.oleh_id, at = now()`,
+        [s.branchId, tabel, produk, harga, pusat, s.nama, s.sid],
+      );
+    }
+    if (dari !== ke || ada)
+      await audit(null, s.nama, harga == null || harga === pusat ? 'harga.manual.reset' : 'harga.manual', {
+        branchId: s.branchId,
+        cabang: branch.nama,
+        role: s.role,
+        staffId: s.sid,
+        tabel,
+        produk,
+        dari,
+        ke,
+        pusat,
+      });
+    if (tabel === 'karat' && produk === 'K24*') await syncHargaMurni(s.branchId);
+    return { ok: true, harga: ke, pusat, manual: ke !== pusat };
   });
 
   // Which price regions this branch uses (IDs are per table: the two tables split regions differently).
@@ -212,8 +275,7 @@ export async function authRoutes(app: FastifyInstance) {
     if (!st.wilayah.karat.some((w) => w.id === b.karat)) throw bad('Wilayah tabel Harga per Karat tidak dikenal');
     if (!st.wilayah.beli.some((w) => w.id === b.beli)) throw bad('Wilayah tabel Harga Kami Beli tidak dikenal');
     await q('UPDATE branches SET harga_wilayah_karat = $1, harga_wilayah_beli = $2 WHERE id = $3', [b.karat, b.beli, s.branchId]);
-    const t = branchTable({ harga_wilayah_karat: b.karat!, harga_wilayah_beli: b.beli! });
-    if (t) await q('UPDATE branches SET harga_murni = $1, harga_updated_at = now() WHERE id = $2', [t.karat['K24*'], s.branchId]);
+    await syncHargaMurni(s.branchId);
     await audit(null, s.nama, 'branch.harga_wilayah', { karat: b.karat, beli: b.beli });
     return { ok: true };
   });

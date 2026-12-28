@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import AdminLinks from './AdminLinks';
 import BranchSwitch from '../../components/BranchSwitch';
 import MeteraiInfo from '../../components/Meterai';
@@ -648,10 +648,22 @@ function HargaDialog({ me, onClose, onSaved, run }: { me: Me; onClose: () => voi
             {rows.map(([k, h]) => (
               <div key={k}>
                 <dt>{k}</dt>
-                <dd>{rupiah(h)}/gr</dd>
+                <dd>
+                  {rupiah(h)}/gr
+                  {(t?.manual?.karat?.[k] || t?.manual?.lm?.[k]) && (
+                    <span className="hsv-tag wait" title={`Harga manual store ini · harga pusat ${rupiah((t.manual.karat?.[k] ?? t.manual.lm?.[k])!.pusat)}`} style={{ marginLeft: 6 }}>
+                      Manual
+                    </span>
+                  )}
+                </dd>
               </div>
             ))}
           </dl>
+        )}
+        {me.harga.sumber === 'api' && ['cs', 'headstore', 'admin'].includes(me.staff.role) && (
+          <Link className="btn ghost block" to="/harga">
+            Ubah harga store
+          </Link>
         )}
         {me.harga.sumber !== 'api' &&
           admin &&

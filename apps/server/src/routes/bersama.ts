@@ -38,7 +38,7 @@ import { saveFile, kompres } from '../storage.ts';
 import { publishTx } from '../realtime.ts';
 import { BankValError, checkAccount, listBanks, type BankCheck } from '../bankval.ts';
 import { env } from '../env.ts';
-import { branchTable, hargaApiEnabled } from '../harga.ts';
+import { hargaApiEnabled, tabelCabang } from '../harga.ts';
 
 export class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -264,8 +264,9 @@ export const TANPA_HARGA: { hargaMurni: number; hargaTabel: PriceTable | null } 
  * silent fallback to the old kadar x harga murni formula. `opsional`: beli LM does not need it.
  */
 export async function hargaCabang(branchId: string, opsional = false): Promise<typeof TANPA_HARGA> {
-  const branch = await one('SELECT harga_murni, harga_wilayah_karat, harga_wilayah_beli FROM branches WHERE id = $1', [branchId]);
-  const hargaTabel = hargaApiEnabled() ? branchTable(branch) : null;
+  const branch = await one('SELECT id, harga_murni, harga_wilayah_karat, harga_wilayah_beli FROM branches WHERE id = $1', [branchId]);
+  // The store's manual prices (CS / Head Store) are part of the list that is frozen.
+  const hargaTabel = hargaApiEnabled() ? await tabelCabang(branch) : null;
   if (!opsional) {
     if (hargaApiEnabled() && !hargaTabel) throw bad('Harga emas dari api-harga belum tersedia untuk wilayah cabang ini — cek koneksi server / pengaturan wilayah');
     if (!hargaTabel && !branch.harga_murni) throw bad('Harga emas hari ini belum diatur admin');

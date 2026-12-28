@@ -435,6 +435,17 @@ export interface ProdukLm {
   nama: string;
   berat: number; // gram
   harga: number; // Rp per keping
+  /** Harga diubah manual oleh store ini (CS / Head Store); harga = harga manual, pusat = harga sheet. */
+  manual?: HargaManualInfo;
+}
+/**
+ * A price a store's CS / Head Store set by hand, for that store only. It holds while the central price of
+ * that product stays the same (pusat); once the center changes it, the new central price is used again.
+ */
+export interface HargaManualInfo {
+  pusat: number;
+  oleh: string;
+  at: string; // ISO
 }
 /** Sell-price list, frozen into a purchase when it starts. */
 export interface HargaJual {
@@ -485,6 +496,8 @@ export interface PriceTable {
   karat: Record<string, number>; // "K24*", "K24 (99.5%)", "K23" … "K5" → Rp/gram
   wilayahBeli: { id: string; nama: string };
   lm: Record<string, number>; // "LM ANTAM BARU" … → Rp/gram
+  /** Prices of this store set by hand (karat / lm hold the manual price), keyed by product. */
+  manual?: { karat?: Record<string, HargaManualInfo>; lm?: Record<string, HargaManualInfo> };
 }
 export const LM_JENIS = 'Logam mulia';
 

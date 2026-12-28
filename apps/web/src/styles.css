@@ -3836,6 +3836,23 @@ html body .hsv-judul h1 { margin: 0; font-size: 24px; line-height: 32px; font-we
 .pgc-pilih { min-width: 220px; max-width: 100%; margin: 0; }
 .pgc-oleh { font-size: 12px; margin-top: 4px; }
 .pgc-sub { margin: 16px 16px 4px; font-size: 16px; color: var(--primary-700); }
+/* Harga emas store (CS / Head Store) */
+.hrg .pgc-kartu { overflow: visible; }
+.hrg-ket { margin: 0 16px 8px; font-size: 13px; }
+.hrg-tabel .hrg-angka { text-align: right; white-space: nowrap; }
+.hrg-tabel .hrg-angka .muted { margin-left: 4px; font-size: 12px; }
+.hrg-tabel .hrg-grup { background: #F6F6FF; color: var(--primary-700); font-weight: 600; font-size: 13px; }
+.hrg-tabel tr.hrg-manual td { background: #FFFBEB; }
+.hrg-sub { font-size: 12px; }
+.hrg-oleh { font-size: 12px; color: var(--neutral-600); margin-top: 4px; white-space: normal; }
+.hrg-tabel td:first-child { min-width: 150px; }
+.hrg-aksi { text-align: right; white-space: nowrap; }
+.hrg-aksi .btn, .hrg-ubah .btn { height: 34px; padding: 0 12px; margin-left: 6px; }
+.hrg-ubah { display: inline-flex; align-items: center; justify-content: flex-end; }
+.hrg-ubah .in { width: 150px; margin: 0; text-align: right; }
+.hrg-murni { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 8px 16px 16px; }
+.hrg-murni .in { max-width: 220px; margin: 0; }
+.hrg-murni p { flex-basis: 100%; margin: 0; }
 .pgc-daftar { list-style: none; margin: 0; padding: 0 16px 12px; display: flex; flex-direction: column; gap: 6px; }
 .pgc-daftar li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
 

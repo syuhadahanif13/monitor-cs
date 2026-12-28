@@ -4,6 +4,7 @@
 // sheet outage never leaves the counter without prices. Each purchase freezes the list when it starts.
 import { LM_RAJA_EMAS, gramasi, type HargaJual, type ProdukLm } from '@rajaemas/shared';
 import { one, q } from './db.ts';
+import { bersihkanManual, manualCabang, terapkanJual } from './hargamanual.ts';
 
 export const HARGA_JUAL_CSV_URL =
   process.env.HARGA_JUAL_CSV_URL ??
@@ -89,6 +90,8 @@ export async function refreshHargaJual(): Promise<boolean> {
        ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, fetched_at = EXCLUDED.fetched_at`,
       [JSON.stringify(latest)],
     );
+    const pusat = new Map(produk.map((p) => [p.sku, p.harga]));
+    await bersihkanManual(['jual'], (_b, _t, sku) => pusat.get(sku) ?? null);
     return true;
   } catch (e) {
     const msg = (e as Error).message;
@@ -115,5 +118,8 @@ export async function startHargaJualSync(isLeader: () => boolean = () => true) {
   setInterval(() => void (isLeader() ? refreshHargaJual() : loadSavedHargaJual().catch(() => {})), 5 * 60_000).unref();
 }
 
+/** The central sell-price list (no manual prices). */
 export const hargaJual = (): HargaJual | null => latest;
+/** The sell-price list a branch uses: the central list with the store's manual prices put in. */
+export const hargaJualCabang = async (branchId: string): Promise<HargaJual | null> => (latest ? terapkanJual(latest, await manualCabang(branchId)) : null);
 export const hargaJualStatus = () => ({ diambil: latest?.diambil ?? null, jumlah: latest?.produk.length ?? 0, error: lastError });

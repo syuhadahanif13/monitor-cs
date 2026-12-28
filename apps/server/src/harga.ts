@@ -6,6 +6,7 @@
 // outage never leaves the counter without prices. Each transaction freezes its branch's list.
 import type { PriceTable } from '@rajaemas/shared';
 import { one, q } from './db.ts';
+import { bersihkanManual, manualCabang, terapkanTabel } from './hargamanual.ts';
 
 export const HARGA_API_URL = (process.env.HARGA_API_URL ?? 'https://api-harga.rajaemasindonesia.co.id').replace(/\/$/, '');
 export const hargaApiEnabled = () => !!HARGA_API_URL;
@@ -56,6 +57,7 @@ export async function refreshHarga(): Promise<boolean> {
        ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, fetched_at = EXCLUDED.fetched_at`,
       [JSON.stringify(data)],
     );
+    await bersihkanTabelManual();
     await syncBranchK24();
     return true;
   } catch (e) {
@@ -66,15 +68,31 @@ export async function refreshHarga(): Promise<boolean> {
   }
 }
 
-/** Keep branches.harga_murni (shown in the console bar) equal to K24* of the branch's region. */
+/** Keep branches.harga_murni (shown in the console bar) equal to K24* of the branch (its manual price included). */
 async function syncBranchK24() {
-  const branches = await q('SELECT id, harga_murni, harga_wilayah_karat, harga_wilayah_beli FROM branches');
-  for (const b of branches) {
-    const t = branchTable(b);
-    const k24 = t?.karat['K24*'];
-    if (k24 && k24 !== Number(b.harga_murni))
-      await q('UPDATE branches SET harga_murni = $1, harga_updated_at = now() WHERE id = $2', [k24, b.id]);
-  }
+  const branches = await q('SELECT id FROM branches');
+  for (const b of branches) await syncHargaMurni(b.id);
+}
+
+/** branches.harga_murni = K24* of the branch's price list (manual price of the store included). */
+export async function syncHargaMurni(branchId: string) {
+  const b = await one('SELECT id, harga_murni, harga_wilayah_karat, harga_wilayah_beli FROM branches WHERE id = $1', [branchId]);
+  if (!b) return;
+  const k24 = (await tabelCabang(b))?.karat['K24*'];
+  if (k24 && k24 !== Number(b.harga_murni)) await q('UPDATE branches SET harga_murni = $1, harga_updated_at = now() WHERE id = $2', [k24, b.id]);
+}
+
+/** Manual karat / LM buy prices whose central price changed since are dropped (audited). */
+async function bersihkanTabelManual() {
+  const branches = await q('SELECT id, harga_wilayah_karat, harga_wilayah_beli FROM branches WHERE id IN (SELECT branch_id FROM harga_manual)');
+  const tabel = new Map(branches.map((b) => [b.id as string, branchTable(b)]));
+  await bersihkanManual(['karat', 'lm'], (id, t, produk) => (t === 'jual' ? null : (tabel.get(id)?.[t][produk] ?? null)));
+}
+
+/** The price list a branch uses: the central list of its regions with the store's manual prices put in. */
+export async function tabelCabang(b: { id: string; harga_wilayah_karat: string; harga_wilayah_beli: string }): Promise<PriceTable | null> {
+  const t = branchTable(b);
+  return t ? terapkanTabel(t, await manualCabang(b.id)) : null;
 }
 
 async function loadSavedHarga() {
@@ -113,7 +131,7 @@ export function hargaStatus() {
   };
 }
 
-/** The price list for a branch's regions, or null when there is no data / unknown region. */
+/** The central price list for a branch's regions (no manual prices), or null when there is no data / unknown region. */
 export function branchTable(b: { harga_wilayah_karat: string; harga_wilayah_beli: string }): PriceTable | null {
   return latest ? buildTable(latest.data, latest.fetchedAt, b) : null;
 }

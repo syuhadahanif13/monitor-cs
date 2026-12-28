@@ -45,7 +45,7 @@ import { batalPanggil, catatLayanan, layaniPanggilan, panggil, rapikanTiket, tik
 import { labelDariJawaban, simpanLatih } from '../airlatih.ts';
 import { keepAirRead, readAirFrame } from '../airvision.ts';
 import { docUrl } from '../documents.ts';
-import { hargaJual } from '../hargajual.ts';
+import { hargaJualCabang } from '../hargajual.ts';
 import { cariPelangganIonbit } from '../ionbitpelanggan.ts';
 import {
   HttpError,
@@ -459,7 +459,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
     const harga = jenis === 'cek' ? TANPA_HARGA : await hargaCabang(s.branchId, jenis === 'beli');
     const { hargaTabel } = harga;
     // Buying LM: the sell-price sheet, frozen the same way. The buy-price table is not needed.
-    const hj = jenis === 'beli' ? hargaJual() : null;
+    const hj = jenis === 'beli' ? await hargaJualCabang(s.branchId) : null;
     if (jenis === 'beli' && !hj) throw bad('Daftar harga jual belum tersedia — cek koneksi server ke Google Sheet harga');
     // Already reviewed the shop on Google Maps: in an earlier transaction here, or in the old CRM (IONBIT, asked again
     // here so the browser cannot claim it; usually still in memory from the form's lookup, and never waited on long).
@@ -538,7 +538,9 @@ export async function transaksiRoutes(app: FastifyInstance) {
       [cust.nik, cust.nama, tglLahir, cust.hp, idJenis, idJenis === 'ktp' ? null : kewarganegaraan || null, alamat || null, agama, kota || null, ionbit?.id ?? null, sudahUlasan],
     );
     if (ionbit) await audit(t!.id, s.nama, 'pelanggan.ionbit', { id: ionbit!.id, cocok: ionbit.cocok, sudahUlasan: ionbit.sudahUlasan, transaksi: ionbit.transaksi });
-    await audit(t!.id, s.nama, 'tx.create', { no, hargaMurni: harga.hargaMurni, jenis, hargaJual: hj && { produk: hj.produk.length, diambil: hj.diambil }, hargaTabel: hargaTabel && { wilayah: hargaTabel.wilayahKarat.nama, diperbarui: hargaTabel.diperbarui } });
+    await audit(t!.id, s.nama, 'tx.create', { no, hargaMurni: harga.hargaMurni, jenis, hargaJual: hj && { produk: hj.produk.length, diambil: hj.diambil }, hargaTabel: hargaTabel && { wilayah: hargaTabel.wilayahKarat.nama, diperbarui: hargaTabel.diperbarui },
+      // which prices were the store's manual ones when this transaction froze its list
+      hargaManual: [...Object.keys(hargaTabel?.manual?.karat ?? {}), ...Object.keys(hargaTabel?.manual?.lm ?? {}), ...(hj?.produk.filter((p) => p.manual).map((p) => p.sku) ?? [])] });
     if (idv) await audit(t!.id, s.nama, idv.result === 'verified' ? 'idv.verified' : 'idv.override', idv);
     // Customer verified lewat transaksi diterbitkan ke Rapig/antrian lewat
     // outbox; override (SIM/paspor/demo/tanpa Dukcapil) tidak. Gagal enqueue
@@ -864,7 +866,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
       );
       if (t.status !== 'aktif' || t.step !== 'welcome' || n.n > 0) throw bad('Jenis beli hanya bisa diubah di tahap sambutan, sebelum ada item');
       if (jenis === 'beli') {
-        const hj = hargaJual();
+        const hj = await hargaJualCabang(t.branch_id);
         if (!hj) throw bad('Daftar harga jual belum tersedia');
         await q('UPDATE transactions SET harga_jual = $1 WHERE id = $2', [JSON.stringify(hj), id]);
       }
