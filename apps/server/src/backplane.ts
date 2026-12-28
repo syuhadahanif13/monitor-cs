@@ -84,6 +84,9 @@ export function startBackplane() {
   console.log(`[backplane] Redis pub/sub aktif (proses ${originId.slice(0, 8)})`);
 }
 
+/** Tests: deliver an event as if another process had published it on the backplane. */
+export const terimaUji = (ev: Record<string, unknown>) => onRoomMessage(Buffer.from(JSON.stringify(ev)));
+
 function onRoomMessage(raw: Buffer) {
   try {
     const ev = JSON.parse(raw.toString());

@@ -577,7 +577,8 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
    *Alat XRF sedang dipakai Counter N (nama CS)*) dan konsolnya menampilkan siapa yang sedang menguji
    (pesan WebSocket `xrf_lock`). Pembacaan yang ditarik edge mana pun di cabang masuk ke counter yang sedang
    menguji, termasuk sampai 2 menit setelah *Selesai*. Alat bebas lagi saat CS menekan *Selesai*, transaksinya
-   berakhir, atau 5 menit tanpa bacaan.
+   berakhir, atau 5 menit tanpa bacaan. Status uji dibagikan ke semua proses server lewat Redis (`xrf_run`), dan setiap
+   bacaan memperpanjangnya di semua proses (`xrf_touch`), karena bacaan bisa diterima proses mana pun.
    Bila tidak ada uji yang berjalan (CS menembak sebelum menekan *Mulai uji*, atau uji berhenti sendiri), pembacaan
    masuk ke counter yang sedang mengecek emas: transaksi berjalan di tahap Cek emas atau Validasi. Bila ada beberapa,
    yang uji XRF-nya terakhir selesai (30 menit terakhir), lalu counter edge itu sendiri, lalu yang terakhir bergerak

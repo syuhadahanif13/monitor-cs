@@ -393,7 +393,8 @@ onBackplane((ev) => {
       applyXrfRun(counterId, ev.run, ev.o);
       break;
     case 'xrf_touch':
-      if (r.xrfRun && r.xrfRunOrigin === originId) armXrfTimer(counterId);
+      // every process keeps the running test alive, not only the one that started it: a reading may reach any process
+      if (r.xrfRun) armXrfTimer(counterId);
       break;
     case 'air_run':
       applyAirRun(counterId, ev.run, ev.o);
@@ -600,14 +601,17 @@ function xrfRunMsg(r: Room) {
 function armXrfTimer(counterId: string) {
   const r = room(counterId);
   clearTimeout(r.xrfRunTimer);
+  const origin = r.xrfRunOrigin === originId;
   r.xrfRunTimer = setTimeout(() => {
-    // Only the process that started the run broadcasts the idle stop; the others just forget it.
+    // Only the process that started the run broadcasts the idle stop; the others just forget it (a little later, so
+    // the origin's stop arrives first), still sending late readings to that counter for a while.
     if (r.xrfRunOrigin === originId) setXrfRun(counterId, null);
     else {
+      if (r.xrfRun?.branchId) xrfLastRun.set(r.xrfRun.branchId, { counterId, until: Date.now() + XRF_LATE_MS });
       r.xrfRun = null;
       r.xrfRunOrigin = null;
     }
-  }, XRF_RUN_IDLE_MS);
+  }, origin ? XRF_RUN_IDLE_MS : XRF_RUN_IDLE_MS + 30_000);
   r.xrfRunTimer.unref?.();
 }
 
@@ -678,7 +682,7 @@ export function publishXrfRun(counterId: string) {
 export function touchXrfRun(counterId: string) {
   const r = room(counterId);
   if (!r.xrfRun) return;
-  if (r.xrfRunOrigin === originId) armXrfTimer(counterId);
+  armXrfTimer(counterId);
   publish({ t: 'xrf_touch', counterId });
 }
 
