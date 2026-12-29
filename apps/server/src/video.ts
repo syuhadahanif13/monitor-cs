@@ -1,7 +1,10 @@
-// Live video of a counter: H.264 from the edge (Orange Pi, encoded there) forwarded to the browsers as WebRTC.
+// Live video of a counter: H.265/H.264 from the edge (Orange Pi, encoded there) forwarded to the browsers as WebRTC.
 //
-// - The edge says what it can do ({type: "edge_capabilities", h264, encoder}); without H.264, or with H264_STREAM off,
-//   nothing here runs and the cameras stay JPEG (realtime.ts, Redis frame shards).
+// - H.265 is preferred where edge (Cedar VE omxh265videoenc) and browser (Chrome 136+/Safari 18+ with hardware
+//   HEVC; Firefox has no HEVC WebRTC) both can; otherwise H.264, otherwise JPEG/WebP. The first viewer's offer
+//   picks the stream's codec; later viewers must offer that codec or stay on JPEG while the stream runs.
+// - The edge says what it can do ({type: "edge_capabilities", h264, h265, encoder, encoderH265}); without a codec,
+//   or with H264_STREAM off, nothing here runs and the cameras stay JPEG (realtime.ts, Redis frame shards).
 // - The process holding the edge's socket also holds the WebRTC connections of its cameras, so the video itself never
 //   goes through Redis. A browser on another process is reached through it: only offers and answers (a few KB) pass
 //   over the room channel (video_sinyal / video_jawab).
@@ -15,17 +18,24 @@ import type { MediaStreamTrack, RTCPeerConnection } from 'werift';
 import { env } from './env.ts';
 import { onBackplane, originId, publish } from './backplane.ts';
 import { PengemasRtp } from './h264.ts';
+import { PengemasRtpH265 } from './h265.ts';
+
+export type CodecVideo = 'h265' | 'h264';
 
 type Cam = string;
 export interface KemampuanEdge {
   h264: boolean;
   encoder: string | null;
+  h265: boolean;
+  encoderH265: string | null;
   version: string | null;
   cams: string[];
+  camsH265: string[];
   /** Cameras it can also send as WebP (webp.js on the edge); [] = JPEG only. */
   webp: string[];
   webpAlasan: string | null;
   alasan: string | null;
+  alasanH265: string | null;
   perangkat: unknown;
 }
 
@@ -61,12 +71,16 @@ export function bacaKemampuan(msg: any): KemampuanEdge {
   return {
     h264: msg?.h264 === true,
     encoder: teks(msg?.encoder, 40),
+    h265: msg?.h265 === true,
+    encoderH265: teks(msg?.encoderH265, 40),
     version: teks(msg?.version, 20),
     // not named: every camera
     cams: Array.isArray(msg?.cams) ? kamera(msg.cams) : ['baki', 'timbangan', 'xrf', 'air'],
+    camsH265: Array.isArray(msg?.camsH265) ? kamera(msg.camsH265) : msg?.h265 === true && Array.isArray(msg?.cams) ? kamera(msg.cams) : [],
     webp: msg?.webp === true && Array.isArray(msg.webpCams) ? kamera(msg.webpCams) : [],
     webpAlasan: teks(msg?.webpAlasan, 200),
     alasan: teks(msg?.alasan, 300),
+    alasanH265: teks(msg?.alasanH265, 300),
     perangkat: msg?.perangkat && JSON.stringify(msg.perangkat).length < 4000 ? msg.perangkat : null,
   };
 }
@@ -85,21 +99,52 @@ export function ringkasKemampuan(k: KemampuanEdge): string {
   const p: any = k.perangkat && typeof k.perangkat === 'object' ? k.perangkat : {};
   const ya = (v: unknown) => (v === true ? 'ada' : v === false ? 'tidak' : '?');
   return (
+    `h265=${k.h265} encoderH265=${k.encoderH265 ?? '-'} camsH265=[${k.camsH265.join(',')}] alasanH265=${k.alasanH265 ?? '-'} ` +
     `h264=${k.h264} encoder=${k.encoder ?? '-'} versi=${k.version ?? '-'} cams=[${k.cams.join(',')}] ` +
     `alasan=${k.alasan ?? '-'} webp=[${k.webp.join(',')}] webpAlasan=${k.webpAlasan ?? '-'} ` +
     `perangkat={model=${p.model ?? '?'}, cedar_dev=${ya(p.cedarDev)}, cedar_dev_ve2=${ya(p.cedarDevVe2)}, ` +
-    `mpp_service=${ya(p.mppService)}, gst_omxh264videoenc=${ya(p.gstOmx)}, gst_mpph264enc=${ya(p.gstMpp)}, ffmpeg_h264_rkmpp=${ya(p.ffmpegRkmpp)}}`
+    `mpp_service=${ya(p.mppService)}, gst_omxh265videoenc=${ya(p.gstOmxH265)}, gst_omxh264videoenc=${ya(p.gstOmx)}, gst_mpph264enc=${ya(p.gstMpp)}, ffmpeg_h264_rkmpp=${ya(p.ffmpegRkmpp)}}`
   );
 }
 
 /** Why kameraVideo is empty for this counter, or null when it is not. */
 export function alasanKameraVideoKosong(counterId: string, k: KemampuanEdge | null): string | null {
-  if (k?.h264 && diizinkan(counterId) && k.cams.length) return null;
+  if (k && diizinkan(counterId) && ((k.h265 && env.h265Stream !== 'off' && k.camsH265.length) || (k.h264 && k.cams.length))) return null;
   if (!k) return 'edge belum melaporkan edge_capabilities';
-  if (!k.h264) return `edge melaporkan h264=false: ${k.alasan ?? 'tanpa alasan'}`;
-  if (!k.cams.length) return 'edge melaporkan h264=true tapi cams kosong (tidak ada kamera yang bisa di-encode)';
   if (env.h264Stream === 'off') return 'H264_STREAM=off di server';
-  return `H264_STREAM=pilot dan counter/cabang ini tidak ada di H264_PILOT (cabang=${kodeCabang.get(counterId) ?? '?'})`;
+  if (!k.h264 && !k.h265) return `edge melaporkan h265=false (${k.alasanH265 ?? 'tanpa alasan'}) dan h264=false (${k.alasan ?? 'tanpa alasan'})`;
+  if (!diizinkan(counterId)) return `H264_STREAM=pilot dan counter/cabang ini tidak ada di H264_PILOT (cabang=${kodeCabang.get(counterId) ?? '?'})`;
+  return 'edge melaporkan codec tapi cams kosong (tidak ada kamera yang bisa di-encode)';
+}
+
+/** Codecs this edge may send for one camera, H.265 first. */
+export function codecKamera(counterId: string, k: KemampuanEdge | null, cam: string): CodecVideo[] {
+  if (!k || !diizinkan(counterId)) return [];
+  return [
+    ...(k.h265 && env.h265Stream !== 'off' && k.camsH265.includes(cam) ? (['h265'] as const) : []),
+    ...(k.h264 && k.cams.includes(cam) ? (['h264'] as const) : []),
+  ];
+}
+
+/** Video codecs in a browser offer SDP, in offer order. */
+export function codecOffer(sdp: string): CodecVideo[] {
+  const out: CodecVideo[] = [];
+  for (const m of String(sdp).matchAll(/^a=rtpmap:\d+ (H265|H264)\//gim)) {
+    const c = m[1].toLowerCase() as CodecVideo;
+    if (!out.includes(c)) out.push(c);
+  }
+  return out;
+}
+
+/**
+ * Codec for a new viewer: H.265 first when browser offer + edge both can, else H.264, else null.
+ * A stream already running keeps its codec (one encode per camera); a viewer without it gets null.
+ */
+export function pilihCodec(counterId: string, k: KemampuanEdge | null, cam: string, sdp: string, streamCodec: CodecVideo | null): CodecVideo | null {
+  const bisa = codecKamera(counterId, k, cam);
+  const offer = codecOffer(sdp);
+  if (streamCodec) return bisa.includes(streamCodec) && offer.includes(streamCodec) ? streamCodec : null;
+  return bisa.find((c) => offer.includes(c)) ?? null;
 }
 
 /** The edge told what it can encode (on connect, and again when its encoder stops working or its cameras change). */
@@ -109,8 +154,9 @@ export function terimaKemampuan(ws: WebSocket, msg: any) {
   kemampuan.set(ws, baru);
   // the same report again (assign, camera change) is not news; a changed one is, with its reason
   if (!lama || ringkasKemampuan(lama) !== ringkasKemampuan(baru))
-    (baru.h264 ? logVideo.log : logVideo.warn)(`[video] edge_capabilities ${ringkasKemampuan(baru)}`);
-  for (const [cam, s] of streams.get(ws) ?? []) if (!baru.h264 || !baru.cams.includes(cam)) tutupStream(s, 'edge tidak lagi mengirim H.264');
+    (baru.h264 || baru.h265 ? logVideo.log : logVideo.warn)(`[video] edge_capabilities ${ringkasKemampuan(baru)}`);
+  for (const [cam, s] of streams.get(ws) ?? [])
+    if (s.codec === 'h265' ? !baru.h265 || !baru.camsH265.includes(cam) : !baru.h264 || !baru.cams.includes(cam)) tutupStream(s, 'edge tidak lagi mengirim codec stream ini');
   return baru;
 }
 
@@ -119,7 +165,7 @@ const kosongTerakhir = new Map<string, string>();
 
 /** The cameras a screen of this counter may open as WebRTC ([] = JPEG only, logged once per reason). */
 export function kameraVideo(counterId: string, k: KemampuanEdge | null): Cam[] {
-  const cams = k?.h264 && diizinkan(counterId) ? k.cams : [];
+  const cams = k && diizinkan(counterId) ? [...new Set([...(k.h265 && env.h265Stream !== 'off' ? k.camsH265 : []), ...(k.h264 ? k.cams : [])])] : [];
   if (cams.length) kosongTerakhir.delete(counterId);
   else if (k) {
     // only once an edge has reported: before that there is nothing to diagnose yet
@@ -167,10 +213,13 @@ interface Stream {
   ws: WebSocket;
   cam: Cam;
   counterId: string; // main counter of the edge (metrics label)
+  /** Codec of the running encode (first viewer picked it); null while nobody watches. */
+  codec: CodecVideo | null;
   penonton: Map<string, Penonton>;
   mulai: boolean; // h264_start sent
   berhenti?: NodeJS.Timeout;
   kemas: PengemasRtp;
+  kemasH265: PengemasRtpH265;
   bytes: number;
   gambar: number;
   terakhir: number;
@@ -184,6 +233,7 @@ export const statVideo = () =>
   semuaStream().map((s) => ({
     counterId: s.counterId,
     cam: s.cam,
+    codec: s.codec ?? 'h264',
     aktif: s.mulai && Date.now() - s.terakhir < 5000,
     bitrate: Date.now() - s.terakhir < 5000 ? Math.round(s.bitrate) : 0,
     bytes: s.bytes,
@@ -200,7 +250,11 @@ function streamOf(ws: WebSocket, cam: Cam): Stream {
     });
   }
   let s = m.get(cam);
-  if (!s) m.set(cam, (s = { ws, cam, counterId: ruang.counters(ws)[0] ?? '', penonton: new Map(), mulai: false, kemas: new PengemasRtp(), bytes: 0, gambar: 0, terakhir: 0, bitrate: 0, jendela: { at: 0, bytes: 0 } }));
+  if (!s)
+    m.set(
+      cam,
+      (s = { ws, cam, counterId: ruang.counters(ws)[0] ?? '', codec: null, penonton: new Map(), mulai: false, kemas: new PengemasRtp(), kemasH265: new PengemasRtpH265(), bytes: 0, gambar: 0, terakhir: 0, bitrate: 0, jendela: { at: 0, bytes: 0 } }),
+    );
   return s;
 }
 const keEdge = (ws: WebSocket, msg: unknown) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg));
@@ -212,13 +266,25 @@ function aturStream(s: Stream) {
     if (s.mulai) return;
     s.mulai = true;
     s.counterId = ruang.counters(s.ws)[0] ?? s.counterId;
-    keEdge(s.ws, { type: 'h264_start', counterId: s.counterId, cam: s.cam, width: env.h264Width, fps: env.h264Fps, bitrate: env.h264Bitrate, gop: env.h264Gop });
+    const codec = s.codec ?? 'h264';
+    logVideo.log(`[video] stream mulai counter=${s.counterId} cam=${s.cam} codec=${codec} bitrate=${codec === 'h265' ? env.h265Bitrate : env.h264Bitrate}`);
+    keEdge(s.ws, {
+      type: 'h264_start',
+      codec,
+      counterId: s.counterId,
+      cam: s.cam,
+      width: env.h264Width,
+      fps: env.h264Fps,
+      bitrate: codec === 'h265' ? env.h265Bitrate : env.h264Bitrate,
+      gop: env.h264Gop,
+    });
   } else if (s.mulai && !s.berhenti) {
     // a page reload leaves and comes back within a second or two: the camera would restart twice for it
     s.berhenti = setTimeout(() => {
       s.berhenti = undefined;
       if (s.penonton.size) return;
       s.mulai = false;
+      s.codec = null;
       s.bitrate = 0;
       keEdge(s.ws, { type: 'h264_stop', counterId: s.counterId, cam: s.cam });
     }, BERHENTI_MS);
@@ -231,12 +297,14 @@ function tutupStream(s: Stream, alasan: string) {
   for (const p of [...s.penonton.values()]) lepasPenonton(s, p, alasan);
 }
 
-/** Pictures: ["h264:" + cam] binary message of the edge. True when it was one. */
-export function terimaH264(ws: WebSocket, raw: unknown): boolean {
+/** Pictures: ["h265:"|"h264:" + cam] binary message of the edge. True when it was one. */
+export function terimaVideo(ws: WebSocket, raw: unknown): boolean {
   const b = Buffer.isBuffer(raw) ? raw : Array.isArray(raw) ? Buffer.concat(raw) : null;
-  if (!b || b.length < 7 || b[0] < 6 || b.toString('latin1', 1, 6) !== 'h264:') return false;
+  if (!b || b.length < 7 || b[0] < 6 || !['h264:', 'h265:'].includes(b.toString('latin1', 1, 6))) return false;
+  const codec = b.toString('latin1', 1, 5) as CodecVideo;
   const n = b[0];
   const s = streams.get(ws)?.get(b.toString('latin1', 6, 1 + n));
+  if (s && s.codec !== codec) return true; // late pictures of the previous codec after a switch
   if (!s?.mulai || b.length <= 10 + n) return true; // nobody asked for it (any more)
   const key = (b[1 + n] & 1) === 1;
   const at = b.readDoubleBE(2 + n);
@@ -250,7 +318,7 @@ export function terimaH264(ws: WebSocket, raw: unknown): boolean {
     s.jendela = { at: now, bytes: s.bytes };
   }
   if (!Number.isFinite(at)) return true;
-  const paket = s.kemas.kemas(au, key, at);
+  const paket = codec === 'h265' ? s.kemasH265.kemas(au, key, at) : s.kemas.kemas(au, key, at);
   for (const p of s.penonton.values()) if (p.tersambung) for (const x of paket) p.track.writeRtp(x.clone());
   return true;
 }
@@ -282,6 +350,21 @@ export function rentangPort(rentang: [number, number] | null, slot: number, juml
 
 let werift: typeof import('werift') | null = null;
 
+/**
+ * RTP codec parameters for the answer. werift has no useH265 helper (supportedVideoCodecs has no H265), but it
+ * negotiates a generic RTCRtpCodecParameters video/H265 fine (verified against a werift peer offering H265+H264:
+ * answer carries a=rtpmap H265/90000). fmtp: Main profile, main tier, level 3.1, single RTP stream (RFC 7798).
+ */
+export function codecRtp(w: typeof import('werift'), codec: CodecVideo) {
+  if (codec === 'h264') return w.useH264();
+  return new w.RTCRtpCodecParameters({
+    mimeType: 'video/H265',
+    clockRate: 90000,
+    rtcpFeedback: [{ type: 'nack' }, { type: 'nack', parameter: 'pli' }, { type: 'goog-remb' }],
+    parameters: 'profile-id=1;tier-flag=0;level-id=93;tx-mode=SRST',
+  } as any);
+}
+
 async function tambahPenonton(proses: string, layar: string, counterId: string, m: any) {
   const ws = ruang.agent(counterId);
   const id = String(m.id);
@@ -289,10 +372,33 @@ async function tambahPenonton(proses: string, layar: string, counterId: string, 
   const balas = (msg: Record<string, unknown>) => jawab(proses, layar, { type: 'webrtc', id, cam, ...msg });
   if (!ws || !kameraVideo(counterId, kemampuanEdge(ws)).includes(cam)) {
     videoMetrik.sinyalGagal++;
-    offerDitolak(!ws ? 'tanpa_edge' : 'tanpa_h264', counterId, cam, !ws ? 'edge counter ini tidak tersambung ke proses mana pun' : (alasanKameraVideoKosong(counterId, kemampuanEdge(ws)) ?? `kamera ${cam} tidak ada di daftar H.264 edge`));
-    return balas({ aksi: 'gagal', alasan: 'H.264 tidak tersedia di edge ini' });
+    offerDitolak(!ws ? 'tanpa_edge' : 'tanpa_h264', counterId, cam, !ws ? 'edge counter ini tidak tersambung ke proses mana pun' : (alasanKameraVideoKosong(counterId, kemampuanEdge(ws)) ?? `kamera ${cam} tidak ada di daftar video edge`));
+    return balas({ aksi: 'gagal', alasan: 'Video H.265/H.264 tidak tersedia di edge ini' });
   }
   const s = streamOf(ws, cam);
+  // H.265 first where browser + edge both can; a running stream keeps its codec for every viewer
+  const codec = pilihCodec(counterId, kemampuanEdge(ws), cam, String(m.sdp ?? ''), s.penonton.size ? s.codec : null);
+  if (!codec) {
+    videoMetrik.sinyalGagal++;
+    const offer = codecOffer(String(m.sdp ?? '')).join(',') || 'tanpa H265/H264';
+    offerDitolak(
+      s.penonton.size && s.codec ? 'codec_tidak_cocok' : 'tanpa_codec',
+      counterId,
+      cam,
+      s.penonton.size && s.codec
+        ? `stream berjalan ${s.codec}, offer browser: ${offer} (layar ini tetap JPEG selama stream jalan)`
+        : `offer browser: ${offer}; edge bisa: ${codecKamera(counterId, kemampuanEdge(ws), cam).join(',') || 'tidak ada'}`,
+    );
+    return balas({ aksi: 'gagal', alasan: 'Browser ini tidak mendukung codec video edge (H.265/H.264)' });
+  }
+  if (!s.penonton.size && s.mulai && s.codec !== codec) {
+    // idle stream of the other codec (stop timer pending): restart the encode in the new codec
+    clearTimeout(s.berhenti);
+    s.berhenti = undefined;
+    s.mulai = false;
+    keEdge(ws, { type: 'h264_stop', counterId, cam });
+  }
+  s.codec = codec;
   if (s.penonton.size >= env.webrtcMaxPenonton) {
     videoMetrik.sinyalGagal++;
     offerDitolak('penonton_penuh', counterId, cam, `${s.penonton.size} penonton (batas ${env.webrtcMaxPenonton})`);
@@ -301,9 +407,10 @@ async function tambahPenonton(proses: string, layar: string, counterId: string, 
   let p: Penonton | undefined;
   try {
     werift ??= await import('werift');
-    const { RTCPeerConnection, MediaStreamTrack, useH264 } = werift;
+    const { RTCPeerConnection, MediaStreamTrack } = werift;
     const pc = new RTCPeerConnection({
-      codecs: { video: [useH264()] },
+      // only the stream's codec: the browser must not pick the other one
+      codecs: { video: [codecRtp(werift, codec)] },
       iceServers: iceServers(),
       iceUseDefaultStunServer: false,
       iceUseIpv6: false,
@@ -338,7 +445,8 @@ async function tambahPenonton(proses: string, layar: string, counterId: string, 
     siap();
     await pc.setLocalDescription(await pc.createAnswer());
     const sdp = pc.localDescription?.sdp ?? '';
-    if (!/^a=rtpmap:\d+ H264\//im.test(sdp) || /^m=video 0 /m.test(sdp)) throw new Error('browser tidak mendukung H.264');
+    if (!new RegExp(`^a=rtpmap:\\d+ ${codec.toUpperCase()}/`, 'im').test(sdp) || /^m=video 0 /m.test(sdp))
+      throw new Error(`browser tidak mendukung ${codec === 'h265' ? 'H.265' : 'H.264'}`);
     if (!s.penonton.has(id)) return; // left meanwhile
     balas({ aksi: 'answer', sdp });
   } catch (e: any) {
@@ -464,3 +572,6 @@ export function denyutVideo(counterId: string) {
   kabariJpeg(counterId, true);
 }
 export const idLayar = () => randomUUID();
+
+/** Old name (realtime.ts). */
+export const terimaH264 = terimaVideo;

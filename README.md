@@ -2040,27 +2040,35 @@ node apps/server/scripts/loadtest-frames.mjs --servers https://staging.../ --tok
 Skrip melaporkan gambar terkirim dan sampai, jeda p50/p95 ke layar, serta byte masuk/keluar Redis dan
 fan-out. Pakai minimal 20 counter, lalu lihat CPU pod dan HPA selama berjalan. `--json` meniru edge lama.
 
-### 16.2 Video H.264 (WebRTC)
+### 16.2 Video H.265/H.264 (WebRTC)
 
-Edge Linux 1.8.1+ di papan dengan encoder H.264 hardware mengirim H.264; server meneruskannya sebagai WebRTC tanpa
-decode atau encode ulang. Jalurnya dipilih dari node perangkat papan, dicoba encode sungguhan lebih dulu, tanpa
-encoder software:
+Edge Linux 1.8.1+ di papan dengan encoder hardware mengirim **H.265 lebih dulu**, H.264 sebagai cadangan; server
+meneruskannya sebagai WebRTC tanpa decode atau encode ulang. Jalurnya dipilih dari node perangkat papan, dicoba
+encode sungguhan lebih dulu, tanpa encoder software:
 
 - **Allwinner Cedar VE** (Orange Pi 4 Pro / A733): ada `/dev/cedar_dev` (atau `/dev/cedar_dev_ve2`) → GStreamer
-  `omxh264videoenc` (OpenMAX/cedarc dari image papan), `target-bitrate`/`control-rate=constant`/`interval-intraframes`
-  hanya bila element di papan itu memang punya properti tersebut.
-- **Rockchip MPP**: ada `/dev/mpp_service` → GStreamer `mpph264enc`, atau ffmpeg `h264_rkmpp` bila GStreamer gagal.
+  `omxh265videoenc` (H.265) dan `omxh264videoenc` (H.264), OpenMAX/cedarc dari image papan;
+  `target-bitrate`/`control-rate=constant`/`interval-intraframes` hanya bila element di papan itu memang punya
+  properti tersebut.
+- **Rockchip MPP**: ada `/dev/mpp_service` → GStreamer `mpph264enc`, atau ffmpeg `h264_rkmpp` bila GStreamer gagal
+  (H.264 saja).
 
-Paket `.deb` menarik `gstreamer1.0-tools`, `-plugins-base`, `-plugins-bad` (`y4mdec`, `h264parse`, `videoconvert`);
+**Pilihan codec per penonton.** Offer browser menentukan: ada H265 di offer (Chrome 136+/Safari 18+ dengan HEVC
+hardware; Firefox tidak punya HEVC WebRTC) dan edge bisa H.265 → stream H.265 (`H265_KBPS`, bawaan 65% dari
+`H264_KBPS`); selain itu H.264; tanpa keduanya layar tetap JPEG/WebP. Satu encode per kamera: penonton pertama
+memilih codec stream, penonton berikutnya harus menawarkan codec yang sama atau tetap JPEG selama stream jalan.
+`H265_STREAM=off` mematikan H.265 saja (kembali H.264).
+
+Paket `.deb` menarik `gstreamer1.0-tools`, `-plugins-base`, `-plugins-bad` (`y4mdec`, `h264parse`/`h265parse`, `videoconvert`);
 element encoder vendor berasal dari image papan. Bawaannya mati (`H264_STREAM=off`); nyalakan dulu `pilot` dengan
 `H264_PILOT`, atau `on` untuk semua cabang.
 
-- **Kemampuan.** Saat tersambung edge mengirim `edge_capabilities` (`h264`, `encoder`, `cams`, `alasan`, `perangkat`:
+- **Kemampuan.** Saat tersambung edge mengirim `edge_capabilities` (`h265`, `encoderH265`, `h264`, `encoder`, `cams`, `camsH265`, `alasan`, `alasanH265`, `perangkat`:
   model, `cedar_dev`, `mpp_service`, element GStreamer). Server mencatatnya di log (`[video] edge_capabilities …`),
   mencatat sekali per alasan bila `kameraVideo` kosong, dan mencatat + menghitung offer yang ditolak
-  (`mcs_webrtc_offer_rejected_total{kategori}`). `h264: false` berarti kamera tetap JPEG/WebP (16.1/16.3), dengan
+  (`mcs_webrtc_offer_rejected_total{kategori}`). Kedua codec `false` berarti kamera tetap JPEG/WebP (16.1/16.3), dengan
   alasan encodernya di log dan di halaman `/edge`.
-- **Hanya saat ditonton.** Server mengirim `h264_start` (lebar, fps, bitrate) untuk penonton pertama kamera itu dan
+- **Hanya saat ditonton.** Server mengirim `h264_start` (`codec`, lebar, fps, bitrate) untuk penonton pertama kamera itu dan
   `h264_stop` 3 detik setelah yang terakhir pergi. Tanpa penonton edge tidak meng-encode.
 - **Foto bukti.** Di samping video edge tetap mengirim JPEG 1 gambar/detik; foto baki, timbangan, XRF, dan pembacaan angka
   memakai gambar itu seperti sebelumnya.
@@ -2070,18 +2078,19 @@ element encoder vendor berasal dari image papan. Bawaannya mati (`H264_STREAM=of
   (`WEBRTC_UDP_PORTS`, dibagi rata per worker; `WEBRTC_PUBLIC_IP` bila di belakang NAT). Ingress HTTP tidak meneruskan UDP. Bila
   port tidak bisa dibuka ke tiap pod, pasang TURN (coturn, `WEBRTC_TURN_URLS` + `WEBRTC_TURN_SECRET`), termasuk
   `turns:` 5349/TCP untuk jaringan cabang yang memblokir UDP.
-- **Metrik.** `mcs_h264_streams_active`, `mcs_h264_bitrate_bps`, `mcs_h264_received_bytes_total`, `mcs_webrtc_viewers`,
+- **Metrik.** `mcs_video_streams_active{codec}`, `mcs_video_received_bytes_total{codec}`, `mcs_h264_streams_active`, `mcs_h264_bitrate_bps`, `mcs_h264_received_bytes_total`, `mcs_webrtc_viewers`,
   `mcs_webrtc_signaling_failures_total`, `mcs_webrtc_offer_rejected_total`, `mcs_webrtc_ice_failures_total`,
   `mcs_webrtc_fallback_jpeg_total`.
 
 **Periksa papan dulu.** `rajaemas-edge cek-h264` mencetak model, SoC, kernel, `/dev/cedar_dev`, `/dev/mpp_service`,
-element encoder, dan encoder yang dipakai; `rajaemas-edge cek-h264 /dev/video0` (saat loket kosong) juga mengukur fps,
-bitrate, dan CPU. Bila element Cedar tidak ada di image papan, edge melaporkan `h264: false` dengan alasan itu —
+element encoder H.265/H.264, dan encoder yang dipakai; `rajaemas-edge cek-h264 /dev/video0` (saat loket kosong, H.265
+lebih dulu; tambah `h264` di akhir untuk H.264) juga mengukur fps, bitrate, dan CPU. Bila element Cedar tidak ada di
+image papan, edge melaporkan codec itu `false` dengan alasan tersebut —
 perbaiki image/paket GStreamer vendor di papan, jangan pindahkan encode ke server atau CPU.
 
 ### 16.3 Gambar live WebP
 
-Untuk papan tanpa encoder H.264 hardware yang bekerja (element Cedar/MPP tidak ada atau uji encode gagal). Edge Linux
+Untuk papan tanpa encoder H.265/H.264 hardware yang bekerja (element Cedar/MPP tidak ada atau uji encode gagal). Edge Linux
 1.8.0+ membuat WebP dengan
 ffmpeg `libwebp` di CPU; server hanya meneruskannya. Bawaannya mati (`FRAME_WEBP=off`); mulai dari `pilot` dengan
 `FRAME_WEBP_PILOT=<kode cabang atau id counter>`.

@@ -31,6 +31,7 @@ interface EdgeStatus {
   /** Edge Linux ≥ 1.8: pictures as WebP (alasan: why not); CPU of the board while it encodes. */
   webp?: { alasan: string | null; cpu: number | null; stream: { cam: string; kbps: number; fps: number }[] };
   h264?: { encoder: string | null; alasan: string | null; stream: { cam: string; kbps: number; fps: number }[] };
+  h265?: { encoder: string | null; alasan: string | null; stream: { cam: string; kbps: number; fps: number }[] };
   config: { cameras: Record<Role, string>; fps: number; width: number; xrf: { mode: string; host: string }; scale?: ScaleCfg; airScale?: ScaleCfg & { alat?: string } };
   videoDevices: string[];
   /** Edge ≥ 1.5.6: label per webcam path (name · USB port), the path being /dev/v4l/by-path/…-video-index0. */
@@ -252,6 +253,20 @@ function EdgeCard({ c, run, target }: { c: EdgeCounter; run: (fn: () => Promise<
                 <div className="muted">Belum ada kamera diatur.</div>
               )}
             </div>
+            {e.h265 && (
+              <div className="edge-xrf">
+                <b>Video H.265</b>{' '}
+                {!e.h265.encoder ? (
+                  <span className="muted">tidak tersedia ({e.h265.alasan ?? 'encoder tidak ada'}), dipakai H.264/JPEG</span>
+                ) : e.h265.stream.length ? (
+                  <span className="ok">
+                    {e.h265.encoder} · {e.h265.stream.map((v) => `${v.cam} ${v.kbps} kbps ${v.fps} gbr/dtk`).join(' · ')}
+                  </span>
+                ) : (
+                  <span className="ok">{e.h265.encoder} · tidak ada yang menonton, encoder berhenti</span>
+                )}
+              </div>
+            )}
             {e.h264 && (
               <div className="edge-xrf">
                 <b>Video H.264</b>{' '}

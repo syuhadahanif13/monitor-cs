@@ -77,6 +77,13 @@ export const env = {
   h264Bitrate: angka(process.env.H264_KBPS, 800, 100, 8000) * 1000,
   h264Gop: angka(process.env.H264_GOP, 25, 1, 300),
   /**
+   * H.265 (HEVC) preferred over H.264 where the edge (Cedar VE omxh265videoenc) and the browser (Chrome 136+ /
+   * Safari 18+ with hardware HEVC; Firefox has no HEVC WebRTC) both can. Follows the H264_STREAM gate above;
+   * H265_STREAM=off is the kill switch back to H.264 only. H265_KBPS empty = 65% of H264_KBPS.
+   */
+  h265Stream: (process.env.H265_STREAM || '').trim() === 'off' ? ('off' as const) : ('on' as const),
+  h265Bitrate: angka(process.env.H265_KBPS, 0, 0, 8000) * 1000 || Math.round(angka(process.env.H264_KBPS, 800, 100, 8000) * 1000 * 0.65),
+  /**
    * Live pictures as WebP instead of JPEG, encoded on edges without H.264: off (default) | pilot (counter ids or branch
    * codes in FRAME_WEBP_PILOT) | on. Photo proof and readings stay JPEG (one a second). See video.ts.
    */

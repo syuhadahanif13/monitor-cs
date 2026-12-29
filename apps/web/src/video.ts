@@ -113,7 +113,18 @@ export class JalurVideo {
     const s: Sambungan = { id, pc, sejak: Date.now(), stream: null, main: false, gambarAt: 0, jpegSejak: 0 };
     this.sambung.set(cam, s);
     const ini = () => this.sambung.get(cam) === s;
-    pc.addTransceiver('video', { direction: 'recvonly' });
+    const tr = pc.addTransceiver('video', { direction: 'recvonly' });
+    // H.265 first where this browser can decode it (Chrome 136+/Safari 18+ with hardware HEVC; Firefox offers
+    // no H265 and simply keeps H.264). The server picks H.265 only when the edge can encode it too.
+    try {
+      const codecs = (window as any).RTCRtpReceiver?.getCapabilities?.('video')?.codecs as RTCRtpCodec[] | undefined;
+      if (codecs?.length && typeof tr.setCodecPreferences === 'function') {
+        const urut = [...codecs].sort((a, b) => Number(/H265/i.test(b.mimeType)) - Number(/H265/i.test(a.mimeType)));
+        if (/H265/i.test(urut[0].mimeType)) tr.setCodecPreferences(urut);
+      }
+    } catch {
+      /* codec preferences are a hint; the offer below still carries H.264 */
+    }
     pc.onicecandidate = (e) => ini() && e.candidate && this.kirim({ type: 'webrtc', aksi: 'ice', id, cam, candidate: e.candidate.toJSON() });
     pc.onconnectionstatechange = () => ini() && pc.connectionState === 'failed' && this.jatuh(cam, 'ice');
     pc.ontrack = (e) => {
@@ -123,7 +134,7 @@ export class JalurVideo {
     try {
       await pc.setLocalDescription(await pc.createOffer());
       if (!ini()) return;
-      if (!/ H264\//i.test(pc.localDescription!.sdp)) return this.jatuh(cam, 'tanpa_h264');
+      if (!/ H26[45]\//i.test(pc.localDescription!.sdp)) return this.jatuh(cam, 'tanpa_h264');
       if (!this.kirim({ type: 'webrtc', aksi: 'offer', id, cam, sdp: pc.localDescription!.sdp })) this.tutup(cam);
     } catch {
       if (ini()) this.jatuh(cam, 'lain');

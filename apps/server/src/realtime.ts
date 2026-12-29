@@ -968,10 +968,10 @@ export function joinAgent(counterId: string, ws: WebSocket, shared = false): boo
   return true;
 }
 
-/** A picture as H.264: taken by the first counter of the socket, consumed (never read as JPEG) by all. */
+/** A picture as H.265/H.264: taken by the first counter of the socket, consumed (never read as JPEG) by all. */
 function terimaH264Sekali(ws: WebSocket, counterId: string, raw: unknown): boolean {
   const b = raw as Buffer;
-  if (!Buffer.isBuffer(b) || b[0] < 6 || b.toString('latin1', 1, 6) !== 'h264:') return false;
+  if (!Buffer.isBuffer(b) || b[0] < 6 || !['h264:', 'h265:'].includes(b.toString('latin1', 1, 6))) return false;
   if (sharedRooms(ws)[0] === counterId) terimaH264(ws, b);
   return true;
 }
