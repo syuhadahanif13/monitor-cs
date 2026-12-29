@@ -32,7 +32,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 | Lampiran di dokumen gabungan | `/berkas/<slug>` menambah halaman *Lampiran* (foto identitas, foto uang tunai) khusus petugas yang masuk dan berhak; link pelanggan tetap tanpa lampiran | [5.9](#59-dokumen-dan-arsip) |
 | Foto uang tunai di Riwayat | Kolom Total di Riwayat menampilkan thumbnail foto uang tunai (Beli tunai, tunai + transfer, split, Jual tunai) | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | E-meterai mulai Rp5 juta | Di bawah Rp5.000.000 surat kepemilikan tidak dibubuhi e-meterai dan Jual tidak dipotong biaya materai | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
-| Jual LM per merek dan kondisi | Sesuai cheatsheet pelatihan REI: CS memilih merek (LM Raja Emas / ANTAM / brand lain) dan kondisi (bagus / rusak) tiap logam mulia di Jual. ANTAM dan brand lain kondisi bagus cukup dicek kodenya (nomor seri, berat tertera, foto); LM Raja Emas (nomor seri dicocokkan dengan invoice) dan LM rusak diuji XRF dan timbangan air. Brand lain bagus K24\* + Rp10.000/g; LM rusak dihargai dari hasil uji (K24\* + Rp10.000, K24\*, atau K23 dengan konfirmasi Leader Area). Migrasi `0039_lm_merek.sql` | [5.5b](#55b-jual-logam-mulia-merek-kondisi-dan-cek-kode-lm) |
+| Jual LM per merek dan kondisi | Sesuai cheatsheet pelatihan REI: CS memilih merek (LM Raja Emas / ANTAM / brand lain) dan kondisi (bagus / rusak) tiap logam mulia di Jual. Sejak 29 Desember 2026: LM **bagus** (semua merek) cukup diuji **XRF 3 titik** tanpa timbangan air, dihargai produk LM (brand lain K24\* + Rp10.000/g); LM **rusak** mengikuti alur **Jual Perhiasan** (XRF 1, persetujuan di tablet, dilepas dari kemasan — LM tidak dikenal juga dibelah — dan difoto, XRF 2, timbangan air) dan dihargai per gram menurut kelas karat. LM Raja Emas: nomor seri dicocokkan dengan invoice. Migrasi `0039_lm_merek.sql` | [5.5b](#55b-jual-logam-mulia-merek-kondisi-dan-cek-kode-lm) |
 | Kode SNI 8880:2025 | Pita karat dan cap kode mengikuti tabel *Standard Cap Kode* SNI 8880:2025 (cheatsheet pelatihan): 916 = K21, 875 = K20, 833 = K19, 750 = K17, 700 = K16, 420 = K9, 375 = K8, 300 = K6; 99,00–99,89% = K23, 99,90% ke atas K24, 99,99% emas murni | [7](#7-aturan-bisnis-berat-kadar-karat-harga) |
 | Beli LM tunai tanpa Finance | Beli yang dibayar tunai saja (tunai, atau split yang semua bagiannya tunai) cukup divalidasi Head Store: begitu divalidasi transaksi `dibayar` dan langsung ke serah terima, tidak masuk *Uang masuk* Finance. Ada transfer → tetap Head Store lalu Finance | [6a](#6a-alur-beli-emas) |
 | Beli LM tanpa batas tunai | Tunai berapa pun untuk Beli (juga bagian tunai di split / tunai + transfer); batas tunai Rp10 juta tetap untuk Jual | [6a](#6a-alur-beli-emas) |
@@ -59,7 +59,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 | Timbangan edge Head Store bergantian | Counter yang dilayani satu edge Head Store berbagi timbangannya: satu counter menimbang pada satu waktu, dari *Mulai uji timbangan* sampai berat ditetapkan atau dibatalkan; counter lain mendapat *Timbangan sedang dipakai Counter N*. Seperti XRF yang sudah bergantian | [8](#edge-linux-orange-pi--mini-pc--laptop) |
 | Edge akun Head Store | Edge yang login dengan akun Head Store terpasang di satu counter dan melayani semua CS di sana | [8](#edge-linux-orange-pi--mini-pc--laptop) |
 | Tablet mengikuti tahap CS | Tahap cek yang selesai tetap tampil di tablet pelanggan (dan di konsol) sampai CS menekan **Selanjutnya** atau membuka tahap lain; begitu juga barang yang selesai, sampai CS membuka barang berikutnya. Uji yang sedang berjalan selalu tampil. Migrasi `0040_tahap_tablet.sql` | [6](#6-alur-kerja-di-counter-8-tahap) |
-| Bongkar perhiasan | Setelah XRF 1, pelanggan menyetujui pembongkaran di tablet, lalu XRF 2 dan timbangan air. Ditanya ulang untuk setiap item perhiasan: tolak di satu item = item itu dikembalikan dan item lain lanjut; tolak di item terakhir = tidak jadi | [6](#6-alur-kerja-di-counter-8-tahap) |
+| Bongkar perhiasan | Setelah XRF 1, pelanggan menyetujui pembongkaran di tablet, lalu XRF 2 dan timbangan air. Ditanya ulang untuk setiap item perhiasan: tolak di satu item = item itu dikembalikan dan item lain lanjut; tolak di item terakhir = tidak jadi. Hasil 5K setelah dibongkar (XRF 2) tetap diterima; batas normal 6K. Selama XRF 1, kartu XRF di konsol CS menampilkan *Estimasi harga dari XRF 1*: kadar, karat, harga per gram, dan estimasi (berat bersih × harga per gram) | [6](#6-alur-kerja-di-counter-8-tahap) |
 | Pelanggan lama IONBIT | Pelanggan dari CRM IONBIT dikenali; No. HP dan status ulasan Google terisi | [5.8](#58-identitas-pelanggan-ktp--verifikasi-dukcapil-atau-sim--paspor) |
 | Bukti tunai & ulasan | Foto serah terima uang tunai wajib dan tampil di Finance; ulasan Google ditandai dengan foto bukti | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | E-meterai | Surat Keterangan Kepemilikan dibubuhi e-meterai lewat ezMeterai setelah pelanggan tanda tangan | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
@@ -516,18 +516,24 @@ Mengikuti *Pengecekan Logam Mulia* di cheatsheet pelatihan REI. Untuk setiap ite
 kondisi: bagus|rusak, serial}` (`items.lm_merek`, `lm_kondisi`, `lm_serial`, migrasi 0039; audit `item.lm_info`). Pindah ke
 persetujuan ditolak selama merek dan kondisi belum dipilih.
 
-| Merek, kondisi | Cara cek | Harga per gram |
+Merek **LM tidak dikenal** (`tidak_dikenal`) untuk LM yang mereknya tidak dikenal; kondisi bagus dihargai seperti
+brand lain (K24\* + Rp10.000), kondisi rusak wajib dibelah selain dilepas dari kemasan.
+
+Sejak **29 Desember 2026** kondisi menentukan alurnya (`jenisAlur`): LM **bagus** mengikuti alur sendiri
+(`JENIS_LM_BAGUS`), LM **rusak** mengikuti alur **Perhiasan**. Server, konsol, dan tablet memakai alur ini untuk semua
+pemeriksaan (`perluBongkar`, `wajibAir`, `itemSelesai`, `xrfMin`).
+
+| Kondisi (semua merek) | Cara cek | Harga per gram |
 |---|---|---|
-| LM Raja Emas (bagus atau rusak) | XRF dan timbangan air; **nomor seri wajib** dicatat dan dicocokkan dengan invoice | produk LM (buyback LM Raja Emas), juga bila kemasan terbuka atau rusak |
-| ANTAM, bagus | kode LM (di bawah) | produk LM ANTAM yang dipilih CS |
-| Brand lain (UBS, King Halim, Lotus Archi, Galeri 24, Hartadinata, …), bagus | kode LM | K24\* + Rp10.000 (`LM_TAMBAH_K24`) |
-| ANTAM atau brand lain, rusak | XRF dan timbangan air | `hargaLmRusak`: rata-rata XRF ≥ 99,99% dan timbangan air ≥ 99,99% → K24\* + Rp10.000; XRF > 99,90% dan timbangan air > 99,50% → K24\*; selain itu K23. K24\* dan K23 tertulis *konfirmasi Leader Area*. Bila timbangan air dilewati, XRF saja yang menentukan |
+| Bagus | **XRF 3 titik saja** (`LM_XRF_BAGUS`), tanpa timbangan air dan tanpa bongkar; LM Raja Emas: **nomor seri wajib** dicocokkan dengan invoice | LM Raja Emas dan ANTAM: produk LM yang dipilih CS (kadar ≥ 99,5%); brand lain (UBS, King Halim, Lotus Archi, Galeri 24, Hartadinata, …): K24\* + Rp10.000 (`LM_TAMBAH_K24`) |
+| Rusak | **sama dengan Jual Perhiasan** (alur `JENIS_LM_RUSAK`): XRF 1 (5 titik) → persetujuan di tablet pelanggan → LM **wajib dilepas dari kemasannya**, dan **LM tidak dikenal wajib dibelah** juga (`tindakanLmRusak`) → CS **memotret LM** (`POST /api/items/:id/bongkar-foto {image}` → `items.awal_bongkar.foto`, audit `item.bongkar_foto`; uji XRF 2 baru bisa dimulai setelah foto ada) → XRF 2 → timbangan air; rata-rata XRF 2 dipakai bawaan | **kelas karat** (K24\*, K24 (99,5%), K23 … seperti perhiasan) × berat bersih; termasuk batas 6K / 5K setelah dibongkar |
 
-Kode LM tercatat yang berubah menjadi tidak berlaku (merek diganti ke LM Raja Emas, atau kondisi ke rusak) dihapus
-bersama beratnya, dan item harus diuji. Item yang dicek kodenya sebelum aturan ini (tanpa merek) tetap berlaku. Nota
-menulis merek dan kondisi, serta nomor seri LM Raja Emas.
+Sebelumnya ANTAM dan brand lain kondisi bagus dicek dengan **kode LM** dan LM rusak dihargai `hargaLmRusak` (K24\* +
+Rp10.000 / K24\* / K23). Item yang sudah dicek kodenya sebelum aturan ini tetap berlaku (dan masih bisa dihapus);
+kode itu dihapus bersama beratnya bila merek atau kondisinya diganti, lalu item harus diuji. Nota menulis merek dan
+kondisi, serta nomor seri LM Raja Emas.
 
-Untuk LM yang dicek kodenya, tahap pemeriksaannya **Kode LM**: CS mengetik **nomor seri** (huruf besar, 3–40
+Untuk LM yang dicek kodenya (hanya item sebelum 29 Desember 2026), tahap pemeriksaannya **Kode LM**: CS mengetik **nomor seri** (huruf besar, 3–40
 karakter) dan **berat yang tertera** di LM, memilih **produk LM**, lalu **memotret kodenya** (kamera perangkat atau
 unggah). `POST /api/items/:id/kode-lm {serial, berat, image}` menyimpannya sebagai pengukuran untuk harga
 (`items.awal_acuan = {sumber: 'lm', serial, foto}`, berat `manual`; foto kode juga menjadi foto barang bila belum ada),
@@ -1176,11 +1182,11 @@ Semua rumus ada di `packages/shared/src/index.ts` dan dipakai bersama oleh serve
 | Berat bersih | `berat timbangan − berat non-emas` (batu, pengait; diisi CS), dibulatkan 3 desimal (timbangan 0,001 g) |
 | Kadar | rata-rata **Au %** dari titik uji fase itu, dibulatkan 2 desimal |
 | Karat | pita `n/24`: `floor(kadar × 24 / 100)`, mis. 18K = 75,00–79,16%; ≥ 99% = 24K |
-| Kelas harga | kadar ≥ 99,90% → **K24\***, 99,50–99,89% → **K24 (99,5%)**, di bawahnya pita karat dibulatkan **ke bawah** (`floor(kadar × 24 / 100)`, maks. K23; K18 mulai 75,00%). Di bawah K5 tidak ada harga |
+| Kelas harga | kadar ≥ 99,90% → **K24\***, 99,50–99,89% → **K24 (99,5%)**, di bawahnya pita karat dibulatkan **ke bawah** (`floor(kadar × 24 / 100)`, maks. K23; K18 mulai 75,00%). **Batas terima normal 6K**; **5K diterima hanya setelah perhiasan dibongkar dan diuji XRF 2** (pelayanan kepada pelanggan, `KARAT_MIN_TERIMA` / `KARAT_MIN_SETELAH_BONGKAR`): sebelum itu kelasnya tampil *K5 (diterima hanya setelah dibongkar & uji XRF 2)* tanpa harga, dan transaksi tidak bisa lanjut. Di bawah 5K tidak diterima |
 | Harga per gram | dari **daftar harga resmi** (tabel *Harga per Karat*, wilayah cabang) untuk kelas itu |
 | Logam mulia | item berjenis *Logam mulia* dengan kadar ≥ 99,5%: CS memilih produk (LM Antam Baru / Lama / Non Sertif), harga per gram dari tabel *Harga Kami Beli*. Tanpa pilihan produk belum ada harga. Kadar < 99,5% → dihargai seperti perhiasan |
 | Nilai item | `berat bersih × harga per gram`, dibulatkan ke rupiah |
-| **Kadar untuk harga** | dipilih CS per item per fase di kartu *Kadar untuk harga*: **rata-rata XRF** (bawaan), **satu titik XRF**, atau **satu hasil timbangan air**. Bila ada hasil timbangan air, item baru selesai (dan konsol pindah item) setelah kadar dipilih. Perhiasan: kartu ini sudah tampil begitu XRF 2 selesai; bila timbangan air dilewati pilihan itu berlaku, dan hasil timbangan air pertama meminta CS memilih lagi. Pilihan terkunci setelah pelanggan menyetujui fase itu; bila pengukuran pilihan dihapus, kembali ke rata-rata XRF. Tablet, surat (`kadar_dari`), nota, label checker, dan API CRM memakai kadar pilihan ini |
+| **Kadar untuk harga** | dipilih CS per item per fase di kartu *Kadar untuk harga*: **rata-rata XRF** (bawaan), **satu titik XRF**, atau **satu hasil timbangan air**. Bila ada hasil timbangan air, item baru selesai (dan konsol pindah item) setelah kadar dipilih. Perhiasan: kartu ini sudah tampil begitu XRF 2 selesai; sejak 28 Desember 2026 **rata-rata XRF 2 dipakai bawaan** (CS tidak wajib memilih, item selesai setelah timbangan air atau dilewati), dan CS tetap boleh memilih titik / timbangan air lain secara manual. Hasil timbangan air pertama mengembalikan pilihan ke rata-rata XRF 2. Pilihan terkunci setelah pelanggan menyetujui fase itu; bila pengukuran pilihan dihapus, kembali ke rata-rata XRF. Tablet, surat (`kadar_dari`), nota, label checker, dan API CRM memakai kadar pilihan ini |
 | Fase final | hasil **validasi** jika sudah ada berat dan XRF/timbangan air, selain itu hasil cek awal |
 
 **Sumber harga: `api-harga.rajaemasindonesia.co.id`** (sheet harga pusat). Server mengambilnya tiap

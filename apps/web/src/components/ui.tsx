@@ -31,6 +31,7 @@ import {
   xrfSebelumBongkar,
   xrfSetelahBongkar,
   kadarXrf1,
+  jenisAlur,
 } from '@rajaemas/shared';
 
 /** Branch as in the CS / tablet header ("Jakarta Pusat – Petojo"): without the "RAJA EMAS - " prefix. */
@@ -308,7 +309,7 @@ export function ItemTable({
                     <b>{it.nama}</b>
                     <small>{it.jenis}</small>
                   </td>
-                  <td data-label="Status">{status(p, phase, terkunci, it.jenis)}</td>
+                  <td data-label="Status">{status(p, phase, terkunci, jenisAlur(it) ?? undefined)}</td>
                   <td className="num" data-label="Berat">{gram(p.berat)}</td>
                   <td className="num" data-label="Non-emas">{renderNonEmas ? renderNonEmas(it) : gram(p.nonEmas)}</td>
                   <td className="num" data-label="Berat bersih">
@@ -340,7 +341,7 @@ export function ItemTable({
                   <td data-label="Barang" className="m-title">
                     <b>{it.nama}</b>
                   </td>
-                  <td data-label="Status">{pakaiAwal ? status(it.awal, 'awal', true, it.jenis) : status(p, phase, terkunci, it.jenis)}</td>
+                  <td data-label="Status">{pakaiAwal ? status(it.awal, 'awal', true, jenisAlur(it) ?? undefined) : status(p, phase, terkunci, jenisAlur(it) ?? undefined)}</td>
                   <td className="num" data-label="Berat bersih">
                     <span className="arrow">{gram(beratBersih(it.awal))} → </span>
                     <b>{gram(beratBersih(p))}</b>

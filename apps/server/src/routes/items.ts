@@ -1,7 +1,7 @@
 // Item transaksi, sub item, dan pengisian demo.
 import type { FastifyInstance } from 'fastify';
 import crypto from 'node:crypto';
-import { XRF_POINTS, barangDitolak, perluBongkar, type ItemPart, subNo } from '@rajaemas/shared';
+import { barangDitolak, jenisAlur, perluBongkar, type ItemPart, subNo, xrfMin } from '@rajaemas/shared';
 import { audit, one, q } from '../db.ts';
 import { type StaffSession } from '../auth.ts';
 import { publishTx } from '../realtime.ts';
@@ -168,7 +168,7 @@ export async function itemRoutes(app: FastifyInstance) {
       if (first) await q('UPDATE items SET produk_lm = $1 WHERE id = $2', [first, id]);
     }
     const have = await one('SELECT count(*)::int AS n FROM xrf_measurements WHERE item_id = $1 AND phase = $2 AND NOT excluded', [id, phase]);
-    const need = Math.max(0, XRF_POINTS[phase] - have.n);
+    const need = Math.max(0, xrfMin(phase, jenisAlur({ jenis: it.jenis, lmKondisi: it.lm_kondisi })) - have.n);
     const center = lm ? 99.95 : 75.4;
     const points: number[] = [];
     for (let i = 0; i < need; i++) {
@@ -184,7 +184,7 @@ export async function itemRoutes(app: FastifyInstance) {
     }
     if (points.length) await audit(it.tx_id, s.nama, 'xrf.upload', { itemId: id, phase, source: 'demo', points });
     // Demo jewellery: the customer agrees to take it apart, XRF 2 and the water scale are filled in too
-    if (perluBongkar(it.jenis, phase) && !it.awal_bongkar) {
+    if (perluBongkar(jenisAlur({ jenis: it.jenis, lmKondisi: it.lm_kondisi }), phase) && !it.awal_bongkar) {
       const au = Math.round(rnd(center - 0.2, center + 0.2) * 100) / 100;
       const kadar = Math.round(rnd(center - 0.3, center + 0.3) * 100) / 100;
       await q(

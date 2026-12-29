@@ -21,6 +21,7 @@ import {
   nilaiEmasTx,
   perluMeterai,
   type SurveiLayanan,
+  jenisAlur,
 } from '@rajaemas/shared';
 import { audit, one, pool, q, urutCounter } from '../db.ts';
 import { randomToken, issueStaffToken, notaSlug, type StaffSession } from '../auth.ts';
@@ -347,7 +348,7 @@ export async function tabletRoutes(app: FastifyInstance) {
     const { counter, tx } = await txForDisplay(token);
     const b = (req.body ?? {}) as { itemId?: string; setuju?: boolean };
     const it = tx.items.find((x) => x.id === b.itemId);
-    if (!it || !perluBongkar(it.jenis, 'awal')) throw bad('Barang tidak memerlukan persetujuan bongkar');
+    if (!it || !perluBongkar(jenisAlur(it), 'awal')) throw bad('Barang tidak memerlukan persetujuan bongkar');
     if (tx.step !== 'welcome' && tx.step !== 'cek') throw bad('Pemeriksaan awal sudah ditutup');
     if (it.awal.bongkar) throw bad('Persetujuan bongkar barang ini sudah dijawab');
     if (!siapTanyaBongkar(it.awal)) throw bad('Uji XRF pertama barang ini belum selesai');

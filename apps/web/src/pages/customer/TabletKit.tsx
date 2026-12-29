@@ -30,6 +30,10 @@ import {
   type TahapCek,
   type Transaction,
   kadarXrf1,
+  jenisAlur,
+  LM_JENIS,
+  tindakanLmRusak,
+  xrfMin,
 } from '@rajaemas/shared';
 import type { useCounterLive } from '../../api';
 import { CamPanel, rataXrf } from '../../components/ui';
@@ -194,7 +198,7 @@ const DARI_KONSOL: Record<TahapCek, Tahap | null> = { merek: 'foto', foto: 'foto
  */
 export function TahapanPemeriksaan(props: Parameters<typeof TahapanUji>[0]) {
   const { tx, item, phase } = props;
-  if (phase === 'awal' ? lmPakaiKode(tx.jenis, item) : kodeLmItem(item)) return <PeriksaKodeLm tx={tx} item={item} />;
+  if (phase === 'awal' ? lmPakaiKode(tx.jenis, item) || kodeLmItem(item) : kodeLmItem(item)) return <PeriksaKodeLm tx={tx} item={item} />;
   return <TahapanUji {...props} />;
 }
 
@@ -266,11 +270,11 @@ function TahapanUji({
   const p = item[phase];
   const proc = live.xrfProcessing;
   const airJalan = live.airRun?.itemId === item.id && live.airRun.phase === phase;
-  const wajib = wajibAir(item.jenis);
+  const wajib = wajibAir(jenisAlur(item));
   // jewellery, first check: XRF 1 → the customer agrees here to take it apart → XRF 2 → water scale
-  const bongkar = perluBongkar(item.jenis, phase);
+  const bongkar = perluBongkar(jenisAlur(item), phase);
   const xrfJalan = !!proc && proc.itemId === item.id;
-  const xrfSelesai = (bongkar ? xrfSebelumBongkar(p).length : p.xrf.length) >= XRF_POINTS[phase];
+  const xrfSelesai = (bongkar ? xrfSebelumBongkar(p).length : p.xrf.length) >= xrfMin(phase, jenisAlur(item));
   const airs = bongkar ? airSetelahBongkar(p) : (p.airs ?? []);
   // same order as before the redesign: the water scale always shows, after the XRF test
   const tahap: { key: Tahap; label: string; selesai: boolean; jalan: boolean; opsional?: boolean }[] = [
@@ -279,7 +283,7 @@ function TahapanUji({
     { key: 'xrf', label: bongkar ? 'Uji XRF 1' : 'Uji kadar XRF', selesai: xrfSelesai && !(xrfJalan && !bongkarSetuju(p)), jalan: xrfJalan && !bongkarSetuju(p) },
     ...(bongkar
       ? [
-          { key: 'bongkar' as const, label: 'Persetujuan bongkar', selesai: bongkarSetuju(p), jalan: false },
+          { key: 'bongkar' as const, label: item.jenis === LM_JENIS ? (item.lmMerek === 'tidak_dikenal' ? 'Persetujuan lepas kemasan & belah' : 'Persetujuan lepas kemasan') : 'Persetujuan bongkar', selesai: bongkarSetuju(p), jalan: false },
           { key: 'xrf2' as const, label: 'Uji XRF 2', selesai: xrfSetelahBongkar(p).length >= XRF_SETELAH_BONGKAR && !xrfJalan, jalan: xrfJalan && bongkarSetuju(p) },
         ]
       : []),
@@ -370,8 +374,13 @@ function TanyaBongkar({ tx, item, siap, onJawab }: { tx: Transaction; item: Item
   const b = p.bongkar;
   // other items stay in the transaction: refusing gives back only this one
   const lain = tx.items.length - 1;
-  if (b?.status === 'setuju') return <div className="tb-bongkar"><p><b>✓ Anda menyetujui perhiasan ini dibongkar.</b> Petugas melanjutkan uji XRF tahap 2 dan timbangan air.</p></div>;
-  if (!siap) return <div className="tb-bongkar"><p>Setelah uji XRF tahap 1 selesai, kami tampilkan penawaran harga sementara dan meminta persetujuan Anda untuk membongkar perhiasan ini.</p></div>;
+  // a damaged logam mulia follows the jewellery flow too
+  // a damaged logam mulia is taken out of its packaging (an unknown brand is split open too) instead of taken apart
+  const lm = item.jenis === LM_JENIS;
+  const barang = lm ? 'logam mulia' : 'perhiasan';
+  const aksi = lm ? tindakanLmRusak(item.lmMerek) : 'dibongkar';
+  if (b?.status === 'setuju') return <div className="tb-bongkar"><p><b>✓ Anda menyetujui {barang} ini {aksi}.</b> Petugas melanjutkan uji XRF tahap 2 dan timbangan air.</p></div>;
+  if (!siap) return <div className="tb-bongkar"><p>Setelah uji XRF tahap 1 selesai, kami tampilkan penawaran harga sementara dan meminta persetujuan Anda agar {barang} ini {aksi}.</p></div>;
   // XRF stage 1: a provisional offer from the photo, the weight and the kadar CS settled on (never each point's reading)
   const k = kadarAcuan(p);
   const kr = karatAcuan(p);
@@ -407,15 +416,15 @@ function TanyaBongkar({ tx, item, siap, onJawab }: { tx: Transaction; item: Item
         </dl>
       </div>
       <p>
-        Jika Anda setuju, perhiasan akan <b>dibongkar</b> untuk uji XRF tahap 2 lalu ditimbang dengan timbangan air agar kadarnya terukur akurat.
-        Setelah dibongkar, <b>kadar mungkin akan turun dan harga akan menyesuaikan</b> hasil uji tahap 2.
+        Jika Anda setuju, {barang} akan <b>{aksi}</b>{lm ? ' dan difoto oleh petugas,' : ''} untuk uji XRF tahap 2 lalu ditimbang dengan timbangan air agar kadarnya terukur akurat.
+        Setelah {aksi}, <b>kadar mungkin akan turun dan harga akan menyesuaikan</b> hasil uji tahap 2.
       </p>
       {tanyaTolak ? (
         <>
           <p className="tb-bongkar-peringatan">
             {lain
-              ? `Tanpa dibongkar, barang ${item.no} tidak dapat diperiksa lebih lanjut dan dikembalikan kepada Anda. Pemeriksaan ${lain} barang lainnya tetap dilanjutkan. Yakin tidak bersedia?`
-              : 'Tanpa dibongkar, pemeriksaan tidak dapat dilanjutkan dan transaksi ini dibatalkan (tidak jadi). Yakin tidak bersedia?'}
+              ? `Tanpa ${aksi}, barang ${item.no} tidak dapat diperiksa lebih lanjut dan dikembalikan kepada Anda. Pemeriksaan ${lain} barang lainnya tetap dilanjutkan. Yakin tidak bersedia?`
+              : `Tanpa ${aksi}, pemeriksaan tidak dapat dilanjutkan dan transaksi ini dibatalkan (tidak jadi). Yakin tidak bersedia?`}
           </p>
           <div className="tb-bongkar-tombol">
             <button type="button" className="btn ghost" onClick={() => setTanyaTolak(false)}>Kembali</button>
