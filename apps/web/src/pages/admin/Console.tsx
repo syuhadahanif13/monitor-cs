@@ -9,7 +9,9 @@ import {
   GOOGLE_REVIEW_LABEL,
   JENIS_OPTIONS,
   JENIS_TX_LABEL,
-  JENIS_TX_PILIHAN,
+  TX_PILIHAN,
+  labelJenisTx,
+  barangDitolak,
   STATUS_LABEL,
   DOC_SHORT,
   hasNota,
@@ -833,7 +835,10 @@ function NewTx({
   // The type the customer chose for the ticket at the kiosk, if the queue machine sent it.
   const tiket = live.antrianCall?.status === 'dipanggil' ? live.antrianCall : null;
   const [jenis, setJenis] = useState<TxJenis>(tiket?.jenis ?? 'jual');
+  // Jual only: Buyback LM (logam mulia) or Jual Perhiasan
+  const [buybackLm, setBuybackLm] = useState(false);
   useEffect(() => {
+    setBuybackLm(false); // the next ticket is another customer
     if (tiket?.jenis) setJenis(tiket.jenis);
   }, [tiket?.id, tiket?.jenis]);
   const [ktp, setKtp] = useState<{ ref: string; preview: string } | null>(null);
@@ -1203,6 +1208,7 @@ function NewTx({
                     idvRef: pakaiNik ? (idvValid?.ref ?? undefined) : undefined,
                     idvOverride: pakaiNik && !idvValid && idvError?.providerDown ? override : undefined,
                     jenis,
+                    buybackLm: jenis === 'jual' ? buybackLm : null,
                   },
                 }),
               'Transaksi dibuat — tablet pelanggan menampilkan sapaan',
@@ -1223,12 +1229,29 @@ function NewTx({
             )}
           </label>
           <div className="cs-pil" role="group" aria-label="Jenis transaksi">
-            {JENIS_TX_PILIHAN.map((j) => (
-              <button type="button" key={j} className={jenis === j ? 'on' : ''} aria-pressed={jenis === j} onClick={() => setJenis(j)}>
-                {JENIS_TX_LABEL[j]}
-              </button>
-            ))}
+            {TX_PILIHAN.map((p) => {
+              const on = jenis === p.jenis && (p.buybackLm == null || p.buybackLm === buybackLm);
+              return (
+                <button
+                  type="button"
+                  key={p.key}
+                  className={on ? 'on' : ''}
+                  aria-pressed={on}
+                  onClick={() => {
+                    setJenis(p.jenis);
+                    setBuybackLm(p.buybackLm === true);
+                  }}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
           </div>
+          {jenis === 'jual' && buybackLm && (
+            <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
+              Khusus logam mulia: LM Raja Emas, ANTAM, atau brand lain. Merek dan kondisi menentukan cara cek dan harganya.
+            </div>
+          )}
           {jenis === 'cek' && (
             <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
               Berat dan kadar emas diperiksa seperti Jual, tanpa harga. Hasilnya dikirim ke WhatsApp pelanggan.
@@ -1492,7 +1515,7 @@ function ActiveTx({
       <div className="cs-pelanggan">
         <span className="cs-pelanggan-chip">
           <i aria-hidden>{inisial}</i>
-          <b>{tx.customer.nama}</b> · {JENIS_SINGKAT[tx.jenis]}
+          <b>{tx.customer.nama}</b> · {tx.jenis === 'jual' && tx.buybackLm != null ? labelJenisTx(tx.jenis, tx.buybackLm) : JENIS_SINGKAT[tx.jenis]}
         </span>
         <span className="cs-pelanggan-detail">
           {tx.no} · {identitas(tx.customer).label} {identitas(tx.customer).nomor}
@@ -1795,7 +1818,7 @@ function ActiveTx({
               Rincian pemeriksaan
               {tx.step === 'validasi' && <small>validasi</small>}
             </header>
-            {awal && <AddItem txId={tx.id} run={run} />}
+            {awal && <AddItem key={`${tx.id}-${tx.buybackLm}`} txId={tx.id} buybackLm={tx.buybackLm ?? null} run={run} />}
             <ItemTable
               tx={tx}
               phase={phase}
@@ -2420,8 +2443,8 @@ function SubBaru({ item, run, onClose, cek }: { item: Item; run: (fn: () => Prom
   );
 }
 
-function AddItem({ txId, run }: { txId: string; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
-  const [jenis, setJenis] = useState(JENIS_OPTIONS[0]);
+function AddItem({ txId, buybackLm, run }: { txId: string; buybackLm: boolean | null; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
+  const [jenis, setJenis] = useState(buybackLm ? LM_JENIS : JENIS_OPTIONS[0]);
   const [nama, setNama] = useState('');
   return (
     <form
@@ -2439,14 +2462,14 @@ function AddItem({ txId, run }: { txId: string; run: (fn: () => Promise<unknown>
           Jenis barang<b className="wajib">*</b>
         </span>
         <select className="in" value={jenis} onChange={(e) => setJenis(e.target.value)}>
-          {JENIS_OPTIONS.map((j) => (
+          {JENIS_OPTIONS.filter((j) => !barangDitolak(buybackLm, j)).map((j) => (
             <option key={j}>{j}</option>
           ))}
         </select>
       </label>
       <label className="cs-tambah-nama">
         <span>Nama barang</span>
-        <input className="in" placeholder="Contoh: cincin, kalung, batangan" value={nama} onChange={(e) => setNama(e.target.value)} />
+        <input className="in" placeholder={buybackLm ? 'Contoh: LM Raja Emas 5 g, ANTAM 10 g' : buybackLm === false ? 'Contoh: cincin, kalung, gelang' : 'Contoh: cincin, kalung, batangan'} value={nama} onChange={(e) => setNama(e.target.value)} />
       </label>
       <button className="btn cs-tambah-btn">
         <span className="ms" aria-hidden>
@@ -3291,20 +3314,28 @@ function ReviewRequest({ tx, run, waGateway }: { tx: Transaction; run: (fn: () =
 
 /** Jenis transaksi, signed documents, and the Google review request for the open transaction. */
 function TxExtras({ tx, run }: { tx: Transaction; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
+  // a jual from before the split and tukar are not among the choices: shown as they are
+  const pilihan = TX_PILIHAN.find((p) => p.jenis === tx.jenis && p.buybackLm === (tx.buybackLm ?? null));
+  const sekarang = pilihan?.key ?? tx.jenis;
   return (
     <div className="row" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 8, fontSize: 13 }}>
       <select
         className="pill-select"
-        value={tx.jenis}
-        onChange={(e) => run(() => api(`/api/tx/${tx.id}/jenis`, { body: { jenis: e.target.value } }), 'Jenis transaksi diubah')}
+        value={sekarang}
+        onChange={(e) => {
+          const p = TX_PILIHAN.find((x) => x.key === e.target.value);
+          if (p) run(() => api(`/api/tx/${tx.id}/jenis`, { body: { jenis: p.jenis, buybackLm: p.buybackLm } }), 'Jenis transaksi diubah');
+        }}
         aria-label="Jenis transaksi"
       >
-        {(JENIS_TX_PILIHAN.includes(tx.jenis) ? JENIS_TX_PILIHAN : [...JENIS_TX_PILIHAN, tx.jenis]).map((j) => (
-          <option key={j} value={j} disabled={
+        {!pilihan && <option value={sekarang}>{labelJenisTx(tx.jenis, tx.buybackLm)}</option>}
+        {TX_PILIHAN.map(({ key, jenis: j, buybackLm, label }) => (
+          <option key={key} value={key} disabled={
+              tx.items.some((it) => barangDitolak(buybackLm, it.jenis)) ||
               ((j === 'beli') !== (tx.jenis === 'beli') && (tx.step !== 'welcome' || tx.items.length + tx.beli.length > 0)) ||
               ((j === 'cek') !== (tx.jenis === 'cek') && tx.step !== 'welcome' && tx.step !== 'cek')
             }>
-            {JENIS_TX_LABEL[j]}
+            {label}
           </option>
         ))}
       </select>

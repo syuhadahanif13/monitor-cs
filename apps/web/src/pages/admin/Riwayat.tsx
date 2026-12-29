@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import AdminLinks from './AdminLinks';
-import { GOOGLE_REVIEW_LABEL, JENIS_TX_LABEL, STATUS_LABEL, STATUS_MANUAL, hasNota, persen, rupiah, stepLabel, teksPembatalan, type GoogleReview, type TxJenis, type TxStatus } from '@rajaemas/shared';
+import { GOOGLE_REVIEW_LABEL, JENIS_TX_LABEL, TX_PILIHAN, STATUS_LABEL, STATUS_MANUAL, hasNota, labelJenisTx, persen, rupiah, stepLabel, teksPembatalan, type GoogleReview, type TxJenis, type TxStatus } from '@rajaemas/shared';
 import { api, getToken, tautanFile } from '../../api';
 import BranchSwitch from '../../components/BranchSwitch';
 import { FotoBesar, TopBar } from '../../components/ui';
@@ -26,6 +26,7 @@ interface Row {
   /** All documents of the transaction in one page (/berkas/…); null while it has no nota or result yet. */
   berkasUrl: string | null;
   jenis: TxJenis;
+  buyback_lm: boolean | null;
   batal_kode: string | null;
   batal_alasan: string | null;
   batal_catatan: string | null;
@@ -97,7 +98,7 @@ function UbahStatusDialog({ r, onClose, onDone }: { r: Row; onClose: () => void;
           <div>
             <h2>Ubah status</h2>
             <p>
-              {r.no} · {JENIS_TX_LABEL[r.jenis] ?? r.jenis} · {r.nama}
+              {r.no} · {labelJenisTx(r.jenis, r.buyback_lm)} · {r.nama}
             </p>
           </div>
           <button type="button" className="cs-tutup" aria-label="Tutup" disabled={busy} onClick={onClose}>
@@ -167,7 +168,7 @@ function RingkasanDialog({ r, onClose }: { r: Row; onClose: () => void }) {
           <div>
             <h2>Ringkasan</h2>
             <p>
-              {r.no} · {JENIS_TX_LABEL[r.jenis] ?? r.jenis} · {r.nama}
+              {r.no} · {labelJenisTx(r.jenis, r.buyback_lm)} · {r.nama}
             </p>
           </div>
           <button type="button" className="cs-tutup" aria-label="Tutup" onClick={onClose}>
@@ -516,7 +517,7 @@ export default function Riwayat() {
                     </td>
                     <td data-label="No. transaksi">
                       <span className="rw-no">{r.no}</span>
-                      <div className="rw-kecil">{JENIS_TX_LABEL[r.jenis] ?? r.jenis}</div>
+                      <div className="rw-kecil">{labelJenisTx(r.jenis, r.buyback_lm)}</div>
                     </td>
                     {lintas && <td data-label="Cabang">{r.branch.replace(/^RAJA EMAS\s*-\s*/i, '')}</td>}
                     <td data-label="Pelanggan" className="m-title">
@@ -732,9 +733,10 @@ function PanelFilter({
             <span>Jenis</span>
             <select className="in" value={f.jenis} onChange={ubah('jenis')}>
               <option value="">Semua jenis</option>
-              {Object.entries(JENIS_TX_LABEL).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
+              <option value="jual">Semua jual</option>
+              {[...TX_PILIHAN, { key: 'tukar', label: JENIS_TX_LABEL.tukar }].map(({ key, label }) => (
+                <option key={key} value={key}>
+                  {label}
                 </option>
               ))}
             </select>

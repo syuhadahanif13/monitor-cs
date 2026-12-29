@@ -1921,6 +1921,7 @@ Migrasi sesudah baseline:
 | `0039_lm_merek.sql` | `items.lm_merek`, `lm_kondisi`, `lm_serial` (logam mulia di Jual: merek, kondisi, nomor seri LM Raja Emas) |
 | `0040_tahap_tablet.sql` | `transactions.tahap_tablet` (tahap cek yang dibuka CS: item, fase, tahap; diikuti tablet pelanggan) |
 | `0041_pengaturan.sql` | Tabel `pengaturan` (sakelar yang diubah admin pusat di aplikasi: `emeterai_aktif`) |
+| `0042_buyback_lm.sql` | `transactions.buyback_lm` (pembeda Jual: `true` = Buyback LM, hanya item logam mulia; `false` = Jual Perhiasan, tanpa logam mulia; kosong = jenis lain dan transaksi jual lama). `jenis` keduanya tetap `jual` |
 
 Status transaksi jual: `aktif` → `menunggu_validasi` (Head Store) → `menunggu_pembayaran` → `lunas`, atau `batal`.
 Revisi mengembalikan `menunggu_pembayaran` ke `menunggu_validasi` selama belum dibayar.

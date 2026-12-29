@@ -197,6 +197,7 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     receivedAt: t.received_at?.toISOString() ?? null,
     waSentAt: t.wa_sent_at?.toISOString() ?? null,
     jenis: t.jenis ?? 'jual',
+    buybackLm: t.buyback_lm ?? null,
     demo: !!t.demo,
     googleReview: {
       status: t.google_review ?? 'belum',

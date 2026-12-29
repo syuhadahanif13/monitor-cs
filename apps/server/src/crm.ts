@@ -13,6 +13,7 @@ import {
   DOC_TITLE,
   GOOGLE_REVIEW_LABEL,
   JENIS_TX_LABEL,
+  labelJenisTx,
   STATUS_LABEL,
   stepLabel,
   beratBersih,
@@ -294,7 +295,7 @@ function visitOut(tx: Transaction, row: VisitRow, meta: Meta) {
     // nip = employee number (REI employee data): CS accounts follow it since 2026-12-10, new CS have no crm_cs_id.
     staff: { id: tx.staff.id, crm_cs_id: row.crm_cs_id, nip: row.nip ?? null, name: tx.staff.nama },
     transaction_type: tx.jenis,
-    transaction_type_label: JENIS_TX_LABEL[tx.jenis] ?? tx.jenis,
+    transaction_type_label: labelJenisTx(tx.jenis, tx.buybackLm),
     status: tx.status,
     status_label: STATUS_LABEL[tx.status],
     step: tx.step,
