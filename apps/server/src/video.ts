@@ -338,8 +338,12 @@ export function iceServers(now = Date.now()): { urls: string; username?: string;
 
 /**
  * UDP ports of this process. Cluster workers of a pod share its address, and Node hands a UDP port bound by two workers
- * to both of them, so each worker gets its own part of the range.
+ * to both of them, so each worker gets its own part of the range. Never leave werift to bind an ephemeral UDP port
+ * (port 0) inside a cluster worker: Node's cluster shared-handle path asserts (ERR_INTERNAL_ASSERTION in
+ * node:internal/cluster/child) and the worker dies on every stream start, dropping the realtime sockets it holds
+ * (photo updates to the client view included). WEBRTC_UDP_PORTS unset therefore still gets this default range.
  */
+export const RENTANG_PORT_BAWAAN: [number, number] = [40000, 40399];
 export function rentangPort(rentang: [number, number] | null, slot: number, jumlah: number): [number, number] | undefined {
   if (!rentang) return undefined;
   const per = Math.floor((rentang[1] - rentang[0] + 1) / Math.max(1, jumlah));
@@ -415,7 +419,7 @@ async function tambahPenonton(proses: string, layar: string, counterId: string, 
       iceUseDefaultStunServer: false,
       iceUseIpv6: false,
       iceUseTcp: false,
-      icePortRange: rentangPort(env.webrtcPorts, Number(process.env.WORKER_SLOT) || 0, env.clusterWorkers),
+      icePortRange: rentangPort(env.webrtcPorts ?? RENTANG_PORT_BAWAAN, Number(process.env.WORKER_SLOT) || 0, env.clusterWorkers),
       iceAdditionalHostAddresses: env.webrtcPublicIps.length ? env.webrtcPublicIps : undefined,
     });
     const track = new MediaStreamTrack({ kind: 'video' });

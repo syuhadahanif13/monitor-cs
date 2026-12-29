@@ -90,7 +90,7 @@ export const env = {
   frameWebp: (['pilot', 'on'].includes((process.env.FRAME_WEBP || '').trim()) ? (process.env.FRAME_WEBP || '').trim() : 'off') as 'off' | 'pilot' | 'on',
   frameWebpPilot: daftar(process.env.FRAME_WEBP_PILOT).map((s) => s.toLowerCase()),
   frameWebpQuality: angka(process.env.FRAME_WEBP_QUALITY, 60, 20, 95),
-  /** UDP ports for WebRTC, "40000-40399"; must be open to the browsers. Empty = any free port. */
+  /** UDP ports for WebRTC, "40000-40399"; must be open to the browsers. Empty = default 40000-40399 (video.ts: an ephemeral UDP bind crashes cluster workers). */
   webrtcPorts: rentang(process.env.WEBRTC_UDP_PORTS),
   /** Address(es) the browsers reach this pod at, when it is not the pod's own address (NAT, host port). */
   webrtcPublicIps: daftar(process.env.WEBRTC_PUBLIC_IP),

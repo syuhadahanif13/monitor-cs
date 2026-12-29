@@ -43,10 +43,14 @@ test('RTP: NAL kecil utuh, NAL besar dipecah FU-A, keyframe selalu membawa SPS/P
 });
 
 test('port UDP dibagi per worker; login TURN berjangka', async () => {
-  const { rentangPort } = await import('./video.ts');
+  const { rentangPort, RENTANG_PORT_BAWAAN } = await import('./video.ts');
   assert.deepEqual(rentangPort([40000, 40099], 0, 2), [40000, 40049]);
   assert.deepEqual(rentangPort([40000, 40099], 1, 2), [40050, 40099]);
   assert.equal(rentangPort(null, 0, 2), undefined);
+  // WEBRTC_UDP_PORTS unset must never mean an ephemeral UDP bind: that crashes cluster workers
+  // (ERR_INTERNAL_ASSERTION, node:internal/cluster/child) on every H.264 stream start.
+  assert.deepEqual(rentangPort(RENTANG_PORT_BAWAAN, 0, 2), [40000, 40199]);
+  assert.deepEqual(rentangPort(RENTANG_PORT_BAWAAN, 1, 2), [40200, 40399]);
 });
 
 test('edge H.264 → WebRTC, start/stop mengikuti penonton, snapshot JPEG tetap, fallback', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE_URL belum diatur' }, async (t) => {
