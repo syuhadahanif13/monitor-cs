@@ -15,6 +15,7 @@ const ITEMS = [
   { to: '/headstore/counter', label: 'Penugasan', icon: 'assignment_ind', roles: ['headstore', ...ADMIN] },
   { to: '/finance', label: 'Finance', icon: 'payments', roles: ['finance', 'superadmin'], end: true },
   { to: '/finance/masuk', label: 'Uang masuk', icon: 'price_check', roles: ['superadmin'] },
+  { to: '/finance/harga', label: 'Konfirmasi harga', icon: 'price_change', roles: ['superadmin'] },
   { to: '/finance/rekonsiliasi', label: 'Rekonsiliasi', icon: 'account_balance', roles: ['superadmin'] },
   { to: '/checker', label: 'Checker', icon: 'fact_check', roles: ['checker', 'headstore', ...ADMIN] },
   { to: '/edge', label: 'Edge', icon: 'router', roles: ['headstore', ...ADMIN] },
@@ -71,6 +72,7 @@ const NAV_BAWAH: Record<string, NavBawah[]> = {
   finance: [
     { to: '/finance', label: 'Pembayaran', ms: 'payments', end: true },
     { to: '/finance/masuk', label: 'Uang masuk', ms: 'price_check' },
+    { to: '/finance/harga', label: 'Harga', ms: 'price_change' },
     { to: '/po', label: 'PO', ms: 'inventory_2' },
     { to: '/admin/riwayat', label: 'Riwayat', icon: 'nav-riwayat' },
     { to: '/admin/profil', label: 'Profil', icon: 'nav-profil' },

@@ -72,6 +72,7 @@ import {
   potonganTx,
   tahapXrf,
   type TahapCek,
+  perluSuratKuasa,
 } from '@rajaemas/shared';
 import { api, fmtTime, getToken, setToken, tautanFile, useCounterLive, type AntrianCall, type UnassignedXrf } from '../../api';
 import { ELEMENT_NAMES } from '../../components/customer';
@@ -1387,6 +1388,106 @@ const fileToDataUrl = (f: File) =>
   });
 
 /** Opens the private KTP photo: the server checks access and gives a short-lived link. */
+/**
+ * Branch price changed while this jual runs (before the BAST signature): CS asks Finance whether the transaction keeps
+ * its starting price or follows the latest one. Finance has KONFIRMASI_HARGA_MENIT minutes, then the latest price applies.
+ */
+function KonfirmasiHargaCs({ tx, run }: { tx: Transaction; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
+  const [cek, setCek] = useState<{ berubah: boolean; lama?: { hargaMurni: number }; baru?: { hargaMurni: number } } | null>(null);
+  const [, setDetik] = useState(0);
+  const k = tx.konfirmasiHarga;
+  const aktif = tx.jenis === 'jual' && tx.status === 'aktif' && !tx.signatureUrl;
+  useEffect(() => {
+    if (!aktif || k?.status === 'menunggu') return;
+    const muat = () => api<typeof cek>(`/api/tx/${tx.id}/harga-terbaru`).then(setCek, () => {});
+    void muat();
+    const t = window.setInterval(muat, 60_000);
+    return () => window.clearInterval(t);
+  }, [tx.id, aktif, k?.status, tx.hargaMurni]);
+  useEffect(() => {
+    if (k?.status !== 'menunggu') return;
+    const t = window.setInterval(() => setDetik((d) => d + 1), 1000);
+    return () => window.clearInterval(t);
+  }, [k?.status]);
+  if (!aktif && !k) return null;
+  const gram = (n?: number) => (n ? `${rupiah(n)}/g` : '–');
+  if (k?.status === 'menunggu') {
+    const sisa = Math.max(0, Math.ceil((Date.parse(k.batasAt) - Date.now()) / 1000));
+    return (
+      <span className="pill bad" title={`Diminta ${k.dimintaOleh}`}>
+        Harga berubah {gram(k.lama.hargaMurni)} → {gram(k.baru.hargaMurni)} · menunggu Finance {Math.floor(sisa / 60)}:{String(sisa % 60).padStart(2, '0')} (lewat batas = harga terbaru)
+      </span>
+    );
+  }
+  return (
+    <>
+      {k && (
+        <span className="pill ok" title={k.diputusOleh ? `Diputuskan ${k.diputusOleh}` : 'Batas 30 menit terlewati'}>
+          Harga: {k.status === 'awal' ? 'harga awal' : 'harga terbaru'} {k.otomatis ? '(otomatis, lewat 30 menit)' : `(Finance${k.diputusOleh ? ` · ${k.diputusOleh}` : ''})`}
+        </span>
+      )}
+      {aktif && cek?.berubah && (
+        <>
+          <span className="pill bad">
+            Harga cabang berubah: {gram(cek.lama?.hargaMurni)} → {gram(cek.baru?.hargaMurni)}
+          </span>
+          <button type="button" className="btn sm" onClick={() => run(() => api(`/api/tx/${tx.id}/konfirmasi-harga`, { body: {} }), 'Konfirmasi harga dikirim ke Finance')}>
+            Minta konfirmasi Finance
+          </button>
+        </>
+      )}
+    </>
+  );
+}
+
+/** Gold that is not the customer's own: CS uploads the owner's power of attorney (photo or PDF) before the customer signs. */
+function SuratKuasa({ tx, run }: { tx: Transaction; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  if (!perluSuratKuasa(tx) && !tx.suratKuasa) return null;
+  const bisaGanti = tx.status === 'aktif' && !tx.approvedAt;
+  const buka = async () => {
+    const w = window.open('', '_blank');
+    try {
+      const url = await tautanFile(`/api/tx/${tx.id}/surat-kuasa`);
+      if (w) w.location.href = url;
+      else window.location.href = url;
+    } catch {
+      w?.close();
+      alert('Surat kuasa tidak bisa dibuka');
+    }
+  };
+  return (
+    <>
+      {tx.suratKuasa ? (
+        <a href="#" className="pill ok" onClick={(e) => (e.preventDefault(), void buka())}>
+          ✓ Surat kuasa ↗
+        </a>
+      ) : (
+        <span className="pill bad">Surat kuasa wajib: emas bukan milik sendiri</span>
+      )}
+      {bisaGanti && (
+        <button type="button" className="btn ghost sm" onClick={() => ref.current?.click()}>
+          {tx.suratKuasa ? 'Ganti surat kuasa' : 'Unggah surat kuasa'}
+        </button>
+      )}
+      <input
+        ref={ref}
+        type="file"
+        accept="image/jpeg,image/png,application/pdf"
+        hidden
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (!f) return;
+          const data = await fileToDataUrl(f);
+          const file = f.type === 'application/pdf' ? data : await kecilkanGambar(data);
+          run(() => api(`/api/tx/${tx.id}/surat-kuasa`, { body: { file } }), 'Surat kuasa diunggah');
+        }}
+      />
+    </>
+  );
+}
+
 async function openKtp(txId: string) {
   const w = window.open('', '_blank');
   try {
@@ -1516,6 +1617,7 @@ function ActiveTx({
             <>
               {' '}
               · tahu dari <b>{tx.survey.sumber ?? '–'}</b> · {tx.survey.kepemilikan ?? '–'} · bawa {tx.survey.jumlah ?? '–'} item
+              {tx.survey.suratPembelian && <> · surat pembelian: <b>{tx.survey.suratPembelian}</b></>}
             </>
           )}
         </span>
@@ -3314,6 +3416,8 @@ function TxExtras({ tx, run }: { tx: Transaction; run: (fn: () => Promise<unknow
         </a>
       ))}
       <MeteraiInfo tx={tx} run={run} pilih />
+      <SuratKuasa tx={tx} run={run} />
+      <KonfirmasiHargaCs tx={tx} run={run} />
     </div>
   );
 }

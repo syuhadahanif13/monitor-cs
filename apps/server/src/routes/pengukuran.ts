@@ -6,7 +6,6 @@ import {
   airDilewati,
   airDiwajibkan,
   airTahap,
-  bolehLewatiAir,
   type AirLewat,
   type AcuanPilihan,
   densitasDariBerat,
@@ -162,8 +161,8 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     return { ok: true, air };
   });
 
-  // Skip the water-scale test of an item (e.g. the device is broken), with a reason: the item is done on its XRF
-  // result. `batal: true` undoes the skip, possible while the phase is still being measured.
+  // Skipping the water-scale test was removed: it is required. `batal: true` still undoes a skip recorded before,
+  // while the phase is being measured.
   app.post('/api/items/:id/air-lewat', async (req) => {
     const s = staffOf(req);
     const { id } = req.params as { id: string };
@@ -179,22 +178,8 @@ export async function pengukuranRoutes(app: FastifyInstance) {
       await publishTx(it.counter_id);
       return { ok: true };
     }
-    const alasan = typeof b.alasan === 'string' ? b.alasan.trim().slice(0, 120) : '';
-    if (!alasan) throw bad('Isi alasan melewati timbangan air');
-    const tx = (await loadTx(it.tx_id))!;
-    const item = tx.items.find((x) => x.id === id)!;
-    const p = item[phase];
-    if (airDilewati(p)) throw bad('Timbangan air item ini sudah dilewati');
-    if (!airDiwajibkan(item.jenis, phase)) throw bad('Timbangan air item ini tidak wajib — cukup lanjutkan tanpa timbangan air');
-    if (airTahap(p, phase, item.jenis).length) throw bad('Sudah ada hasil timbangan air — hapus dulu bila ingin melewatinya');
-    if (!bolehLewatiAir(p, phase, item.jenis))
-      throw bad(perluBongkar(item.jenis, phase) && p.bongkar?.status !== 'setuju' ? 'Timbangan air perhiasan baru bisa dilewati setelah pelanggan menyetujui bongkar' : 'Uji XRF dulu: kadar memakai hasil XRF bila timbangan air dilewati');
-    const lewat: AirLewat = { at: new Date().toISOString(), oleh: s.nama, alasan };
-    await q(`UPDATE items SET ${col}_air_lewat = $1 WHERE id = $2`, [JSON.stringify(lewat), id]);
-    await audit(it.tx_id, s.nama, 'item.air_lewat', { itemId: id, phase, alasan });
-    endAirRun(it.counter_id, id);
-    await publishTx(it.counter_id);
-    return { ok: true, lewat };
+    // The water scale is required and is never skipped any more (2026-12-29): only an older skip can be undone.
+    throw bad('Timbangan air wajib dan tidak bisa dilewati');
   });
 
   // CS opens a check stage on the console: the customer tablet shows that stage, and stays on it when its measurement

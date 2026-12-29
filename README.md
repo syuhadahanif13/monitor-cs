@@ -19,12 +19,20 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 
 | Fitur | Ringkas | Bagian |
 |---|---|---|
+| Jual di bawah Rp10 juta tunai | Jual dengan total di bawah Rp10.000.000 (`BATAS_TUNAI`, `jualHanyaTunai`) hanya dibayar tunai: tablet tidak menampilkan pilihan transfer saat TTD BAST, server menolak `metode: transfer` | [5.6](#56-persetujuan-validasi-bast) |
+| Di bawah Rp5 juta tanpa catatan materai | Nota tidak menampilkan baris materai bila tidak ada potongan; Head Store tidak melihat label e-meterai; antrean e-meterai untuk transaksi di bawah Rp5.000.000 dibuang, tidak dikirim | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
+| Timbangan air wajib | Tombol *Skip* dihapus; `POST /api/items/:id/air-lewat` hanya menerima `{phase, batal: true}` untuk membatalkan skip lama, selain itu ditolak "Timbangan air wajib dan tidak bisa dilewati" | [5.4b](#54b-timbangan-air-alfa-mirage--matsuhaku-tws-153) |
+| Karat dan Penanggung Jawab | Kolom *Kelas* di tampilan pelanggan menjadi **Karat**; kotak tanda tangan nota *Diperiksa Oleh* menjadi **Penanggung Jawab** tanpa baris peran | [7](#7-aturan-bisnis-berat-kadar-karat-harga) |
+| Semua unsur hasil uji | Laporan hasil pelanggan (`/laporan/:slug`) dan tablet menampilkan semua unsur XRF tiap barang (`komposisi`, `NAMA_UNSUR`), bukan hanya Au/Ag/Cu; laporan juga memuat tabel *Semua barang yang diperiksa* | [5.5](#55-uji-kadar-xrf-pedx--pdf--server) |
+| Hasil pemeriksaan ke WhatsApp | Jual: begitu pemeriksaan pertama selesai (lewat tahap *cek*), atau transaksi dibatalkan karena emas tidak memenuhi, pelanggan otomatis menerima kandungan emas tiap barang dan tautan laporan (`hasil_periksa`, sekali per transaksi) | [5.11](#511-template-whatsapp) |
+| Surat pembelian dan surat kuasa | Tablet menanyakan *Apakah ada surat pembelian emas ini?* (Ada / Tidak ada), tercatat di transaksi dan surat kepemilikan. Emas **bukan milik sendiri** (Jual/Tukar): CS wajib mengunggah **surat kuasa** pemilik (foto/PDF, privat) sebelum pindah ke Persetujuan dan sebelum pelanggan menandatangani. Migrasi `0042_surat_kuasa.sql` | [5.6](#56-persetujuan-validasi-bast) |
+| Konfirmasi harga oleh Finance | Harga cabang berubah saat Jual berjalan (belum TTD BAST): konsol CS menampilkannya, CS menekan *Minta konfirmasi Finance*, Finance memilih **harga awal** atau **harga terbaru** di menu **Harga** (`/finance/harga`). Tidak dijawab dalam 30 menit → harga terbaru otomatis. Selama menunggu pelanggan tidak bisa TTD. Migrasi `0043_konfirmasi_harga.sql` | [7](#7-aturan-bisnis-berat-kadar-karat-harga) |
 | PO (pre-order) beli LM | LM yang belum ada di store dipesan dan **dibayar lunas** sekarang (harga dikunci, tanpa DP, tidak bisa dibatalkan setelah dibayar). Tunai cukup divalidasi Head Store; ada transfer → Finance memverifikasi. Head Store menandai **Barang tiba** di menu **PO** (`/po`), pelanggan dikabari WhatsApp, lalu CS memulai pengambilan dengan **Ambil PO** di konsol (store yang sama), mengisi nomor seri, pelanggan TTD serah terima. Migrasi `0036_po_beli.sql` | [6a](#6a-alur-beli-emas) |
 | Biaya admin transfer selain BCA | Jual di bawah Rp20.000.000 yang ditransfer ke rekening selain BCA dipotong biaya admin bank Rp6.500, ke blu dan BCA Syariah Rp2.500 (tunai, BCA, dan Rp20 juta ke atas tidak); tablet menampilkannya saat bank dipilih, nota menulisnya di *Biaya Adm Bank & Materai*, Finance membayar total setelah potongan. Migrasi `0037_biaya_transfer.sql` | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | E-meterai atau TTD kertas | **E-meterai dinyalakan/dimatikan admin pusat di Pengaturan; selama mati semua surat TTD kertas dan Jual tidak dipotong biaya materai.** Bila menyala: CS memilih surat kepemilikan dibubuhi e-meterai (bawaan) atau ditandatangani di kertas dengan meterai tempel, sampai CS menandatangani nota. Migrasi `0038_meterai_kertas.sql` | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
 | Edge akun CS bergantian | Edge yang login dengan akun CS dipakai semua CS cabang, satu transaksi bergantian: tetap di counter yang transaksinya berjalan, pindah ke transaksi yang paling lama menunggu begitu selesai, kembali ke counter tablet akun bila tidak ada transaksi. Hanya di server, edge tidak perlu diperbarui | [8](#edge-linux-orange-pi--mini-pc--laptop) |
 | Harga per store oleh CS / Head Store | Menu **Harga** (`/harga`): CS, Head Store, dan admin cabang mengubah harga Jual (Harga per Karat, Harga Kami Beli LM) dan harga jual LM untuk Beli khusus store-nya, 0,5×–2× harga pusat, berlaku sampai harga pusat produk itu berubah; tercatat di audit. Migrasi `0034_harga_manual.sql` | [7](#7-aturan-bisnis-berat-kadar-karat-harga) |
-| Skip timbangan air | CS bisa melewati timbangan air yang wajib (⏭ *Skip* + alasan); item selesai dengan hasil XRF, tablet menampilkan *Dilewati*, bisa dibatalkan selama fase masih terbuka. Migrasi `0035_air_lewat.sql` | [5.4b](#54b-timbangan-air-alfa-mirage--matsuhaku-tws-153) |
+| Skip timbangan air (dihapus) | Dulu: CS bisa melewati timbangan air yang wajib (⏭ *Skip* + alasan); item selesai dengan hasil XRF, tablet menampilkan *Dilewati*, bisa dibatalkan selama fase masih terbuka. Migrasi `0035_air_lewat.sql` | [5.4b](#54b-timbangan-air-alfa-mirage--matsuhaku-tws-153) |
 | Hasil XRF per titik langsung di tablet | Kadar Au tiap titik tampil di tablet pelanggan begitu CS menautkannya (bersamaan dengan konsol), rata-rata begitu semua titik masuk | [5.5a](#55a-alat-xrf-truex-lanscientific--tablet-edge--xrf_device_readings) |
 | Layar alat XRF live | Sumber kamera `adb:layar` (edge Linux 1.7.9): layar alat TrueX tampil live di konsol, tablet, dan `/edge` lewat sambungan ADB yang sama dengan pengambilan hasil XRF | [5.5a](#55a-alat-xrf-truex-lanscientific--tablet-edge--xrf_device_readings) |
 | Lampiran di dokumen gabungan | `/berkas/<slug>` menambah halaman *Lampiran* (foto identitas, foto uang tunai) khusus petugas yang masuk dan berhak; link pelanggan tetap tanpa lampiran | [5.9](#59-dokumen-dan-arsip) |
@@ -483,7 +491,7 @@ Hasil tersimpan dengan sumber `kamera` beserta foto bukti dari kamera. Bila angk
 otomatis, atur area layarnya di kartu yang sama (*Atur area layar timbangan air*; disimpan di `counters.air_roi`).
 CS tetap memeriksa angka sebelum mencatat — titik desimal pada layar tertentu bisa terbaca keliru.
 
-**Melewati timbangan air (skip).** Bila timbangan air wajib (Koin, Logam mulia, dan Perhiasan setelah disetujui
+**Melewati timbangan air (skip) — sudah dihapus.** Timbangan air sekarang wajib: tombol *Skip* tidak ada lagi dan server menolak skip baru. Skip yang tersimpan sebelumnya tetap berlaku dan masih bisa dibatalkan. Dulu: bila timbangan air wajib (Koin, Logam mulia, dan Perhiasan setelah disetujui
 dibongkar) tetapi tidak bisa dilakukan (alat rusak, dsb.), CS menekan **⏭ Skip** di samping *Mulai uji timbangan air*
 dan memilih atau mengetik alasan (`POST /api/items/:id/air-lewat {phase, alasan}`). Syaratnya: sudah ada titik XRF
 dan belum ada hasil timbangan air di fase itu. Item lalu dihitung selesai dengan **kadar dari XRF** (`itemSelesai`
@@ -926,6 +934,7 @@ melaporkan gagal, kegagalan masuk audit log dan transaksi kembali berstatus belu
 | `dana_terkirim` | `re_dana_terkirim` | Utility | Jual: Finance mentransfer / CS menyerahkan tunai — transaksi selesai; tombol *Kirim ulang WhatsApp* |
 | `beli_selesai` | `re_beli_selesai` | Utility | Beli LM: pembeli menandatangani serah terima; tombol *Kirim ulang WhatsApp* |
 | `hasil_cek` | `re_hasil_cek` | Utility | Cek Emas: CS menyelesaikan pemeriksaan; tombol *Kirim ulang WhatsApp* |
+| `hasil_periksa` | `re_hasil_cek` (env `WA_TEMPLATE_HASIL_PERIKSA`) | Utility | Jual: otomatis sekali setelah pemeriksaan pertama selesai, atau saat dibatalkan karena emas tidak memenuhi; isi kandungan per barang dan tautan laporan |
 | `minta_ulasan` | `re_minta_ulasan` | Marketing | Tombol *Minta ulasan (WA)* di konsol setelah transaksi selesai |
 | `po_dibuat` | `re_po_dibuat` | Utility | PO beli LM lunas (tunai divalidasi Head Store / transfer diverifikasi Finance); tombol *Kirim ulang WhatsApp* selama menunggu barang |
 | `po_tiba` | `re_po_tiba` | Utility | Head Store menandai barang PO tiba; tombol *Kirim ulang WhatsApp* setelahnya |
@@ -1611,7 +1620,7 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | POST | `/api/xrf/:mid/exclude` | `{alasan}` batalkan satu titik XRF |
 | POST | `/api/items/:id/lm-info` | Jual logam mulia: `{merek: rei\|antam\|lain, kondisi: bagus\|rusak, serial}` merek, kondisi, dan nomor seri LM Raja Emas; kode LM yang tidak berlaku lagi dihapus; hanya saat cek emas |
 | POST | `/api/items/:id/kode-lm` | Jual logam mulia ANTAM / brand lain kondisi bagus: `{serial, berat, image}` catat kode LM (nomor seri, berat tertera, foto kode) sebagai ganti XRF dan timbangan; `{hapus: true}` hapus; hanya saat cek emas |
-| POST | `/api/items/:id/air-lewat` | Lewati timbangan air yang wajib: `{phase, alasan}`; `{phase, batal: true}` batalkan skip (selama fase masih terbuka) |
+| POST | `/api/items/:id/air-lewat` | Hanya `{phase, batal: true}`: batalkan skip lama (selama fase masih terbuka). Skip baru ditolak: timbangan air wajib |
 | POST | `/api/items/:id/air` | Timbangan air: `{phase, from:'device'}` (hasil alat terakhir) atau `{phase, from:'manual', beratUdara?, beratAir?, densitas?, kadar?}`; `{phase, hapus: id}` batalkan satu hasil |
 | GET | `/api/admin/latih-air` | Admin pusat: foto latih timbangan air `?status=belum\|cs\|benar\|buang&before=id`; `.tar` di `/api/admin/latih-air.tar` |
 | POST | `/api/admin/latih-air/:id` | Admin pusat: `{status:'benar', label:{layar, besar, persen, stabil}}` atau `{status:'buang'}` |
@@ -1622,6 +1631,12 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | POST | `/api/counters/:cid/ktp-verify` | `{ktpRef, nik, nama, tglLahir}` → verifikasi Dukcapil (pelanggan terverifikasi tidak dipanggil ulang) |
 | GET | `/api/customers/:nik` | Data pelanggan terdaftar (untuk isi otomatis & lewati verifikasi) |
 | GET | `/api/tx/:id/ktp` | Foto KTP (privat); `?ke=2` foto KTP pemilik rekening 2 (split atas nama orang lain) |
+| POST | `/api/tx/:id/surat-kuasa` | CS: `{file}` (JPG/PNG/PDF data URL) surat kuasa pemilik; bisa diganti sampai pelanggan TTD surat kepemilikan |
+| GET | `/api/tx/:id/surat-kuasa` | Surat kuasa (privat, folder `kuasa/`, tercatat di audit `surat_kuasa.buka`; `?url=1` → tautan 2 menit) |
+| GET | `/api/tx/:id/harga-terbaru` | CS: `{berubah, lama, baru}` — harga cabang berbeda dari harga yang dikunci transaksi Jual ini |
+| POST | `/api/tx/:id/konfirmasi-harga` | CS meminta keputusan Finance (batas 30 menit) |
+| GET | `/api/finance/konfirmasi-harga` | Finance/superadmin: permintaan menunggu dan yang diputus 24 jam terakhir, dengan nilai emas pada harga awal dan terbaru |
+| POST | `/api/finance/konfirmasi-harga/:id` | Finance/superadmin: `{pilih: 'awal' \| 'baru'}` |
 | POST | `/api/tx/:id/meterai-kertas` | CS: `{kertas: true}` surat kepemilikan ditandatangani di kertas dengan meterai tempel (tidak ke ezMeterai), `{kertas: false}` kembali ke e-meterai; sampai CS menandatangani nota |
 | GET | `/api/tx/:id/lampiran` | Lampiran dokumen gabungan untuk petugas yang berhak: `{ktp, ktp2, idJenis, tunai: [{url, jumlah}]}` (foto identitas dibuka lewat `/api/tx/:id/ktp`) |
 | POST | `/api/tx/:id/paid` | Jual (setelah validasi Head Store): `{bukti}` (wajib untuk transfer, opsional untuk tunai) → selesai + WhatsApp. Beli: `{metode, bukti?, diterima?}` → tahap Serah terima; mencatat pembayar |

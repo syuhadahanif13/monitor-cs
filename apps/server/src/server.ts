@@ -21,6 +21,7 @@ import { startIonbitKunjungan } from './ionbitkunjungan.ts';
 import { startCustomerVerifiedPublisher } from './customerverified.ts';
 import { startBackplane } from './backplane.ts';
 import { startPengaturan } from './pengaturan.ts';
+import { startKonfirmasiHarga } from './routes/konfirmasiharga.ts';
 import { metricsRoutes } from './metrics.ts';
 import { edgeOtaRoutes } from './edgeota.ts';
 import { isLeader, onLeadership, startLeaderElection, withSchemaLock } from './leader.ts';
@@ -74,6 +75,8 @@ onLeadership(() => {
   startKaryawanSync(reiPertama);
   // E-meterai queue for signed ownership letters (EZMETERAI_API_KEY).
   startMeterai();
+  // Price-change requests Finance did not answer within 30 minutes: the latest price applies.
+  startKonfirmasiHarga();
   // Service status for the queue machine (ANTRIAN_API_KEY).
   startAntrian();
   // Customer visits from the old CRM IONBIT (its transactions), for CRM NEW at /api/crm/v1/ionbit-visits: every 30 minutes.
@@ -106,7 +109,7 @@ app.addHook('onRequest', async (req, reply) => {
     return reply.code(400).send({ error: 'Bad request' });
   }
   p = path.posix.normalize(p.replace(/\\/g, '/').replace(/\/+/g, '/')).toLowerCase();
-  if (p.startsWith('/files/ktp') || p.startsWith('/files/meterai') || p.startsWith('/files/mentah') || p.startsWith('/files/tablet')) return reply.code(404).send({ error: 'Not found' });
+  if (p.startsWith('/files/ktp') || p.startsWith('/files/meterai') || p.startsWith('/files/mentah') || p.startsWith('/files/tablet') || p.startsWith('/files/kuasa')) return reply.code(404).send({ error: 'Not found' });
 });
 await app.register(fileRoutes);
 await app.register(routes);

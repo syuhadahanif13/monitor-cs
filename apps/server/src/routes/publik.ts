@@ -1,9 +1,9 @@
 // Dokumen publik: nota, surat, laporan, hasil (tautan bertanda tangan).
 import type { FastifyInstance } from 'fastify';
-import { finalPhase, hasNota, kadarAcuan, karatAcuan, tahapXrf, titikTampil, type Item, type Phase, type PhaseData } from '@rajaemas/shared';
+import { finalPhase, hasNota, kadarAcuan, karatAcuan, komposisi, tahapXrf, titikTampil, type Item, type Phase, type PhaseData } from '@rajaemas/shared';
 import { dialStatus, dialStatusSah } from '../wa.ts';
 import { audit, one } from '../db.ts';
-import { parseNotaSlug, parseReportSlug } from '../auth.ts';
+import { parseNotaSlug, parseReportSlug, reportSlug } from '../auth.ts';
 import { loadTx } from '../txview.ts';
 import { laporanXrfPdf } from '../laporanpdf.ts';
 import { readStored } from '../storage.ts';
@@ -33,7 +33,22 @@ export async function publikRoutes(app: FastifyInstance) {
     // the XRF device that measured the point shown (TrueX readings carry its serial number)
     const dev = titik ? await one('SELECT serial_number FROM xrf_device_readings WHERE measurement_id = $1 LIMIT 1', [titik.id]) : null;
     const tahap = titik ? tahapXrf(p).map((t) => ({ ...t, titik: t.titik.map((x) => ({ ...x, elements: {}, pdfUrl: null })) })) : [];
-    return { item, fase, hasil, titik, tahap, tx, serial: (dev?.serial_number as string | undefined) ?? null };
+    // every item checked in this transaction with its full composition (all elements the device reported)
+    const semua = tx.items.map((x) => {
+      const fp = finalPhase(x);
+      const t = titikTampil(x);
+      return {
+        id: x.id,
+        no: x.no,
+        jenis: x.jenis,
+        nama: x.nama ?? null,
+        kadar: t ? kadarAcuan(fp) : null,
+        karat: t ? karatAcuan(fp) : null,
+        unsur: t ? komposisi(t.elements) : [],
+        slug: reportSlug(x.id),
+      };
+    });
+    return { item, fase, hasil, titik, tahap, tx, semua, serial: (dev?.serial_number as string | undefined) ?? null };
   };
 
   app.get('/api/public/laporan/:slug', async (req) => {
@@ -44,6 +59,7 @@ export async function publikRoutes(app: FastifyInstance) {
       hasil: d.hasil,
       titik: d.titik,
       tahap: d.tahap,
+      semua: d.semua,
       tx: { no: d.tx.no, branch: d.tx.branch, staff: d.tx.staff, status: d.tx.status, createdAt: d.tx.createdAt },
       alat: { serial: d.serial },
     };

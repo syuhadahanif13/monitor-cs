@@ -33,6 +33,8 @@ import {
   type Pembatalan,
   type TxJenis,
   kurangSerial,
+  titikTampil,
+  perluSuratKuasa,
 } from '@rajaemas/shared';
 import { sendWhatsApp, waEnabled } from '../wa.ts';
 import { audit, one, pool, q } from '../db.ts';
@@ -255,6 +257,18 @@ export async function autoWhatsApp(txId: string, kind?: WaKind) {
   await publishTx(tx.counter.id);
 }
 
+/**
+ * Jual: the gold content of every item with a result goes to the customer over WhatsApp, once per transaction: when
+ * CS finishes the check, or when CS cancels because the gold does not qualify (anomalous content).
+ */
+export async function kirimHasilPeriksa(txId: string) {
+  if (!waEnabled()) return;
+  if (await one(`SELECT 1 FROM audit_log WHERE tx_id = $1 AND action = 'tx.whatsapp' AND data->>'kind' = 'hasil_periksa'`, [txId])) return;
+  const tx = await loadTx(txId);
+  if (!tx || tx.jenis !== 'jual' || tx.demo || !tx.items.some((it) => titikTampil(it))) return;
+  await autoWhatsApp(txId, 'hasil_periksa');
+}
+
 export const phaseCols = (p: Phase) => (p === 'awal' ? 'awal' : 'val');
 export const parsePhase = (v: unknown): Phase => {
   if (v !== 'awal' && v !== 'validasi') throw bad('phase harus awal/validasi');
@@ -347,6 +361,8 @@ export function stepGuard(tx: Transaction, to: StepKey) {
   const cek = tx.jenis === 'cek';
   if (to === 'persetujuan' || (cek && to === 'selesai')) {
     need(tx.items.length > 0, 'Tambahkan minimal 1 item');
+    need(!perluSuratKuasa(tx) || !!tx.suratKuasa, 'Emas bukan milik sendiri: unggah surat kuasa dari pemilik dulu');
+    need(tx.konfirmasiHarga?.status !== 'menunggu', 'Harga berubah: menunggu keputusan Finance (harga awal atau terbaru)');
     for (const it of tx.items) {
       // jual of a logam mulia: brand and condition first; ANTAM / other brand in good condition by its code (serial +
       // photo + weight on the bar), LM REI and damaged bars by XRF and water scale (items from before the rule: no brand)
@@ -371,6 +387,7 @@ export function stepGuard(tx: Transaction, to: StepKey) {
   }
   if (cek) return;
   if (to === 'validasi') need(!!tx.approvedAt, 'Pelanggan belum menyetujui estimasi');
+  if (to === 'tinjau') need(tx.konfirmasiHarga?.status !== 'menunggu', 'Harga berubah: menunggu keputusan Finance (harga awal atau terbaru)');
   if (to === 'tinjau') {
     // Validasi = CS confirms the first check. Re-measuring is optional, but once started it must be complete,
     // or the final price would silently fall back to the first check.

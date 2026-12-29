@@ -21,6 +21,9 @@ import {
   nilaiEmasTx,
   perluMeterai,
   type SurveiLayanan,
+  jualHanyaTunai,
+  perluSuratKuasa,
+  SURAT_PEMBELIAN_OPTIONS,
 } from '@rajaemas/shared';
 import { audit, one, pool, q, urutCounter } from '../db.ts';
 import { randomToken, issueStaffToken, notaSlug, type StaffSession } from '../auth.ts';
@@ -28,6 +31,7 @@ import { saveFile, fileUrl, kompres, kirimFilePribadi } from '../storage.ts';
 import { publishTx } from '../realtime.ts';
 import { bankValEnabled, listBanks } from '../bankval.ts';
 import { antreMeterai } from '../meterai.ts';
+import { putuskanKedaluwarsa } from './konfirmasiharga.ts';
 import { cleanOwnership, createDocument, kepemilikanContent, pembelianContent, persetujuanContent } from '../documents.ts';
 import {
   HttpError,
@@ -394,11 +398,12 @@ export async function tabletRoutes(app: FastifyInstance) {
   app.post('/api/display/:token/survey', async (req) => {
     const { token } = req.params as { token: string };
     const { counter, tx } = await txForDisplay(token);
-    const b = req.body as { sumber?: string; kepemilikan?: string; jumlah?: number };
+    const b = req.body as { sumber?: string; kepemilikan?: string; jumlah?: number; suratPembelian?: string };
     const survey = {
       sumber: b.sumber ? String(b.sumber).slice(0, 60) : undefined,
       kepemilikan: b.kepemilikan ? String(b.kepemilikan).slice(0, 60) : undefined,
       jumlah: b.jumlah ? Math.max(1, Math.min(50, Math.floor(Number(b.jumlah)))) : undefined,
+      suratPembelian: SURAT_PEMBELIAN_OPTIONS.includes(String(b.suratPembelian)) ? String(b.suratPembelian) : undefined,
     };
     await q('UPDATE transactions SET survey = $1 WHERE id = $2', [JSON.stringify(survey), tx.id]);
     await publishTx(counter.id);
@@ -408,6 +413,8 @@ export async function tabletRoutes(app: FastifyInstance) {
   app.post('/api/display/:token/approve', async (req) => {
     const { token } = req.params as { token: string };
     const { counter, tx } = await txForDisplay(token);
+    if (tx.konfirmasiHarga?.status === 'menunggu' && !(await putuskanKedaluwarsa(tx.id)).length)
+      throw bad('Harga emas baru saja berubah: mohon tunggu petugas mengonfirmasi harga');
     if (tx.step !== 'persetujuan') throw bad('Bukan tahap persetujuan');
     const { setuju, kepemilikan, signature, pernyataan, metode } = req.body as {
       setuju: boolean;
@@ -455,6 +462,7 @@ export async function tabletRoutes(app: FastifyInstance) {
         throw bad(e.message);
       }
       if (!pernyataan) throw bad('Centang pernyataan kepemilikan');
+      if (perluSuratKuasa(tx, own.status) && !tx.suratKuasa) throw bad('Emas bukan milik sendiri: petugas perlu mengunggah surat kuasa dari pemilik dulu');
       const m = /^data:image\/png;base64,(.+)$/.exec(signature ?? '');
       if (!m) throw bad('Tanda tangan wajib');
       const doc = await createDocument(tx.id, kepemilikanContent(tx, own), Buffer.from(m[1], 'base64'), signer(req)).catch((e) => {
@@ -512,6 +520,8 @@ export async function tabletRoutes(app: FastifyInstance) {
     const { token } = req.params as { token: string };
     const { counter, tx } = await txForDisplay(token);
     if (tx.step !== 'tinjau') throw bad('Bukan tahap tinjau');
+    if (tx.konfirmasiHarga?.status === 'menunggu' && !(await putuskanKedaluwarsa(tx.id)).length)
+      throw bad('Harga emas baru saja berubah: mohon tunggu petugas mengonfirmasi harga');
     const b = req.body as {
       bank: string;
       bankCode?: string;
@@ -523,6 +533,7 @@ export async function tabletRoutes(app: FastifyInstance) {
     if (!b.setuju) throw bad('Centang persetujuan BAST');
     // Payout: transfer to the seller's own account (default) or cash at the counter.
     const metode: MetodeBayar = b.metode === 'tunai' ? 'tunai' : 'transfer';
+    if (metode === 'transfer' && jualHanyaTunai(tx)) throw bad('Penjualan di bawah Rp10.000.000 dibayar tunai, tidak lewat transfer');
     // One payout account only: splitting the payout over two accounts was removed.
     const norek = String(b.norek ?? '').replace(/\D/g, '');
     if (metode === 'transfer') {

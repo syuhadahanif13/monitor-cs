@@ -5,8 +5,6 @@
 // Each recorded result can be chosen as the kadar for the price (AcuanPicker).
 import { useEffect, useRef, useState } from 'react';
 import {
-  ALASAN_LEWATI_AIR,
-  bolehLewatiAir,
   kadar,
   kadarAcuan,
   karat,
@@ -63,8 +61,6 @@ export function AirScalePanel({
   const [diketik, setDiketik] = useState(false);
   // the AI reading that was just saved: it stays on screen (marked saved) until the AI reads the display again
   const [tersimpan, setTersimpan] = useState<string | null>(null);
-  // the "Skip" form (skip the water test with a reason) is open
-  const [skip, setSkip] = useState(false);
   const itemKey = `${item.id}:${phase}`;
   const keyRef = useRef(itemKey);
   keyRef.current = itemKey;
@@ -79,8 +75,6 @@ export function AirScalePanel({
   };
   // what is typed or read for one item is never saved on another one
   useEffect(kosongkan, [itemKey]);
-  // a new item, or the skip was saved: the form closes
-  useEffect(() => setSkip(false), [itemKey, !!item[phase].airLewat]);
   const ketik = (k: string, kt: string) => {
     gen.current++;
     setKadarIn(k);
@@ -173,7 +167,6 @@ export function AirScalePanel({
               : 'AI membaca otomatis setiap angka di layar berubah.';
   const r = baca?.itemKey === itemKey ? baca.r : null;
   const lewat = item[phase].airLewat;
-  const bisaSkip = bolehLewatiAir(item[phase], phase, item.jenis);
   if (lewat)
     return (
       <div className="air-panel">
@@ -214,11 +207,6 @@ export function AirScalePanel({
             <button type="button" className="btn ghost sm" onClick={() => setUji(false)}>
               ■ Batal
             </button>
-            {bisaSkip && (
-              <button type="button" className="btn ghost sm" style={{ whiteSpace: 'nowrap' }} onClick={() => setSkip(true)}>
-                ⏭ Skip
-              </button>
-            )}
           </>
         ) : (
           <>
@@ -226,15 +214,9 @@ export function AirScalePanel({
               ▶ {airs.length ? 'Uji timbangan air ulang' : 'Mulai uji timbangan air'}
               {jalan ? ` item ${item.no}` : ''}
             </button>
-            {bisaSkip && (
-              <button type="button" className="btn ghost" style={{ whiteSpace: 'nowrap', flex: 'none' }} onClick={() => setSkip(true)}>
-                ⏭ Skip
-              </button>
-            )}
           </>
         )}
       </div>
-      {skip && bisaSkip && <LewatiAir item={item} phase={phase} run={run} cek={cek} onTutup={() => setSkip(false)} />}
       <div className="air-cam-take" style={{ marginTop: 0 }}>
         <span className="muted" role="status" style={{ fontSize: 13 }}>
           {status}
@@ -326,43 +308,6 @@ export function AirScalePanel({
   );
 }
 
-/** "Skip": CS skips a required water test (with a reason); the kadar then comes from the XRF result. */
-function LewatiAir({ item, phase, run, cek, onTutup }: { item: Item; phase: Phase; run: Run; cek?: boolean; onTutup: () => void }) {
-  const [alasan, setAlasan] = useState('');
-  const ok = alasan.trim().length > 0;
-  const kirim = () =>
-    ok && run(() => api(`/api/items/${item.id}/air-lewat`, { body: { phase, alasan: alasan.trim() } }), `Timbangan air item ${item.no} di-skip — kadar memakai hasil XRF`);
-  return (
-    <div className="air-saved" style={{ marginTop: 0, marginBottom: 10 }}>
-      <b style={{ width: '100%' }}>Skip timbangan air item {item.no}?</b>
-      <span className="muted" style={{ fontSize: 13, width: '100%' }}>
-        Kadar untuk {cek ? 'hasil' : 'harga'} memakai hasil XRF. Alasan tercatat di riwayat dan tampil di tablet pelanggan.
-      </span>
-      {ALASAN_LEWATI_AIR.map((a) => (
-        <button key={a} type="button" className={`btn sm ${alasan === a ? 'gold' : 'ghost'}`} onClick={() => setAlasan(a)}>
-          {a}
-        </button>
-      ))}
-      <input
-        className="in"
-        style={{ width: '100%' }}
-        maxLength={120}
-        placeholder="Alasan lain…"
-        value={alasan}
-        onChange={(e) => setAlasan(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && kirim()}
-      />
-      <div className="row" style={{ gap: 6 }}>
-        <button type="button" className="btn gold sm" disabled={!ok} onClick={kirim}>
-          ⏭ Skip timbangan air
-        </button>
-        <button type="button" className="btn ghost sm" onClick={onTutup}>
-          Batal
-        </button>
-      </div>
-    </div>
-  );
-}
 
 /**
  * CS chooses which single measurement sets the kadar for the price of this item in this phase:

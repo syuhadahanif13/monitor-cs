@@ -30,10 +30,12 @@ import {
   type TahapCek,
   type Transaction,
   kadarXrf1,
+  komposisi,
+  titikUtama,
 } from '@rajaemas/shared';
 import type { useCounterLive } from '../../api';
 import { CamPanel, rataXrf } from '../../components/ui';
-import { AirReveal, XrfReveal } from '../../components/customer';
+import { AirReveal, ELEMENT_NAMES, XrfReveal } from '../../components/customer';
 
 /** Labels of the numbered step bar per kind of transaction. */
 export const LANGKAH = {
@@ -116,7 +118,10 @@ export function RincianTabel({ tx, phase, aktifId }: { tx: Transaction; phase: P
     const bersih = p.berat != null ? beratBersih(p) : null;
     berat += bersih ?? 0;
     total += nilai ?? 0;
-    return (
+    // all elements of the measurement the kadar comes from, once the kadar is settled
+    const unsur = k != null ? komposisi(titikUtama(p)?.elements) : [];
+    const kolom = cek ? 10 : 12;
+    return [
       <tr key={it.id} className={it.id === aktifId ? 'sel' : ''}>
         <td>{it.no}</td>
         <td className="tb-barang">
@@ -136,8 +141,24 @@ export function RincianTabel({ tx, phase, aktifId }: { tx: Transaction; phase: P
         <td>{h?.kelas ? <span className="karat">{h.kelas}</span> : '–'}</td>
         {!cek && <td className="num">{rupiah(h?.perGram)}</td>}
         {!cek && <td className="num"><b>{nilai != null ? rupiah(nilai) : '–'}</b></td>}
-      </tr>
-    );
+      </tr>,
+      unsur.length > 0 && (
+        <tr key={`${it.id}-unsur`} className={`tb-unsur ${it.id === aktifId ? 'sel' : ''}`}>
+          <td />
+          <td colSpan={kolom - 1}>
+            <small>
+              Kandungan:{' '}
+              {unsur.map(([el, v], i) => (
+                <span key={el}>
+                  {i > 0 && ' · '}
+                  {ELEMENT_NAMES[el] ?? el} ({el}) <b>{persen(v)}</b>
+                </span>
+              ))}
+            </small>
+          </td>
+        </tr>
+      ),
+    ];
   });
   return (
     <div className="tb-rincian">
@@ -153,7 +174,7 @@ export function RincianTabel({ tx, phase, aktifId }: { tx: Transaction; phase: P
             <th className="num">XRF 1</th>
             <th className="num">XRF 2</th>
             <th className="num">{cek ? 'Kadar' : 'Kadar harga'}</th>
-            <th>Kelas</th>
+            <th>Karat</th>
             {!cek && <th className="num">Harga/gr</th>}
             {!cek && <th className="num">Estimasi</th>}
           </tr>

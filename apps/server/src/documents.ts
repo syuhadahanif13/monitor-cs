@@ -126,6 +126,9 @@ export function kepemilikanContent(tx: Transaction, own: Ownership) {
     tx_no: tx.no,
     ...parties(tx),
     kepemilikan: own,
+    // tablet answer: does the customer hold the purchase letter; and the owner's power of attorney when not their own
+    surat_pembelian: tx.survey?.suratPembelian ?? null,
+    surat_kuasa: tx.suratKuasa ? 'Terlampir (diunggah petugas)' : null,
     // Items as weighed and tested in the first check (before the customer agreed to sell).
     items: tx.items.map((it) => ({
       no: it.no,

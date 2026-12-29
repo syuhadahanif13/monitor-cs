@@ -267,7 +267,7 @@ export function ItemTable({
               <th className="num">XRF 1</th>
               <th className="num">XRF 2</th>
               <th className="num">{cek ? 'Kadar' : 'Kadar harga'}</th>
-              <th>{cek ? 'Karat' : 'Kelas'}</th>
+              <th>Karat</th>
               {!cek && <th className="num">Harga/gr</th>}
               {!cek && <th className="num">Estimasi</th>}
               {aksi && <th aria-label="Aksi" />}
@@ -279,7 +279,7 @@ export function ItemTable({
               <th>Status</th>
               <th className="num">Berat bersih · awal → validasi</th>
               <th className="num">{cek ? 'Kadar' : 'Kadar harga'} · awal → validasi</th>
-              <th>{cek ? 'Karat' : 'Kelas'}</th>
+              <th>Karat</th>
               {!cek && <th className="num">Harga/gr</th>}
               {!cek && <th className="num">Estimasi</th>}
               {aksi && <th aria-label="Aksi" />}
@@ -319,7 +319,7 @@ export function ItemTable({
                   <td className="num" data-label={cek ? 'Kadar' : 'Kadar harga'}>
                     <b title={p.xrf.length || p.airs?.length ? labelAcuan(p) : `XRF 0/${XRF_POINTS.awal} titik`}>{k != null ? persen(k) : '–'}</b>
                   </td>
-                  <td data-label={cek ? 'Karat' : 'Kelas'}>{k != null ? <span className="karat">{hargaItem(tx, it, p).kelas ?? '–'}</span> : '–'}</td>
+                  <td data-label="Karat">{k != null ? <span className="karat">{hargaItem(tx, it, p).kelas ?? '–'}</span> : '–'}</td>
                   {!cek && (
                     <>
                       <td className="num" data-label="Harga/gr">{k != null ? rupiah(hargaItem(tx, it, p).perGram) : '–'}</td>
@@ -352,7 +352,7 @@ export function ItemTable({
                     <b>{k != null ? persen(k) : `XRF ${p.xrf.length}/${XRF_POINTS.validasi}`}</b>
                     <Delta a={kadarAcuan(it.awal)} b={k} unit="%" />
                   </td>
-                  <td data-label="Kelas harga">{k != null && <span className="karat">{hargaItem(tx, it, p).kelas ?? '–'}</span>}</td>
+                  <td data-label="Karat">{k != null && <span className="karat">{hargaItem(tx, it, p).kelas ?? '–'}</span>}</td>
                   {!cek && <td className="num" data-label="Harga/gr">{k != null ? rupiah(hargaItem(tx, it, p).perGram) : '–'}</td>}
                   {!cek && (
                     <td className="num" data-label="Estimasi">

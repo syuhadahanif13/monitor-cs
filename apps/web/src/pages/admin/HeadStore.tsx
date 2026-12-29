@@ -382,6 +382,8 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
           {!beli && tx.bank?.validasi && (tx.bank.validasi.status === 'cocok' ? <Cek ok>Rekening{tx.bank2 ? ' 1' : ''} cocok dengan KTP</Cek> : <Cek title={tx.bank.validasi.alasan ?? ''}>Rekening{tx.bank2 ? ' 1' : ''} belum dicek</Cek>)}
           {!beli && tx.bank2?.validasi && (tx.bank2.validasi.status === 'cocok' ? <Cek ok>Rekening 2 cocok dengan KTP{tx.bank2.hubungan ? ' kedua' : ''}</Cek> : <Cek title={tx.bank2.validasi.alasan ?? ''}>Rekening 2 belum dicek</Cek>)}
           {tx.documents.some((d) => d.meterai?.status === 'selesai') && <Cek ok>Surat bermeterai</Cek>}
+          {tx.suratKuasa && <Cek ok>Surat kuasa pemilik diunggah ({tx.suratKuasa.oleh ?? 'CS'})</Cek>}
+          {tx.survey?.suratPembelian && <Cek ok={tx.survey.suratPembelian === 'Ada'}>Surat pembelian: {tx.survey.suratPembelian}</Cek>}
           {beli && !tx.buktiBagian?.length && (tx.paidProofUrl ? <Cek ok>{tunai ? 'Foto uang tunai diunggah CS' : 'Bukti transfer diunggah CS'}</Cek> : <Cek>{tunai ? 'Tanpa foto uang tunai' : 'Tanpa bukti transfer'}</Cek>)}
           {beli && !!tx.buktiBagian?.length && <Cek ok>{tx.buktiBagian.length} bukti pembayaran diunggah CS</Cek>}
           {campuran && (tx.paidProof2Url ? <Cek ok>Foto uang tunai diunggah CS</Cek> : <Cek>Tanpa foto uang tunai</Cek>)}

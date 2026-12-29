@@ -4,7 +4,7 @@
 // picture with the shot marked, metal composition).
 import { useContext, useEffect, useState, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
-import { subNo, gram, karatRange, persen, beratBersih, type Item, type Phase, type TahapXrf, type XrfPoint } from '@rajaemas/shared';
+import { komposisi, subNo, gram, karatRange, persen, beratBersih, type Item, type Phase, type TahapXrf, type XrfPoint } from '@rajaemas/shared';
 import { api, fmtDate, fmtTime } from '../../api';
 import { Qr } from '../../components/ui';
 import { DalamBerkas } from '../../components/berkas';
@@ -22,6 +22,8 @@ interface Data {
   tahap?: TahapXrf[];
   tx: { no: string; branch: { nama: string; alamat: string }; staff: { nama: string }; status: string; createdAt: string };
   alat?: { serial: string | null };
+  /** every item checked in this transaction with all its elements */
+  semua?: { id: string; no: number; jenis: string; nama: string | null; kadar: number | null; karat: number | null; unsur: [string, number][]; slug: string }[];
 }
 
 /** Karat classes on the scale, one segment each. */
@@ -58,7 +60,7 @@ export default function Laporan({ slug: slugProp }: { slug?: string }) {
   const p = d.item[d.fase];
   const { kadar: k, karat: kr, catatan } = d.hasil;
   const t = d.titik;
-  const unsur = t ? Object.entries(t.elements).sort((a, b) => (a[0] === 'Au' ? -1 : b[0] === 'Au' ? 1 : b[1] - a[1])) : [];
+  const unsur = t ? komposisi(t.elements) : [];
   const code = `XRF-${d.item.reportCode}`;
   const diuji = t?.measuredAt ?? d.tx.createdAt;
   const url = `${location.origin}/laporan/${slug}`;
@@ -112,7 +114,7 @@ export default function Laporan({ slug: slugProp }: { slug?: string }) {
             </div>
             {kr != null && (
               <p>
-                Kelas {kr} karat · SNI 8880:2025 ({persen(karatRange(kr)[0])} – {persen(karatRange(kr)[1])})
+                Karat {kr} · SNI 8880:2025 ({persen(karatRange(kr)[0])} – {persen(karatRange(kr)[1])})
               </p>
             )}
             {catatan && <p className="lx-catatan">Catatan penguji: {catatan}</p>}
@@ -205,6 +207,54 @@ export default function Laporan({ slug: slugProp }: { slug?: string }) {
                 {t.method && <p className="lx-metode">Mode alat: {t.method}</p>}
               </div>
             </div>
+          </section>
+        )}
+
+        {!!d.semua?.length && (
+          <section className="lx-kartu">
+            <h2>
+              Semua barang yang diperiksa <small>{d.semua.length} barang · seluruh kandungan logam</small>
+            </h2>
+            <table className="lx-tabel lx-semua">
+              <thead>
+                <tr>
+                  <th>Barang</th>
+                  <th>Kadar</th>
+                  <th>Karat</th>
+                  <th>Kandungan</th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.semua.map((b) => (
+                  <tr key={b.id} className={b.id === d.item.id ? 'au' : ''}>
+                    <td>
+                      {b.id === d.item.id ? (
+                        <b>
+                          {b.no}. {b.nama || b.jenis}
+                        </b>
+                      ) : (
+                        <a href={`/laporan/${b.slug}`}>
+                          {b.no}. {b.nama || b.jenis}
+                        </a>
+                      )}
+                      <small> {b.jenis}</small>
+                    </td>
+                    <td>{b.kadar != null ? persen(b.kadar) : '–'}</td>
+                    <td>{b.karat != null ? `${b.karat}K` : '–'}</td>
+                    <td>
+                      {b.unsur.length
+                        ? b.unsur.map(([el, v], i) => (
+                            <span key={el}>
+                              {i > 0 && ' · '}
+                              {ELEMENT_NAMES[el] ?? el} <small>{el}</small> {persen(v)}
+                            </span>
+                          ))
+                        : 'belum ada hasil'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </section>
         )}
 

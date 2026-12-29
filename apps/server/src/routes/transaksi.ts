@@ -47,6 +47,7 @@ import { batalPanggil, catatLayanan, layaniPanggilan, panggil, rapikanTiket, tik
 import { labelDariJawaban, simpanLatih } from '../airlatih.ts';
 import { keepAirRead, readAirFrame } from '../airvision.ts';
 import { docUrl } from '../documents.ts';
+import { putuskanKedaluwarsa } from './konfirmasiharga.ts';
 import { hargaJualCabang } from '../hargajual.ts';
 import { cariPelangganIonbit } from '../ionbitpelanggan.ts';
 import {
@@ -55,6 +56,7 @@ import {
   autoWhatsApp,
   bad,
   batalkan,
+  kirimHasilPeriksa,
   cakupanFinance,
   cleanAlasan,
   counterForStaff,
@@ -381,6 +383,32 @@ export async function transaksiRoutes(app: FastifyInstance) {
     await audit(t.id, s.nama, 'ktp.buka', { role: s.role, ...(ke2 ? { ke: 2 } : {}) });
     // A short-lived link (presigned S3 / signed /api/berkas) instead of the bytes through this pod.
     return kirimFilePribadi(req, reply, t.ktp_path);
+  });
+
+  // Surat kuasa: gold that is not the customer's own needs the owner's power of attorney (photo or PDF), uploaded by
+  // CS before the customer signs. Private file; replacing it is allowed until then.
+  app.post('/api/tx/:id/surat-kuasa', { bodyLimit: 12 * 1024 * 1024 }, async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const t = await txForStaff(s, id);
+    if (t.status !== 'aktif') throw bad('Transaksi tidak aktif');
+    if (t.jenis === 'beli' || t.jenis === 'cek') throw bad('Surat kuasa hanya untuk transaksi jual');
+    if (t.approved_at) throw bad('Pelanggan sudah menandatangani surat kepemilikan: surat kuasa tidak bisa diganti');
+    const img = decodeUpload(String((req.body as { file?: string } | null)?.file ?? ''), true);
+    const path = await saveFile('kuasa', img.buf, img.ext, img.ext === 'pdf');
+    await q('UPDATE transactions SET surat_kuasa_path = $1, surat_kuasa_at = now(), surat_kuasa_oleh = $2 WHERE id = $3', [path, s.nama, id]);
+    await audit(id, s.nama, 'tx.surat_kuasa', { path, jenis: img.ext, ganti: !!t.surat_kuasa_path });
+    await publishTx(t.counter_id);
+    return { ok: true };
+  });
+  app.get('/api/tx/:id/surat-kuasa', async (req, reply) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const t = /^[0-9a-f-]{36}$/.test(id) ? await one('SELECT id, branch_id, surat_kuasa_path FROM transactions WHERE id = $1', [id]) : null;
+    if (!t || !(await fotoMentahBoleh(s, t.branch_id))) throw new HttpError(404, 'Transaksi tidak ditemukan');
+    if (!t.surat_kuasa_path) throw new HttpError(404, 'Surat kuasa belum diunggah');
+    await audit(t.id, s.nama, 'surat_kuasa.buka', { role: s.role });
+    return kirimFilePribadi(req, reply, t.surat_kuasa_path);
   });
 
   app.post('/api/counters/:cid/transactions', async (req) => {
@@ -808,6 +836,8 @@ export async function transaksiRoutes(app: FastifyInstance) {
   app.post('/api/tx/:id/step', async (req) => {
     const s = staffOf(req);
     const { id } = req.params as { id: string };
+    // a price-change request past its 30 minutes is settled first (latest price)
+    await putuskanKedaluwarsa(id);
     // One read instead of two (remote database): the branch check uses the loaded transaction.
     const tx = await loadTx(id);
     if (!tx || tx.branch.id !== s.branchId) throw new HttpError(404, 'Transaksi tidak ditemukan');
@@ -836,6 +866,9 @@ export async function transaksiRoutes(app: FastifyInstance) {
     // the screens move to the new step right away; the full state (timeline) follows one round trip later
     sendTx(t.counter_id, { ...tx, step, ...(tx.jenis === 'beli' ? { pembayaran: null } : {}) });
     await publishTx(t.counter_id);
+    // Jual: the check is finished (moving past "cek" the first time): the gold content goes to the customer
+    if (tx.jenis === 'jual' && keys.indexOf(step) > keys.indexOf('cek') && keys.indexOf(tx.step) <= keys.indexOf('cek'))
+      void kirimHasilPeriksa(id).catch((e) => req.log.error(e, 'WhatsApp hasil pemeriksaan'));
     return { ok: true };
   });
 
@@ -848,10 +881,13 @@ export async function transaksiRoutes(app: FastifyInstance) {
     if (t.status !== 'aktif' && !belumBayar) throw bad('Transaksi tidak aktif');
     // The payment was recorded and Finance is checking it: money may already be on the account, so Finance decides first.
     if (belumBayar && t.masuk_diajukan_at) throw bad('Pembayaran sedang diverifikasi Head Store / Finance — minta pembayaran dikembalikan ke CS dulu bila pembeli tidak jadi');
-    const b = await batalkan(t, cleanAlasan(t.jenis, req.body, true), 'petugas', s.nama);
+    const alasanBatal = cleanAlasan(t.jenis, req.body, true);
+    const b = await batalkan(t, alasanBatal, 'petugas', s.nama);
     await audit(id, s.nama, 'tx.cancel', { ...b, alasan: teksPembatalan(b), status: t.status });
     stopWeighing(t.counter_id);
     await publishTx(t.counter_id);
+    // the outlet does not accept the gold (anomalous content): the customer still gets the check result
+    if (t.jenis === 'jual' && alasanBatal.kode === 'emas_tidak_memenuhi') void kirimHasilPeriksa(id).catch((e) => req.log.error(e, 'WhatsApp hasil pemeriksaan'));
     return { ok: true };
   });
 

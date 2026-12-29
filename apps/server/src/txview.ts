@@ -169,6 +169,15 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     staff: { id: t.staff_id, nama: t.s_nama, foto: fileUrl(t.s_foto) },
     customer: t.customer,
     survey: t.survey,
+    // the request without the stored price lists (only their K24* goes to the screens)
+    konfirmasiHarga: t.konfirmasi_harga
+      ? {
+          ...t.konfirmasi_harga,
+          lama: { hargaMurni: Number(t.konfirmasi_harga.lama?.hargaMurni) },
+          baru: { hargaMurni: Number(t.konfirmasi_harga.baru?.hargaMurni) },
+        }
+      : null,
+    suratKuasa: t.surat_kuasa_path ? { url: `/api/tx/${t.id}/surat-kuasa`, at: new Date(t.surat_kuasa_at).toISOString(), oleh: t.surat_kuasa_oleh ?? null } : null,
     hargaMurni: t.harga_murni,
     biayaMeterai: Number(t.biaya_meterai ?? 0),
     biayaTransfer: Number(t.biaya_transfer ?? 0),
@@ -436,6 +445,8 @@ function buildTimeline(logs: any[], items: Item[], jenis: Transaction['jenis']):
               ? 'Permintaan ulasan Google dikirim ke WhatsApp Anda'
               : d.kind === 'hasil_cek'
                 ? 'Hasil Cek Emas dikirim ke WhatsApp Anda'
+                : d.kind === 'hasil_periksa'
+                  ? 'Hasil pemeriksaan kandungan emas dikirim ke WhatsApp Anda'
                 : d.kind === 'po_dibuat'
                   ? 'Bukti pemesanan (PO) dikirim ke WhatsApp Anda'
                   : d.kind === 'po_tiba'

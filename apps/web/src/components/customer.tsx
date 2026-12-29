@@ -1,8 +1,8 @@
-import { XRF_POINTS, XRF_SETELAH_BONGKAR, xrfSebelumBongkar, xrfSetelahBongkar, tahapXrf, itemSelesai, kadarAcuan, karat, karatAcuan, persen, rupiah, type Item, type Phase, type TimelineEntry } from '@rajaemas/shared';
+import { BATAS_TUNAI, NAMA_UNSUR, XRF_POINTS, XRF_SETELAH_BONGKAR, xrfSebelumBongkar, xrfSetelahBongkar, tahapXrf, itemSelesai, kadarAcuan, karat, karatAcuan, persen, rupiah, type Item, type Phase, type TimelineEntry } from '@rajaemas/shared';
 import { fmtTime, type FrameFeed } from '../api';
 import { SedangDiperiksa, UjiProgress } from './ui';
 
-export const ELEMENT_NAMES: Record<string, string> = { Au: 'Emas', Ag: 'Perak', Cu: 'Tembaga', Zn: 'Seng', Ni: 'Nikel', Pd: 'Paladium', Pt: 'Platina', Cd: 'Kadmium', Fe: 'Besi' };
+export const ELEMENT_NAMES: Record<string, string> = NAMA_UNSUR;
 export const ELEMENT_COLORS: Record<string, string> = { Au: '#D4AF37', Ag: '#a9b1bb', Cu: '#c46a3a', Zn: '#7f8fa6' };
 
 /**
@@ -218,12 +218,21 @@ export function AirReveal({ item, phase, live, feed, running, since }: { item: I
 
 export type AirLive = { densitas: number | null; kadar: number | null; karat: number | null; at: string };
 
-/** Cash payments for Jual (Raja Emas pays the seller) are limited to this per transaction; Beli LM has no cash limit. */
-export const BATAS_TUNAI = 10_000_000;
 
 /** Shown to the customer before signing: the cash limit, louder when this transaction is above it and cash is chosen. */
 export function BatasTunai({ total, tunai }: { total: number; tunai: boolean }) {
   const lewat = total > BATAS_TUNAI;
+  if (total < BATAS_TUNAI)
+    return (
+      <div className="batas-tunai" role="note">
+        <span className="ms" aria-hidden>
+          payments
+        </span>
+        <div>
+          Penjualan di bawah <b>{rupiah(BATAS_TUNAI)}</b> dibayar <b>tunai</b> di counter ini.
+        </div>
+      </div>
+    );
   return (
     <div className="batas-tunai" role="note">
       <span className="ms" aria-hidden>

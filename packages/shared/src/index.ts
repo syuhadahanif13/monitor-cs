@@ -74,6 +74,28 @@ export const XRF_POINTS: Record<Phase, number> = { awal: 5, validasi: 2 };
 
 export const SUMBER_OPTIONS = ['Sudah pernah', 'Kebetulan lewat', 'Dari keluarga/teman', 'BPRS', 'Instagram', 'TikTok', 'Google Maps', 'Lainnya'];
 export const KEPEMILIKAN_OPTIONS = ['Milik sendiri', 'Milik keluarga'];
+/** Finance answers a price-change request within this many minutes; after that the transaction follows the latest price. */
+export const KONFIRMASI_HARGA_MENIT = 30;
+/**
+ * The branch price changed while a jual was running (before the customer signed the BAST): CS asks Finance whether the
+ * transaction keeps the price it started with (awal) or follows the latest one (baru). Without an answer within
+ * KONFIRMASI_HARGA_MENIT the latest price applies (otomatis).
+ */
+export interface KonfirmasiHarga {
+  status: 'menunggu' | 'awal' | 'baru';
+  dimintaAt: string;
+  batasAt: string;
+  dimintaOleh: string;
+  /** K24* (Rp/g) of the price the transaction had and of the latest one */
+  lama: { hargaMurni: number };
+  baru: { hargaMurni: number };
+  diputusAt?: string | null;
+  diputusOleh?: string | null;
+  /** decided by the 30-minute limit, not by Finance */
+  otomatis?: boolean;
+}
+/** Does the customer have the purchase letter (surat pembelian) of the gold they sell? Asked on the tablet. */
+export const SURAT_PEMBELIAN_OPTIONS = ['Ada', 'Tidak ada'];
 export const JENIS_OPTIONS = ['Perhiasan', 'Logam mulia', 'Koin', 'Lainnya'];
 /**
  * Jenis transaksi dari sisi pelanggan: jual = pelanggan menjual emas (timbang + XRF), beli = pelanggan
@@ -114,6 +136,12 @@ export const ALASAN_BATAL: readonly AlasanBatal[] = [
 export const ALASAN_TOLAK_BONGKAR = { kode: 'tolak_bongkar', label: 'Pelanggan tidak bersedia perhiasan dibongkar' };
 /** Ditolak Head Store: bukan pilihan, dicatat otomatis dengan alasan Head Store sebagai catatan. */
 export const ALASAN_HEAD_STORE = { kode: 'ditolak_head_store', label: 'Ditolak Head Store' };
+/**
+ * Jual / tukar of gold that is not the customer's own (tablet answer, or the ownership statement): the owner's power of
+ * attorney must be uploaded before the customer signs, as evidence should a problem come up later.
+ */
+export const perluSuratKuasa = (tx: Pick<Transaction, 'jenis' | 'survey'>, statusMilik?: string | null) =>
+  tx.jenis !== 'beli' && tx.jenis !== 'cek' && [tx.survey?.kepemilikan, statusMilik].some((k) => !!k && k !== 'Milik sendiri');
 export const alasanBatalFor = (jenis: TxJenis, petugas: boolean) => ALASAN_BATAL.filter((a) => a.untuk.includes(jenis) && (petugas || !a.petugas));
 /** Siapa yang membatalkan, dan mengapa. Transaksi lama bisa tanpa kode. */
 export interface Pembatalan {
@@ -368,12 +396,6 @@ export interface AirLewat {
   oleh: string;
   alasan: string;
 }
-/** Quick reasons on the console for skipping the water scale (CS may also type another one). */
-export const ALASAN_LEWATI_AIR: readonly string[] = [
-  'Timbangan air rusak / tidak tersedia',
-  'Barang tidak bisa dicelup ke air',
-  'Pelanggan tidak bersedia',
-];
 
 /** Customer's answer to taking a jewellery piece apart after the first XRF test, per item. "tolak" on the last item ends the transaction. */
 export interface Bongkar {
@@ -616,7 +638,11 @@ export interface Transaction {
   customer: { nama: string; nik: string; hp: string; tglLahir?: string; alamat?: string; agama?: string; kota?: string; idJenis?: IdJenis; idNomor?: string; kewarganegaraan?: string };
   /** Identity check against population data (api.co.id), or a reasoned override when the service was down. */
   idv: { result: 'verified' | 'override'; referenceNumber?: string; checkedAt?: string; alasan?: string; by?: string; source?: 'pelanggan_terdaftar' } | null;
-  survey: { sumber?: string; kepemilikan?: string; jumlah?: number } | null;
+  survey: { sumber?: string; kepemilikan?: string; jumlah?: number; suratPembelian?: string } | null;
+  /** Branch price changed mid-transaction: CS's request to Finance and its decision (see KonfirmasiHarga). */
+  konfirmasiHarga?: KonfirmasiHarga | null;
+  /** Owner's power of attorney uploaded by CS (gold that is not the customer's own); the file is staff-only. */
+  suratKuasa?: { url: string; at: string; oleh: string | null } | null;
   /** Jual: e-meterai fee (Rp) taken off the total paid to the seller, fixed when the transaction started; 0 = none. */
   biayaMeterai?: number;
   /** Jual: CS chose to have the ownership letter signed on paper with a physical meterai instead of e-meterai. */
@@ -913,6 +939,14 @@ export function titikUtama(p: PhaseData): XrfPoint | null {
   return p.xrf.reduce((best, x) => (Math.abs(x.au - k) < Math.abs(best.au - k) ? x : best));
 }
 
+/** Indonesian names of the elements an XRF reading may report (others show by their symbol). */
+export const NAMA_UNSUR: Record<string, string> = { Au: 'Emas', Ag: 'Perak', Cu: 'Tembaga', Zn: 'Seng', Ni: 'Nikel', Pd: 'Paladium', Pt: 'Platina', Cd: 'Kadmium', Fe: 'Besi', Ir: 'Iridium', Ru: 'Rutenium', Rh: 'Rodium', Os: 'Osmium', W: 'Tungsten', Re: 'Renium', Sn: 'Timah', Pb: 'Timbal', Co: 'Kobalt', Cr: 'Kromium', Mn: 'Mangan', In: 'Indium', Ga: 'Galium', Ge: 'Germanium', Ti: 'Titanium', Bi: 'Bismut', Sb: 'Antimon', Si: 'Silikon', Al: 'Aluminium', Mo: 'Molibdenum', Ta: 'Tantalum', Nb: 'Niobium', Hf: 'Hafnium', V: 'Vanadium', Zr: 'Zirkonium', Se: 'Selenium', As: 'Arsen', Hg: 'Raksa', Te: 'Telurium', Tl: 'Talium' };
+/** Every element of a reading with a value above zero: gold first, then from the largest. */
+export const komposisi = (elements: Record<string, number> | null | undefined): [string, number][] =>
+  Object.entries(elements ?? {})
+    .filter(([, v]) => typeof v === 'number' && v > 0)
+    .sort((a, b) => (a[0] === 'Au' ? -1 : b[0] === 'Au' ? 1 : b[1] - a[1]));
+
 /**
  * The XRF point the customer may see (report, nota): only once CS settled the kadar (chose a point, a reading, the
  * average or typed a result) or the item is done; before that the customer sees no test point at all.
@@ -960,12 +994,6 @@ export const airTahap = (p: PhaseData, phase: Phase, jenis?: string | null) => (
 export const airDiwajibkan = (jenis: string | null | undefined, phase: Phase) => phase === 'awal' && (wajibAir(jenis) || perluBongkar(jenis, phase));
 /** CS skipped the water scale of this phase (the stage shows "Dilewati"). */
 export const airDilewati = (p: PhaseData) => !!p.airLewat;
-/**
- * CS may skip a required water test: there is an XRF result to price from, no water reading of this stage yet, and
- * (jewellery) the customer agreed to take the piece apart, since the water scale comes after that.
- */
-export const bolehLewatiAir = (p: PhaseData, phase: Phase, jenis?: string | null) =>
-  airDiwajibkan(jenis, phase) && !airDilewati(p) && p.xrf.length > 0 && !airTahap(p, phase, jenis).length && (!perluBongkar(jenis, phase) || bongkarSetuju(p));
 /** XRF 1 is complete: the tablet asks the customer about taking the piece apart. */
 export const siapTanyaBongkar = (p: PhaseData) => p.berat != null && xrfSebelumBongkar(p).length >= XRF_POINTS.awal;
 export const bongkarSetuju = (p: PhaseData) => p.bongkar?.status === 'setuju';
@@ -1189,6 +1217,11 @@ export const potonganTransfer = (tx: Transaction, phase: Phase | 'final' = 'fina
 export const potonganTx = (tx: Transaction, phase: Phase | 'final' = 'final') => potonganMeterai(tx, phase) + potonganTransfer(tx, phase);
 
 /** What changes hands: jual = gold value minus the e-meterai and bank admin fees (paid to the seller); beli = price of the bars. */
+/** Jual: cash payout is limited to this per transaction (above it the payout is a transfer). */
+export const BATAS_TUNAI = 10_000_000;
+/** Jual below BATAS_TUNAI (total without a transfer fee) is paid out in cash only: no transfer option at the BAST signature. */
+export const jualHanyaTunai = (tx: Transaction) => tx.jenis === 'jual' && totalTx({ ...tx, bank: null }, 'final') < BATAS_TUNAI;
+
 export function totalTx(tx: Transaction, phase: Phase | 'final'): number {
   const nilai = nilaiEmasTx(tx, phase);
   const m = potonganTx(tx, phase);
@@ -1470,7 +1503,7 @@ export function waMessage(tx: Transaction, origin: string): string {
  * these names, categories and bodies; a template that is not approved yet is refused by the gateway.
  * The name can be overridden per template with WA_TEMPLATE_<KEY> (e.g. WA_TEMPLATE_DANA_TERKIRIM).
  */
-export type WaKind = 'dana_diproses' | 'dana_terkirim' | 'beli_selesai' | 'hasil_cek' | 'minta_ulasan' | 'po_dibuat' | 'po_tiba';
+export type WaKind = 'dana_diproses' | 'dana_terkirim' | 'beli_selesai' | 'hasil_cek' | 'hasil_periksa' | 'minta_ulasan' | 'po_dibuat' | 'po_tiba';
 export const WA_TEMPLATES: Record<WaKind, { name: string; kategori: 'UTILITY' | 'MARKETING'; kapan: string; body: string; contoh: string[] }> = {
   dana_diproses: {
     name: 're_dana_diproses',
@@ -1503,6 +1536,15 @@ export const WA_TEMPLATES: Record<WaKind, { name: string; kategori: 'UTILITY' | 
     body:
       'Halo {{1}}, pemeriksaan emas Anda {{2}} di {{3}} sudah selesai. Hasil: {{4}}.\n\nHasil lengkap dan laporan uji kadar emas: {{5}}\n\nSimpan pesan ini sebagai bukti pemeriksaan. Terima kasih.',
     contoh: ['Siti Rahayu', 'RE/2026/00063', 'RAJA EMAS - PUSAT', '1 item, berat bersih 5,120 g, kadar emas 75,40% (18K)', 'https://monitor-cs.rajaemas.cloud/hasil/abc123'],
+  },
+  // same approved template as hasil_cek (same body and variables): Jual gets the gold content too
+  hasil_periksa: {
+    name: 're_hasil_cek',
+    kategori: 'UTILITY',
+    kapan: 'Jual: CS menyelesaikan pemeriksaan emas, atau membatalkan karena emas tidak memenuhi syarat (kandungan anomali)',
+    body:
+      'Halo {{1}}, pemeriksaan emas Anda {{2}} di {{3}} sudah selesai. Hasil: {{4}}.\n\nHasil lengkap dan laporan uji kadar emas: {{5}}\n\nSimpan pesan ini sebagai bukti pemeriksaan. Terima kasih.',
+    contoh: ['Siti Rahayu', 'RE/2026/00063', 'RAJA EMAS - PUSAT', 'item 1 kadar 75,40% (18K), Au 75,40% · Ag 4,60% · Cu 20,00%', 'Laporan uji XRF item 1 (PDF): https://monitor-cs.rajaemas.cloud/api/public/laporan/abc/pdf'],
   },
   po_dibuat: {
     name: 're_po_dibuat',
@@ -1567,6 +1609,30 @@ export function waTautan(tx: Transaction, origin: string): string {
   return ada.join(' · ');
 }
 
+/** Gold content of every item with a result, on one line (a template variable holds no line breaks): kadar, karat, elements. */
+export function ringkasKandungan(tx: Transaction): string {
+  const bagian = tx.items.flatMap((it) => {
+    const t = titikTampil(it);
+    const k = kadarAcuan(finalPhase(it));
+    if (!t || k == null) return [];
+    const unsur = komposisi(t.elements).map(([el, v]) => `${el} ${persen(v)}`).join(' · ');
+    return [`item ${it.no} ${it.nama || it.jenis} kadar ${persen(k)} (${karatAcuan(finalPhase(it)) ?? karat(k)}K)${unsur ? `, ${unsur}` : ''}`];
+  });
+  const teks = bagian.join('; ');
+  return teks.length > 700 ? `${teks.slice(0, 680)}… (lengkap di laporan)` : teks || 'belum ada hasil uji';
+}
+/** The XRF report (PDF) of every item with a result, for the links variable. */
+export function laporanTautan(tx: Transaction, origin: string): string {
+  const abs = (u: string) => (u.startsWith('/') ? origin + u : u);
+  const ada = tx.items.filter((it) => it.reportUrl && titikTampil(it)).map((it) => `Laporan uji XRF item ${it.no} (PDF): ${abs(laporanPdfUrl(it.reportUrl!))}`);
+  let teks = '';
+  for (const a of ada) {
+    if ((teks + ' · ' + a).length > WA_TAUTAN_MAKS) break;
+    teks = teks ? `${teks} · ${a}` : a;
+  }
+  return teks || origin;
+}
+
 export function waPesan(kind: WaKind, tx: Transaction, origin: string): WaPesan {
   const total = rupiah(totalTx(tx, 'final'));
   const nota = waTautan(tx, origin);
@@ -1583,6 +1649,7 @@ export function waPesan(kind: WaKind, tx: Transaction, origin: string): WaPesan 
     const ringkas = `${tx.items.length} item, berat bersih ${gram(totalBersih(tx, 'final'))}${one != null ? `, kadar emas ${persen(one)} (${karat(one)}K)` : ''}`;
     params = [tx.customer.nama, tx.no, tx.branch.nama, ringkas, nota];
   }
+  else if (kind === 'hasil_periksa') params = [tx.customer.nama, tx.no, tx.branch.nama, ringkasKandungan(tx), laporanTautan(tx, origin)];
   else if (kind === 'po_dibuat')
     params = [tx.customer.nama, tx.no, tx.branch.nama, total, `${tx.beli.length} keping logam mulia`, tanggalPanjang(tx.po?.estimasi), tx.notaUrl ? origin + tx.notaUrl : origin];
   else if (kind === 'po_tiba') params = [tx.customer.nama, tx.no, `${tx.beli.length} keping logam mulia`, tx.branch.nama, tx.notaUrl ? origin + tx.notaUrl : origin];

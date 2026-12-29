@@ -12,6 +12,7 @@ import {
   DOC_TITLE,
   HUBUNGAN_OPTIONS,
   KEPEMILIKAN_OPTIONS,
+  SURAT_PEMBELIAN_OPTIONS,
   SUMBER_OPTIONS, 
   itemSelesai,
   itemBeres,
@@ -33,7 +34,7 @@ import {
   identitas,
   finalPhase,
   kadarAcuan,
-  phaseStarted, laporanPdfUrl, nilaiEmasTx, potonganMeterai, potonganTransfer, potonganTx, BATAS_BIAYA_TRANSFER, biayaTransferBank } from '@rajaemas/shared';
+  phaseStarted, laporanPdfUrl, jualHanyaTunai, nilaiEmasTx, potonganMeterai, potonganTransfer, potonganTx, BATAS_BIAYA_TRANSFER, biayaTransferBank } from '@rajaemas/shared';
 import PdfHalaman from '../../components/PdfHalaman';
 import TidakJadi from '../../components/TidakJadi';
 import { api, useCounterLive } from '../../api';
@@ -238,7 +239,7 @@ export default function Tablet() {
 }
 
 function Welcome({ tx, post }: { tx: Transaction; post: (p: string, b: unknown) => void }) {
-  const [s, setS] = useState({ sumber: tx.survey?.sumber, kepemilikan: tx.survey?.kepemilikan, jumlah: tx.survey?.jumlah ?? 1 });
+  const [s, setS] = useState({ sumber: tx.survey?.sumber, kepemilikan: tx.survey?.kepemilikan, jumlah: tx.survey?.jumlah ?? 1, suratPembelian: tx.survey?.suratPembelian });
   const update = (patch: Partial<typeof s>) => {
     const next = { ...s, ...patch };
     setS(next);
@@ -314,8 +315,26 @@ function Welcome({ tx, post }: { tx: Transaction; post: (p: string, b: unknown) 
                     </button>
                   ))}
                 </div>
+                {s.kepemilikan && s.kepemilikan !== 'Milik sendiri' && tx.jenis !== 'cek' && (
+                  <small className="sapa-catatan">Emas milik orang lain wajib disertai surat kuasa dari pemiliknya. Serahkan kepada petugas untuk difoto.</small>
+                )}
               </div>
               <hr />
+              {tx.jenis !== 'cek' && (
+                <>
+                  <div className="sapa-isian">
+                    <label>Apakah ada surat pembelian emas ini?</label>
+                    <div className="sapa-pilihan">
+                      {SURAT_PEMBELIAN_OPTIONS.map((o) => (
+                        <button type="button" key={o} className={s.suratPembelian === o ? 'on' : ''} onClick={() => update({ suratPembelian: o })}>
+                          {o}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <hr />
+                </>
+              )}
             </>
           )}
           <div className="sapa-isian">
@@ -665,7 +684,10 @@ function RekeningIsian({ r, aktif, onPilih, judul }: { r: Rekening; aktif?: bool
 }
 
 function Review({ tx: txAsli, post, token }: { tx: Transaction; post: (p: string, b: unknown) => Promise<unknown> | void; token: string }) {
-  const [metode, setMetode] = useState<'transfer' | 'tunai'>('transfer');
+  // Jual under BATAS_TUNAI: cash only, the transfer option does not show
+  const hanyaTunai = jualHanyaTunai(txAsli);
+  const [pilihMetode, setMetode] = useState<'transfer' | 'tunai'>('transfer');
+  const metode = hanyaTunai ? 'tunai' : pilihMetode;
   const r1 = useRekening(token, post, 1);
   // the bank being chosen decides the admin fee (transfer to a non-BCA account under Rp20 juta), shown before signing
   const tx: Transaction = { ...txAsli, bank: metode === 'transfer' && r1.bankName ? { bank: r1.bankName, bankCode: r1.bankCode, norek: r1.norek, atasNama: txAsli.customer.nama } : null };
@@ -758,9 +780,11 @@ function Review({ tx: txAsli, post, token }: { tx: Transaction; post: (p: string
         <section className="card tb-rekening">
           <h2>Cara menerima dana</h2>
           <div className="tb-metode">
-            <button type="button" className={metode === 'transfer' ? 'on' : ''} onClick={() => setMetode('transfer')}>
-              <span className="ms" aria-hidden>account_balance</span> Transfer bank
-            </button>
+            {!hanyaTunai && (
+              <button type="button" className={metode === 'transfer' ? 'on' : ''} onClick={() => setMetode('transfer')}>
+                <span className="ms" aria-hidden>account_balance</span> Transfer bank
+              </button>
+            )}
             <button type="button" className={metode === 'tunai' ? 'on' : ''} onClick={() => setMetode('tunai')}>
               <span className="ms" aria-hidden>payments</span> Tunai
             </button>

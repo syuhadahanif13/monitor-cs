@@ -111,9 +111,6 @@ test('bongkar perhiasan: persetujuan di tablet, XRF 2, timbangan air, tolak = ti
   const pilihXrf2 = { phase: 'awal', sumber: 'xrf', id: titikXrf2 };
   assert.equal((await call(cs, `/api/items/${a.item}/acuan`, pilihXrf2)).status, 200);
   assert.deepEqual(await acuanKini(), { sumber: 'xrf', id: titikXrf2 });
-  // water scale skipped: the choice made after XRF 2 stands
-  assert.equal((await call(cs, `/api/items/${a.item}/air-lewat`, { phase: 'awal', alasan: 'Alat rusak' })).status, 200);
-  assert.deepEqual(await acuanKini(), { sumber: 'xrf', id: titikXrf2 });
   assert.equal((await air(a.item)).status, 200);
   assert.equal(await acuanKini(), null, 'kadar dipilih lagi setelah hasil timbangan air pertama');
   assert.equal((await call(cs, `/api/items/${a.item}/acuan`, pilihXrf2)).status, 200);

@@ -62,28 +62,34 @@ test('biaya admin transfer selain BCA di bawah Rp20 juta', { skip: TEST_DATABASE
     return { total: Number(t.total), surat: d.content };
   };
 
-  // Non-BCA under Rp20 juta: e-meterai fee and the Rp6.500 bank admin fee come off what Finance pays.
-  const a = await jual(4);
+  // Under Rp10 juta (4 g → Rp7.920.000) a sale is paid in cash only: transfer is refused.
+  const z = await jual(4);
+  const tolak = await app.inject({ method: 'POST', url: `/api/display/${z.token}/finalize`, payload: { signature: ttd, setuju: true, metode: 'transfer', bank: 'BRI', norek: '1234567088' } });
+  assert.equal(tolak.statusCode, 400, tolak.body);
+  assert.match(tolak.json().error, /dibayar tunai/);
+
+  // Non-BCA under Rp20 juta (6 g → Rp11.880.000): e-meterai fee and the Rp6.500 bank admin fee come off what Finance pays.
+  const a = await jual(6);
   await tandatangan(a.token, { metode: 'transfer', bank: 'BRI', norek: '1234567088' });
   const ha = await hasil(a.id);
-  assert.equal(ha.total, 7_920_000 - 12_000 - 6_500);
-  assert.equal(ha.surat.nilai_emas, 7_920_000);
+  assert.equal(ha.total, 11_880_000 - 12_000 - 6_500);
+  assert.equal(ha.surat.nilai_emas, 11_880_000);
   assert.equal(ha.surat.biaya_meterai, 12_000);
   assert.equal(ha.surat.biaya_transfer, 6_500);
   assert.equal(ha.surat.total, ha.total);
 
   // BCA: no admin fee.
-  const b = await jual(4);
+  const b = await jual(6);
   await tandatangan(b.token, { metode: 'transfer', bank: 'BCA', norek: '1234567089' });
   const hb = await hasil(b.id);
-  assert.equal(hb.total, 7_920_000 - 12_000);
+  assert.equal(hb.total, 11_880_000 - 12_000);
   assert.equal(hb.surat.biaya_transfer, undefined);
 
   // blu / BCA Syariah: Rp2.500.
-  const e = await jual(4);
+  const e = await jual(6);
   await tandatangan(e.token, { metode: 'transfer', bank: 'BCA Syariah', norek: '7123456789' });
   const he = await hasil(e.id);
-  assert.equal(he.total, 7_920_000 - 12_000 - 2_500);
+  assert.equal(he.total, 11_880_000 - 12_000 - 2_500);
   assert.equal(he.surat.biaya_transfer, 2_500);
 
   // Cash: no admin fee.
