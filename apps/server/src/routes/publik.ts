@@ -11,6 +11,7 @@ import { publishTx } from '../realtime.ts';
 import { env } from '../env.ts';
 import { kuotaMeterai, meteraiEnabled, pilihMeteraiKertas, ulangiMeterai, webhookMeterai, webhookSah } from '../meterai.ts';
 import { loadDocument, parseDocSlug } from '../documents.ts';
+import { eMeteraiDiubah, setEMeteraiAktif } from '../pengaturan.ts';
 import { HttpError, bad, isAdmin, staffOf, txForStaff } from './bersama.ts';
 
 export async function publikRoutes(app: FastifyInstance) {
@@ -142,13 +143,27 @@ export async function publikRoutes(app: FastifyInstance) {
       `SELECT count(*) FILTER (WHERE status IN ('antre','proses'))::int AS antre, count(*) FILTER (WHERE status = 'gagal')::int AS gagal,
               count(*) FILTER (WHERE status = 'selesai')::int AS selesai FROM meterai`,
     );
-    const base = { aktif: meteraiEnabled(), dimatikan: !env.ezMeteraiAktif, webhook: !!env.ezMeteraiWebhookToken, webhookUrl: env.publicWebUrl + '/api/webhooks/ezmeterai', ...n };
+    const base = { aktif: meteraiEnabled(), dimatikan: !env.ezMeteraiAktif, bisaUbah: s.role === 'superadmin', diubah: eMeteraiDiubah(), webhook: !!env.ezMeteraiWebhookToken, webhookUrl: env.publicWebUrl + '/api/webhooks/ezmeterai', ...n };
     if (!base.aktif) return { ...base, kuota: null, error: null };
     try {
       return { ...base, kuota: await kuotaMeterai(), error: null };
     } catch (e: any) {
       return { ...base, kuota: null, error: e.message as string };
     }
+  });
+
+  // Superadmin switches e-meterai on or off for every branch (no server restart). Off: new letters are signed on paper
+  // with a physical meterai and jual is not charged the Rp12.000 materai fee (also running ones before the BAST signature).
+  app.put('/api/admin/meterai/aktif', async (req) => {
+    const s = staffOf(req);
+    if (s.role !== 'superadmin') throw new HttpError(403, 'Khusus admin pusat');
+    const aktif = (req.body as { aktif?: unknown } | null)?.aktif;
+    if (typeof aktif !== 'boolean') throw bad('Pilih nyala atau mati');
+    const { counters } = await setEMeteraiAktif(aktif, s.nama);
+    await audit(null, s.nama, 'pengaturan.emeterai', { aktif, transaksiDiubah: counters.length });
+    // the setting is saved already: one counter that cannot be refreshed never fails the switch
+    for (const c of counters) await publishTx(c).catch((e) => req.log.warn(e, 'publish setelah sakelar e-meterai'));
+    return { ok: true, aktif, transaksiDiubah: counters.length };
   });
 
   app.get('/api/public/nota/:slug', async (req) => {

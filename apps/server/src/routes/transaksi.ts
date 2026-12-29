@@ -37,6 +37,7 @@ import { cleanAgama, cleanDob, readIdDoc, readKtp } from '../ktp.ts';
 import { IdvError, idvEnabled, verifyIdentity } from '../idv.ts';
 import { enqueueVerifiedCustomerByNik } from '../customerverified.ts';
 import { audit, one, pool, q } from '../db.ts';
+import { env } from '../env.ts';
 import { reportSlug, type StaffSession } from '../auth.ts';
 import { loadTx, loadTxMany, notaUrlOf, hasilUrlOf, berkasUrlOf } from '../txview.ts';
 import { fileUrl, saveFile, readStored, kompres, kirimFilePribadi } from '../storage.ts';
@@ -505,8 +506,8 @@ export async function transaksiRoutes(app: FastifyInstance) {
                                        google_review, google_reviewed_at, biaya_meterai, biaya_transfer)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, CASE WHEN $13 THEN 'sudah' ELSE 'belum' END, CASE WHEN $13 THEN now() END, $14, $15) RETURNING id, no`,
             [no, s.branchId, cid, s.sid, JSON.stringify({ ...cust, tglLahir: tglLahir ?? undefined }), harga.hargaMurni, ktpPath, idv && JSON.stringify(idv), jenis, hargaTabel && JSON.stringify(hargaTabel), hj && JSON.stringify(hj), demo, sudahUlasan,
-             // Jual: the e-meterai fee is taken off the seller's total
-             jenis === 'jual' ? BIAYA_METERAI : 0,
+             // Jual: the e-meterai fee is taken off the seller's total, only while e-meterai is switched on (Pengaturan)
+             jenis === 'jual' && env.ezMeteraiAktif ? BIAYA_METERAI : 0,
              // Jual: the bank admin fee for a non-BCA payout (applies only when such an account is chosen, see potonganTransfer)
              jenis === 'jual' ? BIAYA_TRANSFER : 0],
           )

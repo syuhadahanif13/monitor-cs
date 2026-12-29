@@ -105,6 +105,9 @@ const ROLE_NAMA: Record<string, string> = {
 interface MeteraiStatusInfo {
   aktif: boolean;
   dimatikan: boolean;
+  /** Superadmin may switch e-meterai on or off here. */
+  bisaUbah: boolean;
+  diubah: { at: string; oleh: string | null } | null;
   webhook: boolean;
   webhookUrl: string;
   antre: number;
@@ -115,11 +118,29 @@ interface MeteraiStatusInfo {
 }
 
 /** E-meterai (ezMeterai): is it on, quota left, and what still has to be set up there. */
-function MeteraiCard() {
+function MeteraiCard({ toast }: { toast: (m: string) => void }) {
   const [d, setD] = useState<MeteraiStatusInfo | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => api<MeteraiStatusInfo>('/api/admin/meterai').then(setD, () => {});
   useEffect(() => {
-    api<MeteraiStatusInfo>('/api/admin/meterai').then(setD, () => {});
+    void load();
   }, []);
+  const ubah = async (aktif: boolean) => {
+    const teks = aktif
+      ? 'Nyalakan e-meterai? Surat kepemilikan Jual Rp5 juta ke atas dibubuhi e-meterai dan dipotong biaya materai Rp12.000, juga transaksi berjalan yang belum TTD BAST.'
+      : 'Matikan e-meterai? Surat ditandatangani di kertas dengan meterai tempel dan Jual tidak dipotong biaya materai Rp12.000, juga transaksi berjalan yang belum TTD BAST.';
+    if (!confirm(teks)) return;
+    setBusy(true);
+    try {
+      const r = await api<{ transaksiDiubah: number }>('/api/admin/meterai/aktif', { method: 'PUT', body: { aktif } });
+      toast(`E-meterai ${aktif ? 'dinyalakan' : 'dimatikan'}${r.transaksiDiubah ? ` · biaya materai ${r.transaksiDiubah} transaksi berjalan disesuaikan` : ''}`);
+      await load();
+    } catch (e: any) {
+      toast(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="card">
       <header>
@@ -130,9 +151,22 @@ function MeteraiCard() {
         {!d && <div className="muted">Memeriksa ezMeterai…</div>}
         {d?.dimatikan && (
           <p className="muted" style={{ margin: 0 }}>
-            E-meterai sedang dimatikan: surat ditandatangani di kertas dengan meterai tempel. Untuk menyalakan lagi, isi <code>EZMETERAI_AKTIF=1</code> di
-            server.
+            E-meterai sedang dimatikan: surat ditandatangani di kertas dengan meterai tempel dan transaksi Jual tidak dipotong biaya materai.
+            {!d.bisaUbah && ' Hanya admin pusat yang dapat menyalakannya lagi.'}
           </p>
+        )}
+        {d?.bisaUbah && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', margin: '12px 0' }}>
+            <button type="button" className={`btn sm ${d.dimatikan ? 'gold' : 'ghost'}`} disabled={busy} onClick={() => void ubah(d.dimatikan)}>
+              {d.dimatikan ? 'Nyalakan e-meterai' : 'Matikan e-meterai'}
+            </button>
+            {d.diubah && (
+              <small className="muted">
+                Terakhir diubah {new Date(d.diubah.at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}
+                {d.diubah.oleh ? ` oleh ${d.diubah.oleh}` : ''}
+              </small>
+            )}
+          </div>
         )}
         {d && !d.aktif && !d.dimatikan && (
           <p className="muted" style={{ margin: 0 }}>
@@ -1299,7 +1333,7 @@ export default function Pengaturan() {
             </div>
           </div>
 
-          <MeteraiCard />
+          <MeteraiCard toast={showToast} />
 
           <div className="card">
             <header>Tambah petugas</header>

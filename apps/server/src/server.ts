@@ -20,6 +20,7 @@ import { antrianRoutes, startAntrian } from './antrian.ts';
 import { startIonbitKunjungan } from './ionbitkunjungan.ts';
 import { startCustomerVerifiedPublisher } from './customerverified.ts';
 import { startBackplane } from './backplane.ts';
+import { startPengaturan } from './pengaturan.ts';
 import { metricsRoutes } from './metrics.ts';
 import { edgeOtaRoutes } from './edgeota.ts';
 import { isLeader, onLeadership, startLeaderElection, withSchemaLock } from './leader.ts';
@@ -55,6 +56,8 @@ for (let attempt = 1; ; attempt++) {
 }
 // Redis backplane between processes + one leader for the background loops (Fase 2 ketahanan).
 startBackplane();
+// Settings a superadmin switches in the app (e-meterai on/off): every process keeps them in memory.
+await startPengaturan();
 startLeaderElection();
 // Official gold prices (api-harga): every process loads the database copy; only the leader
 // fetches the API and writes the copy, followers re-read it (see harga.ts).
