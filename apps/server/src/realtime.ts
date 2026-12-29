@@ -845,7 +845,7 @@ export function joinAgent(counterId: string, ws: WebSocket, shared = false): boo
   r.remoteAgentConnId = null;
   publish({ t: 'agent_join', counterId, connId: r.agentConnId, edgeKey: edgeKeyOfWs(ws) });
   broadcast(counterId, { type: 'agent', online: true });
-  void publishTx(counterId);
+  void publishTx(counterId).catch(() => {}); // a transient DB failure on edge join must not crash the process
   if (!shared) {
     void sendScaleRoi(counterId).catch(() => {});
     void sendAirRoi(counterId).catch(() => {});
@@ -881,11 +881,14 @@ export function joinAgent(counterId: string, ws: WebSocket, shared = false): boo
       return;
     }
     if (msg?.type === 'edge_capabilities') {
-      // once per socket: a shared edge has a handler per counter it serves
-      if (sharedRooms(ws)[0] === counterId) {
-        terimaKemampuan(ws, msg);
-        if (msg.sumber_daya) terimaSumberDaya(msg, counterId);
-      }
+      // Every handler records the capability before reading it back for its own counter: the first
+      // handler to run is not necessarily sharedRooms(ws)[0] (room order ≠ join order), so guarding
+      // terimaKemampuan left that counter on the previous (stale) capability — kameraVideo kosong
+      // "encoder belum diperiksa" while its siblings already had the good report. terimaKemampuan is
+      // idempotent per socket (same report: no second log line). Only the resource metrics stay
+      // once-per-socket, so one edge is not counted once per counter it serves.
+      terimaKemampuan(ws, msg);
+      if (sharedRooms(ws)[0] === counterId && msg.sumber_daya) terimaSumberDaya(msg, counterId);
       setEdgeVideo(counterId, kemampuanEdge(ws));
       kabariJpeg(counterId);
       return publishEdge(counterId, r);
