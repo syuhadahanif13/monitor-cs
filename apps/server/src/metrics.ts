@@ -6,6 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { env } from './env.ts';
 import { backplaneEnabled, frameStats, melangganFrame, originId, shardOf, shardStats, type FrameStat } from './backplane.ts';
 import { statVideo, videoMetrik } from './video.ts';
+import { metrikSumberDaya } from './sumberdaya.ts';
 
 const METRICS: [keyof FrameStat, string, string][] = [
   ['published', 'mcs_frame_published_total', 'Frame kamera yang dikirim proses ini ke channel Redis counter'],
@@ -17,6 +18,9 @@ const METRICS: [keyof FrameStat, string, string][] = [
   ['webp', 'mcs_frame_webp_total', 'Gambar WebP yang diterima dari edge'],
   ['webpBytes', 'mcs_frame_webp_bytes_total', 'Byte gambar WebP yang diterima dari edge'],
   ['snapshotBytes', 'mcs_frame_snapshot_bytes_total', 'Byte gambar terakhir (snapshot) yang ditulis ke Redis'],
+  ['snapshotMinta', 'mcs_frame_snapshot_requests_total', 'Snapshot yang diminta proses ini dari proses pemegang edge'],
+  ['snapshotJawab', 'mcs_frame_snapshot_answered_total', 'Snapshot yang diminta proses lain dan ditulis proses ini (pemegang edge)'],
+  ['snapshotGagal', 'mcs_frame_snapshot_timeouts_total', 'Snapshot yang diminta tetapi tidak dijawab dalam 1,5 detik'],
 ];
 
 export function metricsText(): string {
@@ -63,6 +67,8 @@ export function metricsText(): string {
   lines.push('# HELP mcs_webrtc_fallback_jpeg_total Layar yang kembali ke JPEG setelah mencoba WebRTC', '# TYPE mcs_webrtc_fallback_jpeg_total counter');
   for (const [alasan, n] of videoMetrik.fallback) lines.push(`mcs_webrtc_fallback_jpeg_total{proses="${proses}",alasan="${alasan}"} ${n}`);
   if (!videoMetrik.fallback.size) lines.push(`mcs_webrtc_fallback_jpeg_total{proses="${proses}",alasan="ice"} 0`);
+  // board resources of the edges this process holds (edge 1.8.2+)
+  lines.push(...metrikSumberDaya());
   return lines.join('\n') + '\n';
 }
 

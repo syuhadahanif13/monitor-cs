@@ -65,7 +65,7 @@ export async function checkerRoutes(app: FastifyInstance) {
     const hari = Math.min(90, Math.max(1, Number(f.hari) || 14));
     const [antrean, perHari, perCabang, posisi, penerimaan] = await Promise.all([
       q(
-        `SELECT t.id, t.no, t.status, t.step, t.jenis, t.created_at, t.customer->>'nama' AS nama, c.nama AS counter, s.nama AS cs, b.nama AS branch,
+        `SELECT t.id, t.no, t.status, t.step, t.jenis, t.buyback_lm, t.created_at, t.customer->>'nama' AS nama, c.nama AS counter, s.nama AS cs, b.nama AS branch,
                 count(i.id)::int AS item, count(i.id) FILTER (WHERE i.awal_berat IS NOT NULL)::int AS ditimbang
            FROM transactions t JOIN counters c ON c.id = t.counter_id JOIN staff s ON s.id = t.staff_id JOIN branches b ON b.id = t.branch_id
            LEFT JOIN items i ON i.tx_id = t.id
@@ -137,7 +137,7 @@ export async function checkerRoutes(app: FastifyInstance) {
     const hari = (req.query as { hari?: string }).hari ?? '';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(hari)) throw bad('Tanggal tidak valid');
     const rows = await q(
-      `SELECT t.id, t.no, t.status, t.jenis, t.created_at, t.customer->>'nama' AS nama, c.nama AS counter, s.nama AS cs, b.nama AS branch,
+      `SELECT t.id, t.no, t.status, t.jenis, t.buyback_lm, t.created_at, t.customer->>'nama' AS nama, c.nama AS counter, s.nama AS cs, b.nama AS branch,
               t.total, t.invalid_at, count(i.id)::int AS item, COALESCE(sum(${BERAT}), 0)::float AS berat
          FROM transactions t JOIN counters c ON c.id = t.counter_id JOIN staff s ON s.id = t.staff_id JOIN branches b ON b.id = t.branch_id
          LEFT JOIN items i ON i.tx_id = t.id

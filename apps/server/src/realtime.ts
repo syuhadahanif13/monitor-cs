@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { terimaSumberDaya } from './sumberdaya.ts';
 import type { WebSocket } from 'ws';
 import type { ScaleReading, ScaleSource, Transaction } from '@rajaemas/shared';
 import { one, q } from './db.ts';
@@ -8,6 +9,8 @@ import { onPanggilan, panggilanCounter } from './antrian.ts';
 import {
   ambilAirFoto,
   ambilSnapshot,
+  ambilSnapshotSegar,
+  aturPemegang,
   backplaneEnabled,
   berhentiFrame,
   frameStat,
@@ -844,7 +847,7 @@ export function joinAgent(counterId: string, ws: WebSocket, shared = false): boo
   r.remoteAgentConnId = null;
   publish({ t: 'agent_join', counterId, connId: r.agentConnId, edgeKey: edgeKeyOfWs(ws) });
   broadcast(counterId, { type: 'agent', online: true });
-  void publishTx(counterId);
+  void publishTx(counterId).catch(() => {}); // a transient DB failure on edge join must not crash the process
   if (!shared) {
     void sendScaleRoi(counterId).catch(() => {});
     void sendAirRoi(counterId).catch(() => {});
@@ -874,9 +877,20 @@ export function joinAgent(counterId: string, ws: WebSocket, shared = false): boo
       for (const fn of edgeStatusHooks) fn(counterId, msg.status);
       return;
     }
+    if (msg?.type === 'edge_sumber_daya') {
+      // board CPU/RAM/temperature every 60 s (edge 1.8.2+); once per socket like the capabilities
+      if (sharedRooms(ws)[0] === counterId) terimaSumberDaya(msg, counterId);
+      return;
+    }
     if (msg?.type === 'edge_capabilities') {
-      // once per socket: a shared edge has a handler per counter it serves
-      if (sharedRooms(ws)[0] === counterId) terimaKemampuan(ws, msg);
+      // Every handler records the capability before reading it back for its own counter: the first
+      // handler to run is not necessarily sharedRooms(ws)[0] (room order ≠ join order), so guarding
+      // terimaKemampuan left that counter on the previous (stale) capability — kameraVideo kosong
+      // "encoder belum diperiksa" while its siblings already had the good report. terimaKemampuan is
+      // idempotent per socket (same report: no second log line). Only the resource metrics stay
+      // once-per-socket, so one edge is not counted once per counter it serves.
+      terimaKemampuan(ws, msg);
+      if (sharedRooms(ws)[0] === counterId && msg.sumber_daya) terimaSumberDaya(msg, counterId);
       setEdgeVideo(counterId, kemampuanEdge(ws));
       kabariJpeg(counterId);
       return publishEdge(counterId, r);
@@ -1201,17 +1215,23 @@ export function latestFrame(counterId: string, cam: CamRole, maxAgeMs = 10_000):
   return f && Date.now() - f.at < maxAgeMs ? f.buf : null;
 }
 
+/** The counter's edge (or a device camera) is connected to this process. */
+function pegangEdge(counterId: string): boolean {
+  const r = rooms.get(counterId);
+  return !!r && (!!r.agent || r.deviceCams.size > 0);
+}
+aturPemegang(pegangEdge);
+
 /**
- * Newest picture of a camera wherever the edge is connected: this process's own, else the snapshot in Redis
- * (written by the process holding the edge, at most once a second). For photo proof and the AI reading.
+ * Newest picture of a camera wherever the edge is connected: this process's own, else the one the process holding
+ * the edge writes to Redis on request (ambilSnapshotSegar). For photo proof and the AI reading.
  */
 export async function latestFrameInfo(counterId: string, cam: CamRole, maxAgeMs = 10_000): Promise<{ at: number; buf: Buffer } | null> {
   const f = room(counterId).frames.get(cam);
   const own = f && Date.now() - f.at < maxAgeMs ? { at: f.at, buf: f.buf } : null;
   // own picture is current when this process holds the edge or listens to the counter's frames
-  if (own || !backplaneEnabled()) return own;
-  const s = await ambilSnapshot(counterId, cam);
-  return s && Date.now() - s.at < maxAgeMs ? s : null;
+  if (own || !backplaneEnabled() || pegangEdge(counterId)) return own;
+  return ambilSnapshotSegar(counterId, cam, maxAgeMs);
 }
 export async function frameTerbaru(counterId: string, cam: CamRole, maxAgeMs = 10_000): Promise<Buffer | null> {
   return (await latestFrameInfo(counterId, cam, maxAgeMs))?.buf ?? null;

@@ -53,7 +53,9 @@
             }
           ]
         },
-        "options": {}
+        "options": {},
+        "includeOtherFields": true,
+        "include": "all"
       }
     },
     {
@@ -149,6 +151,75 @@
         120
       ],
       "parameters": {}
+    },
+    {
+      "id": "b1",
+      "name": "Edge menyala",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        -200
+      ],
+      "webhookId": "edge-menyala",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "edge-menyala",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Monitor CS EDGE_OTA_TOKEN"
+        }
+      }
+    },
+    {
+      "id": "b2",
+      "name": "Dari edge menyala?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        330,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.body ? $json.body.event : '' }}",
+              "rightValue": "edge_menyala",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b3",
+      "name": "Edge yang menyala",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        -260
+      ],
+      "parameters": {
+        "jsCode": "// Orange Pi baru menyala (dikirim server: EDGE_OTA_N8N_WEBHOOK). Minta update sekarang juga, di luar jadwal.\n// Server tetap memeriksa versi target, loket kosong, dan jeda gagal 6 jam; bila belum bisa, putaran terjadwal mengambilnya.\nconst cfg = $('Pengaturan').first().json;\nconst cabang = String(cfg.cabang || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);\nconst e = $json.body || {};\nif (e.event !== 'edge_menyala' || !e.counterId || !e.ota) return [];\nif (cabang.length && !cabang.includes(String(e.cabang || '').toLowerCase())) return [];\nreturn [{ json: { counterId: e.counterId, nama: `${e.namaCabang || e.cabang} (${e.host || e.counterId})`, dari: e.version, menyala: true } }];"
+      }
     }
   ],
   "connections": {
@@ -156,7 +227,7 @@
       "main": [
         [
           {
-            "node": "Baca versi edge",
+            "node": "Dari edge menyala?",
             "type": "main",
             "index": 0
           }
@@ -206,6 +277,46 @@
         [
           {
             "node": "Pengaturan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edge menyala": {
+      "main": [
+        [
+          {
+            "node": "Pengaturan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dari edge menyala?": {
+      "main": [
+        [
+          {
+            "node": "Edge yang menyala",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Baca versi edge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edge yang menyala": {
+      "main": [
+        [
+          {
+            "node": "Minta update",
             "type": "main",
             "index": 0
           }

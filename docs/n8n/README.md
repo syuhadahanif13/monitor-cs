@@ -1,8 +1,7 @@
 # Auto update edge lewat n8n
 
 [`edge-auto-update.json`](edge-auto-update.json) memeriksa versi semua edge Linux tiap 30 menit pada jam toko
-(08.00–20.30 WIB) dan meminta server
-memperbarui edge yang tertinggal. n8n hanya meminta. Server tetap menentukan versi dan SHA-256, dan server serta edge
+(08.00–20.30 WIB) dan **setiap kali Orange Pi menyala**, lalu meminta server memperbarui edge yang tertinggal. n8n hanya meminta. Server tetap menentukan versi dan SHA-256, dan server serta edge
 sama-sama memastikan loket kosong. Rollback tetap otomatis di perangkat.
 
 ## Memasang
@@ -16,7 +15,12 @@ sama-sama memastikan loket kosong. Rollback tetap otomatis di perangkat.
    - `server`: alamat staging dulu, baru production.
    - `cabang`: kode cabang pilot, dipisah koma. Dikosongkan berarti semua cabang.
    - `maksPerPutaran`: paling banyak berapa edge yang diminta per putaran.
-5. Jalankan sekali secara manual, periksa hasil node **Minta update** (`dikirim`, `ditunda: …`, `sudah versi target`), lalu
+5. **Cek saat menyala.** Pilih kredensial yang sama di node **Edge menyala** (Webhook, `POST /webhook/edge-menyala`). Salin
+   *Production URL* node itu ke `EDGE_OTA_N8N_WEBHOOK` di server, lalu deploy. Saat Orange Pi menyala dan edge-nya
+   tersambung, server memanggil webhook ini sekali; node **Edge yang menyala** menyaring cabang yang sama dengan
+   `cabang`, lalu **Minta update** langsung dijalankan untuk edge itu, juga di luar jam toko. Satu Orange Pi yang menyala
+   = satu eksekusi n8n.
+6. Jalankan sekali secara manual, periksa hasil node **Minta update** (`dikirim`, `ditunda: …`, `sudah versi target`), lalu
    tekan **Publish**.
 
 Node **Update gagal** berisi edge yang gagal, menolak, atau kembali ke versi lama dalam 31 menit terakhir. Sambungkan ke

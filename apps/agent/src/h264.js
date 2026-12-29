@@ -36,12 +36,16 @@ export const NODE_MPP = '/dev/mpp_service';
  * branches is Allwinner), then Rockchip. Empty = no hardware encoder family on this board.
  */
 export function jalurEncoder({ cedar = false, mpp = false } = {}, codec = 'h264') {
-  if (codec === 'h265') return cedar ? ['omxh265videoenc'] : [];
+  // Allwinner's own gst-omx names H.265 "hevc" (omxhevcvideodec on A733 images): both names are tried
+  if (codec === 'h265') return cedar ? ['omxh265videoenc', 'omxhevcvideoenc'] : [];
   return [...(cedar ? ['omxh264videoenc'] : []), ...(mpp ? ['mpph264enc', 'h264_rkmpp'] : [])];
 }
 
 /** Which codec an encoder element makes. */
-export const codecDariElement = (element) => (/265/.test(element) ? 'h265' : 'h264');
+export const codecDariElement = (element) => (/265|hevc/i.test(element) ? 'h265' : 'h264');
+
+/** Element names of the OpenMAX plugin (`gst-inspect-1.0 omx`): what the board's gst-omx build offers. */
+export const elemenOmx = (teks) => [...new Set([...String(teks ?? '').matchAll(/^\s*(omx[a-z0-9]+)\s*:/gim)].map((m) => m[1]))].slice(0, 40);
 
 /** Property names of a GStreamer element, from `gst-inspect-1.0 <element>` output. */
 export function propertiGst(teks) {
@@ -64,14 +68,87 @@ export function propsOmx(p, tersedia) {
 }
 
 /** Board facts for the report (the checks asked for before choosing an encoder path). */
+// ---------- Can the board's Cedar library encode H.265 at all? ----------
+/** Folders the BSP puts the Cedar / OpenMAX libraries in. */
+export const FOLDER_LIB = ['/usr/lib', '/usr/lib/aarch64-linux-gnu', '/usr/local/lib', '/usr/lib/arm-linux-gnueabihf', '/vendor/lib64', '/vendor/lib'];
+/** Allwinner encoder / OpenMAX libraries (libcedarc: libvencoder, libvenc_*, libcdc_*, libOmxVenc, libOmxCore, libVE). */
+const NAMA_LIB = /^lib(vencoder|venc_[a-z0-9_]+|venc|cdc_[a-z0-9_]+|omxvenc|omxcore|ve|cedar[a-z0-9_]*|memadapter)\.so(\.[0-9.]+)?$/i;
+/** gst-omx configuration files: which OpenMAX components become GStreamer elements. */
+export const BERKAS_GSTOMX = ['/etc/xdg/gstomx.conf', '/usr/share/gstreamer-1.0/gstomx.conf', '/etc/gstomx.conf', '/usr/lib/aarch64-linux-gnu/gstreamer-1.0/gstomx.conf'];
+const MAKS_LIB = 32 * 1024 * 1024;
+
+/** Readable names in a library that mention H.265 / HEVC (function names, component names, messages). */
+export function tandaH265(buf) {
+  const teks = Buffer.isBuffer(buf) ? buf.toString('latin1') : String(buf ?? '');
+  const hasil = new Set();
+  for (const m of teks.matchAll(/[A-Za-z0-9_.]{0,30}(?:h265|hevc)[A-Za-z0-9_.]{0,30}/gi)) {
+    if (m[0].length >= 4) hasil.add(m[0].slice(0, 40));
+    if (hasil.size >= 4) break;
+  }
+  return [...hasil];
+}
+/** OpenMAX component names (OMX.allwinner.video.encoder.avc …) in a library or gstomx.conf. */
+export const komponenOmx = (buf) =>
+  [...new Set([...(Buffer.isBuffer(buf) ? buf.toString('latin1') : String(buf ?? '')).matchAll(/OMX\.[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+){1,5}/g)].map((m) => m[0]))].slice(0, 20);
+
+/**
+ * What the board's own Cedar libraries say about H.265 encoding (edge 1.8.3+): each Allwinner library found with the
+ * H.265/HEVC names inside it, the OpenMAX encoder components they offer, and the components gstomx.conf turns into
+ * GStreamer elements. A library naming an HEVC encoder that gstomx.conf does not list = the element is only missing
+ * from the configuration; no H.265 names anywhere = this BSP has no H.265 encoder. Reads only.
+ */
+export function periksaCedarLib({ folder = FOLDER_LIB, conf = BERKAS_GSTOMX, isi = (d) => fs.readdirSync(d), ukuran = (p) => fs.statSync(p).size, baca = (p) => fs.readFileSync(p) } = {}) {
+  const lib = [];
+  const komponen = new Set();
+  for (const d of folder) {
+    let nama = [];
+    try {
+      nama = isi(d).filter((n) => NAMA_LIB.test(n)).sort();
+    } catch {
+      continue;
+    }
+    for (const n of nama.slice(0, 30)) {
+      const p = `${d}/${n}`;
+      try {
+        if (ukuran(p) > MAKS_LIB) continue;
+        const buf = baca(p);
+        const h265 = tandaH265(buf);
+        for (const k of komponenOmx(buf)) if (/encoder|enc/i.test(k)) komponen.add(k);
+        lib.push({ path: p, h265 });
+      } catch {}
+    }
+  }
+  const gstomx = [];
+  for (const p of conf) {
+    try {
+      const t = baca(p).toString('utf8');
+      gstomx.push({ path: p, komponen: komponenOmx(t), h265: /h265|hevc/i.test(t) });
+    } catch {}
+  }
+  const hasil = {
+    // the libraries name H.265/HEVC encoding at all
+    h265: lib.some((l) => l.h265.some((t) => /enc/i.test(t))) || [...komponen].some((k) => /hevc|h265/i.test(k)),
+    komponenEncoder: [...komponen].slice(0, 10),
+    gstomx: gstomx.slice(0, 3).map((g) => ({ ...g, komponen: g.komponen.slice(0, 10) })),
+    lib: lib.slice(0, 12),
+  };
+  // the whole device report must stay under the server's 4 kB limit (older servers drop it entirely): shorten the
+  // least important part first
+  if (JSON.stringify(hasil).length > 2500) hasil.lib = hasil.lib.map((l) => ({ path: l.path, h265: l.h265.slice(0, 1) }));
+  if (JSON.stringify(hasil).length > 2500) hasil.lib = hasil.lib.filter((l) => l.h265.length).slice(0, 4);
+  return hasil;
+}
+
 export async function periksaPerangkat(jalankan = run, ada = fs.existsSync) {
   const video = ada('/dev') ? fs.readdirSync('/dev').filter((d) => /^video\d+$/.test(d)).sort() : [];
-  const [uname, enc, gstMpp, gstOmx, gstOmxH265] = await Promise.all([
+  const [uname, enc, gstMpp, gstOmx, gstOmxH265, gstOmxHevc, omx] = await Promise.all([
     jalankan('uname', ['-r']),
     jalankan(ffmpegPath, ['-hide_banner', '-encoders']),
     jalankan('gst-inspect-1.0', ['mpph264enc']),
     jalankan('gst-inspect-1.0', ['omxh264videoenc']),
     jalankan('gst-inspect-1.0', ['omxh265videoenc']),
+    jalankan('gst-inspect-1.0', ['omxhevcvideoenc']),
+    jalankan('gst-inspect-1.0', ['omx']),
   ]);
   return {
     model: read('/proc/device-tree/model'),
@@ -84,7 +161,13 @@ export async function periksaPerangkat(jalankan = run, ada = fs.existsSync) {
     ffmpegRkmpp: /\bh264_rkmpp\b/.test(enc.out),
     gstMpp: gstMpp.ok,
     gstOmx: gstOmx.ok,
-    gstOmxH265: gstOmxH265.ok,
+    // either H.265 name (upstream-style omxh265videoenc, Allwinner-style omxhevcvideoenc)
+    gstOmxH265: gstOmxH265.ok || gstOmxHevc.ok,
+    gstOmxHevc: gstOmxHevc.ok,
+    // every element of the board's gst-omx build, so the server log shows what the image offers (e.g. only H.264)
+    gstOmxElemen: omx.ok ? elemenOmx(omx.out) : [],
+    // only where a Cedar node exists: what its libraries say about H.265 encoding
+    cedarLib: NODE_CEDAR.some((n) => ada(n)) ? periksaCedarLib() : null,
   };
 }
 

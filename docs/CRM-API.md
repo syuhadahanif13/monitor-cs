@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| **Versi** | 1.10.0 |
+| **Versi** | 1.15.0 |
 | **Alamat dasar** | `https://monitor-cs.rajaemas.cloud/api/crm/v1` |
 | **Spesifikasi mesin** | [`/api/crm/v1/openapi.yaml`](https://monitor-cs.rajaemas.cloud/api/crm/v1/openapi.yaml) (OpenAPI 3.0). Bisa diimpor ke Postman, Insomnia, atau generator klien. |
 | **Sifat** | Hanya baca (GET). API ini tidak bisa mengubah data toko. |
@@ -529,6 +529,7 @@ Daftar kunjungan (transaksi), diurutkan `updated_at` naik lalu `id`.
 | `branch` | teks | Kode cabang (`PST`) atau id cabang |
 | `customer_nik` | teks | Kunjungan satu pelanggan |
 | `type` | teks | Jenis transaksi: `jual`, `cek`, `beli`, `tukar` |
+| `subtype` | teks | Dua jenis jual: `jual_perhiasan` atau `buyback_lm`. Transaksi jual sebelum pemisahan ini tidak ikut; untuk semuanya pakai `type=jual` |
 | `created_from` / `created_to` | waktu | Rentang waktu mulai dilayani, `[from, to)` |
 
 Contoh satu kunjungan (dipotong pada item kedua):
@@ -552,7 +553,8 @@ Contoh satu kunjungan (dipotong pada item kedua):
   "counter": { "id": "8b1e…", "name": "Counter 1" },
   "staff": { "id": "0a9d…", "crm_cs_id": 345, "nip": "ema.0223004", "name": "CS SATU" },
   "transaction_type": "jual",
-  "transaction_type_label": "Jual (buyback)",
+  "transaction_subtype": "jual_perhiasan",
+  "transaction_type_label": "Jual Perhiasan",
   "status": "lunas",
   "status_label": "Selesai",
   "step": "selesai",
@@ -686,6 +688,7 @@ tidak ikut.
       "ticket": "A012",
       "service": "Jual Emas",
       "service_type": "jual",
+      "service_subtype": null,
       "service_type_label": "Jual (buyback)",
       "source": "queue_machine",
       "status": "served",
@@ -703,6 +706,7 @@ tidak ikut.
         "id": "7f0c…",
         "number": "RE/2026/00077",
         "type": "jual",
+        "subtype": "jual_perhiasan",
         "status": "lunas",
         "status_label": "Lunas",
         "customer": { "nik": "3171012345678901", "name": "SITI RAHAYU" }
@@ -720,6 +724,7 @@ tidak ikut.
 |---|---|
 | `ticket` | Nomor tiket antrian, seperti yang dikirim mesin antrian |
 | `service`, `service_type` | Nama layanan dari mesin antrian, dan jenisnya bila dikenali: `jual`, `beli`, atau `cek` |
+| `service_subtype` | Khusus `jual`: `jual_perhiasan` atau `buyback_lm`; `null` bila tiket tidak membedakannya. Jenis akhir yang dipilih CS ada di `visit.subtype` |
 | `source` | `queue_machine` = dipanggil mesin antrian; `manual` = nomor tiket diketik CS di konsol |
 | `status` | `called` = dipanggil, belum dilayani; `served` = dilayani (kunjungan dibuka); `superseded` = counter memanggil tiket lain sebelum yang ini dilayani; `cancelled` = dibatalkan mesin antrian atau CS |
 | `recalls` | Berapa kali tiket dipanggil ulang ke counter yang sama |
@@ -972,6 +977,8 @@ Kunjungan lama (sebelum daftar harga resmi dipakai) punya `price_list: null` dan
 | Field | Arti |
 |---|---|
 | `transaction_type` | Jenis transaksi dari sisi pelanggan: `jual` = pelanggan menjual emas ke toko (buyback), `cek` = **Cek Emas**: hanya memeriksa berat & kadar (`gold_price_per_gram`, `price_per_gram`, dan `value` bernilai `null`; `step` `welcome` → `cek` → `selesai`), `beli` = pelanggan **membeli emas** di counter, LM Raja Emas atau brand lain (lihat `purchased_bars`), `tukar` = tukar tambah (label). Untuk `beli`, `items` kosong dan `step` berjalan `welcome` → `produk` → `persetujuan` → `pembayaran` → `tanda_terima` → `selesai`. |
+| `transaction_subtype` | Khusus `jual`: `jual_perhiasan` = **Jual Perhiasan** (perhiasan, koin, lainnya; tanpa logam mulia), `buyback_lm` = **Buyback LM** (hanya logam mulia). `null` untuk jenis lain dan transaksi jual sebelum pemisahan ini, yang bisa berisi keduanya. Pelanggan yang menjual perhiasan dan logam mulia sekaligus tercatat sebagai dua kunjungan |
+| `transaction_type_label` | Teks jenis transaksi. Untuk `jual`: `Jual Perhiasan` atau `Buyback LM` (khusus logam mulia); transaksi lama tetap `Jual (buyback)`. `transaction_type` ketiganya sama, `jual` |
 | `purchased_bars[]` | Khusus `beli`: satu entri per keping — `gold_type` (jenis emas / brand, mis. `LM Raja Emas`, `LM Antam`), `weight_g` (gramasi), `price` (harga per keping), `price_per_gram`, `price_source` (`price_list` = dari daftar harga Raja Emas, `manual` = diketik petugas untuk brand lain), `sku` (`null` untuk brand di luar daftar harga), `name`, `serial_number` (unik per `gold_type` di semua penjualan yang tidak batal; `null` bila emasnya tidak bernomor seri). Total = jumlah `price` = `totals.nota_total` |
 | `google_review.status` | `belum` (belum diminta), `diminta` (link sudah dikirim lewat WA atau ditandai petugas), `sudah` (petugas mengonfirmasi pelanggan sudah mengulas di Google Maps). Konfirmasi dilakukan manual oleh petugas, karena Google tidak memberi tahu siapa yang mengulas. |
 | `rating`, `rating_comment` | Penilaian bintang 1–5 di tablet pelanggan |
@@ -1159,6 +1166,7 @@ Identitasnya sudah diverifikasi di counter, tetapi transaksinya tidak sempat dib
 Tarik dua kali, karena arah uangnya berlawanan, lalu jumlahkan `totals.nota_total` masing-masing:
 
 - Pelanggan menjual ke toko: `GET /visits?type=jual&outcome=sold&exclude_demo=true&created_from=…&created_to=…`
+- Hanya Buyback LM atau hanya perhiasan: tambahkan `subtype=buyback_lm` atau `subtype=jual_perhiasan`
 - Pelanggan membeli dari toko: `GET /visits?type=beli&outcome=sold&exclude_demo=true&created_from=…&created_to=…`
 
 `outcome=sold` mencakup transaksi yang belum dibayar. Untuk yang sudah selesai saja, ganti dengan `status=lunas`.
@@ -1175,6 +1183,7 @@ Belum ada. Tarik berkala dengan `updated_since`. Bila dibutuhkan, hubungi tim Ra
 
 | Versi | Tanggal | Perubahan |
 |---|---|---|
+| 1.15.0 | 2026-12-29 | Jual dipisah menjadi Jual Perhiasan dan Buyback LM: `transaction_subtype` dan filter `subtype` di `/visits`, `service_subtype` dan `visit.subtype` di `/queue-calls`. `transaction_type` tetap `jual`; **isi berubah:** `transaction_type_label` kini `Jual Perhiasan` / `Buyback LM`, jadi pakai `transaction_type`, bukan teks labelnya, untuk logika |
 | 1.14.0 | 2026-12-28 | Jual: biaya admin bank Rp6.500 untuk transfer ke rekening selain BCA di bawah Rp20.000.000 — `totals.bank_fee` |
 | 1.13.0 | 2026-12-22 | Jual: biaya e-meterai Rp12.000 dipotong dari total nota — `totals.stamp_duty`; `final_value` dan `estimate_value` tetap nilai emas sebelum potongan |
 | 1.12.0 | 2026-12-22 | Beli dengan pembayaran terpisah: `payment.method` bisa `campuran` (sebagian tunai, sisanya transfer), dengan `payment.cash_amount` dan `payment.transfer_amount` |

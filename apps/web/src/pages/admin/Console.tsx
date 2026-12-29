@@ -8,8 +8,9 @@ import {
   labelSkalaSurvei,
   GOOGLE_REVIEW_LABEL,
   JENIS_OPTIONS,
-  JENIS_TX_LABEL,
-  JENIS_TX_PILIHAN,
+  TX_PILIHAN,
+  labelJenisTx,
+  barangDitolak,
   STATUS_LABEL,
   DOC_SHORT,
   hasNota,
@@ -20,6 +21,10 @@ import {
   airSetelahBongkar,
   airDilewati,
   bongkarSetuju,
+  hargaItem,
+  kadarXrf1,
+  karat,
+  KARAT_MIN_SETELAH_BONGKAR,
   itemSelesai,
   itemBeres,
   kodeLmItem,
@@ -73,6 +78,13 @@ import {
   tahapXrf,
   type TahapCek,
   perluSuratKuasa,
+  jenisAlur,
+  fotoBongkarAda,
+  perluFotoBongkar,
+  tindakanLmRusak,
+  lmTanpaProduk,
+  LM_XRF_BAGUS,
+  xrfMin,
 } from '@rajaemas/shared';
 import { api, fmtTime, getToken, setToken, tautanFile, useCounterLive, type AntrianCall, type UnassignedXrf } from '../../api';
 import { ELEMENT_NAMES } from '../../components/customer';
@@ -268,7 +280,7 @@ export default function Console() {
             <h1>{pageTitle(tx)}</h1>
           </div>
         )}
-        {counterId && (!txJalan || (!adaTiket && !fokusAktif) || antrianDipanggil) && <AntrianBar call={live.antrianCall} counterId={counterId} counterName={counter?.nama ?? ''} txId={tx?.id ?? null} nama={tx?.customer.nama} jenis={tx?.jenis} run={run} />}
+        {counterId && (!txJalan || (!adaTiket && !fokusAktif) || antrianDipanggil) && <AntrianBar call={live.antrianCall} counterId={counterId} counterName={counter?.nama ?? ''} txId={tx?.id ?? null} nama={tx?.customer.nama} jenis={tx?.jenis} buybackLm={tx?.buybackLm} run={run} />}
         {me.staff.role === 'cs' && <RevisiCs />}
         {!txJalan && <nav className="cs-aksi" aria-label="Alat loket">
           {tx?.jenis !== 'cek' && (
@@ -474,6 +486,7 @@ function AntrianBar({
   txId,
   nama,
   jenis,
+  buybackLm,
   run,
 }: {
   call: AntrianCall | null;
@@ -483,6 +496,7 @@ function AntrianBar({
   /** Customer of the open transaction, shown in the banner beside the ticket. */
   nama?: string;
   jenis?: TxJenis;
+  buybackLm?: boolean | null;
   run: (fn: () => Promise<unknown>, ok?: string) => void;
 }) {
   const [now, setNow] = useState(Date.now());
@@ -551,11 +565,11 @@ function AntrianBar({
           {dilayani ? (
             <span>
               Nomor antrian <b>{dilayani.ticket}</b>
-              {jenis ? ` · ${JENIS_SINGKAT[jenis]}` : ''}
+              {jenis ? ` · ${jenisSingkat(jenis, buybackLm)}` : ''}
               {nama ? ` · ${nama}` : ''}
             </span>
           ) : (
-            <span>{nama ? `${jenis ? `${JENIS_SINGKAT[jenis]} · ` : ''}${nama} · tanpa nomor antrian` : 'Belum ada panggilan antrian ke counter ini.'}</span>
+            <span>{nama ? `${jenis ? `${jenisSingkat(jenis, buybackLm)} · ` : ''}${nama} · tanpa nomor antrian` : 'Belum ada panggilan antrian ke counter ini.'}</span>
           )}
         </span>
       )}
@@ -597,7 +611,7 @@ function TungguMulai({ call }: { call: AntrianCall }) {
           <h2>Antrian {call.ticket} sedang dipanggil</h2>
           <p>
             Setelah pelanggan duduk di depan counter, tekan <b>Mulai layanan</b> di aplikasi Antrian. Formulir KTP dan data pelanggan terbuka otomatis
-            {call.jenis ? <> dengan jenis transaksi <b>{JENIS_TX_LABEL[call.jenis]}</b></> : null}.
+            {call.jenis ? <> dengan jenis transaksi <b>{labelJenisTx(call.jenis, call.buybackLm)}</b></> : null}.
           </p>
           <p className="muted">Pelanggan tidak datang? Lewati nomornya di aplikasi Antrian, atau tekan Abaikan di atas.</p>
         </div>
@@ -717,6 +731,7 @@ function HargaDialog({ me, onClose, onSaved, run }: { me: Me; onClose: () => voi
 
 /** Transaction kind as in the queue banner ("Nomor antrian 024 · Jual emas · Siti Rahayu"). */
 const JENIS_SINGKAT: Record<TxJenis, string> = { jual: 'Jual emas', cek: 'Cek emas', beli: 'Beli emas', tukar: 'Tukar tambah' };
+const jenisSingkat = (jenis: TxJenis, buybackLm?: boolean | null) => (jenis === 'jual' && buybackLm != null ? labelJenisTx(jenis, buybackLm) : JENIS_SINGKAT[jenis]);
 
 /** CS step bar (Figma CS monitoring): the tablet's numbered bar, with Penawaran and Surat kepemilikan as one step. */
 const LANGKAH_CS_JUAL = ['Pemeriksaan', 'Penawaran', 'Validasi', 'Surat persetujuan', 'Pembayaran', 'Selesai'] as const;
@@ -834,9 +849,12 @@ function NewTx({
   // The type the customer chose for the ticket at the kiosk, if the queue machine sent it.
   const tiket = live.antrianCall?.status === 'dipanggil' ? live.antrianCall : null;
   const [jenis, setJenis] = useState<TxJenis>(tiket?.jenis ?? 'jual');
+  // Jual only: Buyback LM (logam mulia) or Jual Perhiasan
+  const [buybackLm, setBuybackLm] = useState(tiket?.buybackLm === true);
   useEffect(() => {
+    setBuybackLm(tiket?.buybackLm === true); // the next ticket is another customer
     if (tiket?.jenis) setJenis(tiket.jenis);
-  }, [tiket?.id, tiket?.jenis]);
+  }, [tiket?.id, tiket?.jenis, tiket?.buybackLm]);
   const [ktp, setKtp] = useState<{ ref: string; preview: string } | null>(null);
   const [busy, setBusy] = useState(false);
   // "Mulai transaksi" is being sent: a second click (or Enter) must not start a second transaction for the same ticket
@@ -1204,6 +1222,7 @@ function NewTx({
                     idvRef: pakaiNik ? (idvValid?.ref ?? undefined) : undefined,
                     idvOverride: pakaiNik && !idvValid && idvError?.providerDown ? override : undefined,
                     jenis,
+                    buybackLm: jenis === 'jual' ? buybackLm : null,
                   },
                 }),
               'Transaksi dibuat — tablet pelanggan menampilkan sapaan',
@@ -1219,17 +1238,34 @@ function NewTx({
             {tiket?.jenis && (
               <small className="muted">
                 {' '}
-                · {tiket.jenis === jenis ? `sesuai tiket antrian ${tiket.ticket}` : `tiket antrian ${tiket.ticket}: ${JENIS_TX_LABEL[tiket.jenis]}`}
+                · {tiket.jenis === jenis && (tiket.jenis !== 'jual' || tiket.buybackLm == null || tiket.buybackLm === buybackLm) ? `sesuai tiket antrian ${tiket.ticket}` : `tiket antrian ${tiket.ticket}: ${labelJenisTx(tiket.jenis, tiket.buybackLm)}`}
               </small>
             )}
           </label>
           <div className="cs-pil" role="group" aria-label="Jenis transaksi">
-            {JENIS_TX_PILIHAN.map((j) => (
-              <button type="button" key={j} className={jenis === j ? 'on' : ''} aria-pressed={jenis === j} onClick={() => setJenis(j)}>
-                {JENIS_TX_LABEL[j]}
-              </button>
-            ))}
+            {TX_PILIHAN.map((p) => {
+              const on = jenis === p.jenis && (p.buybackLm == null || p.buybackLm === buybackLm);
+              return (
+                <button
+                  type="button"
+                  key={p.key}
+                  className={on ? 'on' : ''}
+                  aria-pressed={on}
+                  onClick={() => {
+                    setJenis(p.jenis);
+                    setBuybackLm(p.buybackLm === true);
+                  }}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
           </div>
+          {jenis === 'jual' && buybackLm && (
+            <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
+              Khusus logam mulia: LM Raja Emas, ANTAM, atau brand lain. Merek dan kondisi menentukan cara cek dan harganya.
+            </div>
+          )}
           {jenis === 'cek' && (
             <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>
               Berat dan kadar emas diperiksa seperti Jual, tanpa harga. Hasilnya dikirim ke WhatsApp pelanggan.
@@ -1593,7 +1629,7 @@ function ActiveTx({
       <div className="cs-pelanggan">
         <span className="cs-pelanggan-chip">
           <i aria-hidden>{inisial}</i>
-          <b>{tx.customer.nama}</b> · {JENIS_SINGKAT[tx.jenis]}
+          <b>{tx.customer.nama}</b> · {jenisSingkat(tx.jenis, tx.buybackLm)}
         </span>
         <span className="cs-pelanggan-detail">
           {tx.no} · {identitas(tx.customer).label} {identitas(tx.customer).nomor}
@@ -1720,8 +1756,9 @@ function ActiveTx({
         </>
       }
       beratSub={scaleSourceText(live.scaleSource, live.scaleLive, scaleOcr)}
-      xrf={<XrfUpload item={item} phase={phase} run={run} live={live} />}
+      xrf={<XrfUpload tx={tx} item={item} phase={phase} run={run} live={live} />}
       kodeLm={<KodeLm tx={tx} item={item} phase={phase} run={run} />}
+      fotoBongkar={<FotoBongkarLm tx={tx} item={item} run={run} />}
       lmInfo={<LmInfo tx={tx} item={item} run={run} />}
       air={
         <>
@@ -1897,7 +1934,7 @@ function ActiveTx({
               Rincian pemeriksaan
               {tx.step === 'validasi' && <small>validasi</small>}
             </header>
-            {awal && <AddItem txId={tx.id} run={run} />}
+            {awal && <AddItem key={`${tx.id}-${tx.buybackLm}`} txId={tx.id} buybackLm={tx.buybackLm ?? null} run={run} />}
             <ItemTable
               tx={tx}
               phase={phase}
@@ -2049,7 +2086,8 @@ type Tahap = TahapCek;
 /** The check stages of one item and which are saved. Jewellery, first check: XRF 1 → the customer agrees on the
  *  tablet to take it apart → XRF 2 → water scale. */
 /** Jual of a logam mulia: checked by its code (serial, weight, photo) in the first check; nothing in Validasi. */
-const pakaiKodeLm = (tx: Transaction, item: Item, phase: Phase) => (phase === 'awal' ? lmPakaiKode(tx.jenis, item) : kodeLmItem(item));
+// checked by its LM code: only bars recorded that way before 29 Dec 2026 (every bar is tested since, see jenisAlur)
+const pakaiKodeLm = (tx: Transaction, item: Item, phase: Phase) => (phase === 'awal' ? lmPakaiKode(tx.jenis, item) || kodeLmItem(item) : kodeLmItem(item));
 function tahapItem(tx: Transaction, item: Item, phase: Phase, xrfJalan: boolean) {
   const p = item[phase];
   // Jual of a logam mulia: brand and condition first (items checked by code before this rule have none and keep it)
@@ -2064,21 +2102,22 @@ function tahapItem(tx: Transaction, item: Item, phase: Phase, xrfJalan: boolean)
     const done = { merek: true, foto: false, berat: false, xrf: false, bongkar: false, xrf2: false, air: false, kode: kodeLmItem(item) } as Record<Tahap, boolean>;
     return { bongkar: false, xrf1: 0, done, urutan: [...awalan, 'kode'] as Tahap[], lengkap: done.kode };
   }
-  const bongkar = perluBongkar(item.jenis, phase);
+  const bongkar = perluBongkar(jenisAlur(item), phase);
   const xrf1 = bongkar ? xrfSebelumBongkar(p).length : p.xrf.length;
   const done: Record<Tahap, boolean> = {
     merek: true,
     foto: !!p.foto,
     berat: p.berat != null,
-    xrf: xrf1 >= XRF_POINTS[phase] && !(xrfJalan && !bongkarSetuju(p)),
-    bongkar: bongkarSetuju(p),
+    xrf: xrf1 >= xrfMin(phase, jenisAlur(item)) && !(xrfJalan && !bongkarSetuju(p)),
+    // damaged logam mulia: also photographed out of its packaging (unknown brand: split open) before XRF 2
+    bongkar: bongkarSetuju(p) && fotoBongkarAda(p, jenisAlur(item)),
     xrf2: xrfSetelahBongkar(p).length >= XRF_SETELAH_BONGKAR && !xrfJalan,
     air: (bongkar ? airSetelahBongkar(p) : p.airs ?? []).length > 0 || airDilewati(p),
     kode: false,
   };
   const urutan: Tahap[] = [...awalan, ...((bongkar ? ['foto', 'berat', 'xrf', 'bongkar', 'xrf2', 'air'] : ['foto', 'berat', 'xrf', 'air']) as Tahap[])];
   // the water scale is optional for some items: the stages are complete once everything required is saved
-  const wajibSemua = bongkar || (phase === 'awal' && wajibAir(item.jenis));
+  const wajibSemua = bongkar || (phase === 'awal' && wajibAir(jenisAlur(item)));
   const lengkap = urutan.every((t) => done[t] || (t === 'air' && !wajibSemua));
   return { bongkar, xrf1, done, urutan, lengkap };
 }
@@ -2101,6 +2140,7 @@ function TahapPeriksa({
   air,
   kodeLm,
   lmInfo,
+  fotoBongkar,
   kaki,
   pilihXrf1,
   pilihXrf2,
@@ -2128,9 +2168,11 @@ function TahapPeriksa({
   kodeLm: ReactNode;
   /** logam mulia in a jual: brand, condition and (LM REI) serial number */
   lmInfo: ReactNode;
+  /** damaged logam mulia: photo of the bar out of its packaging (unknown brand: split open), before XRF 2 */
+  fotoBongkar?: ReactNode;
 }) {
   const p = item[phase];
-  const wajib = phase === 'awal' && wajibAir(item.jenis);
+  const wajib = phase === 'awal' && wajibAir(jenisAlur(item));
   const { bongkar, xrf1, done, urutan } = tahapItem(tx, item, phase, xrfJalan);
   const buka = urutan.find((t) => !done[t]) ?? 'air';
   // the stage recorded for this item (reopened item, other console); one that no longer applies does not count
@@ -2151,6 +2193,10 @@ function TahapPeriksa({
   }, [item.id, phase, berlaku, urutan.join()]);
   // a finished item has its own next action (kaki); its other stages, e.g. an optional water scale, open from the list
   const berikut = done[tahap] && !kaki ? urutan[urutan.indexOf(tahap) + 1] : undefined;
+  // damaged logam mulia: "taking it apart" = out of its packaging (unknown brand: split open too), with a photo
+  const lmRusak = perluFotoBongkar(jenisAlur(item));
+  const tindakan = tindakanLmRusak(item.lmMerek);
+  const barang = lmRusak ? 'logam mulia' : 'perhiasan';
   const at = tx.items.findIndex((i) => i.id === item.id);
   const prev = tx.items[at - 1];
   const next = tx.items[at + 1];
@@ -2158,7 +2204,7 @@ function TahapPeriksa({
     foto: 'Foto emas',
     berat: 'Timbangan digital',
     xrf: bongkar ? 'Uji XRF 1' : 'Uji kadar XRF',
-    bongkar: 'Persetujuan bongkar',
+    bongkar: lmRusak ? (item.lmMerek === 'tidak_dikenal' ? 'Lepas kemasan & belah' : 'Lepas kemasan') : 'Persetujuan bongkar',
     xrf2: 'Uji XRF 2 (setelah bongkar)',
     air: bongkar ? 'Timbangan air (setelah bongkar)' : 'Timbangan air',
     kode: 'Kode LM',
@@ -2167,8 +2213,8 @@ function TahapPeriksa({
   const sub: Record<Tahap, string> = {
     foto: `Barang ${item.no}`,
     berat: beratSub,
-    xrf: `${xrf1} titik · min. ${XRF_POINTS[phase]}`,
-    bongkar: p.bongkar?.status === 'setuju' ? 'disetujui pelanggan' : done.xrf ? 'menunggu jawaban pelanggan di tablet' : 'setelah uji XRF 1',
+    xrf: `${xrf1} titik · min. ${xrfMin(phase, jenisAlur(item))}`,
+    bongkar: p.bongkar?.status === 'setuju' ? (lmRusak && !p.bongkar.foto ? 'disetujui · foto LM dulu' : 'disetujui pelanggan') : done.xrf ? 'menunggu jawaban pelanggan di tablet' : 'setelah uji XRF 1',
     xrf2: `${xrfSetelahBongkar(p).length} titik · min. ${XRF_SETELAH_BONGKAR}`,
     kode: item.awal.acuan?.sumber === 'lm' ? `No. seri ${item.awal.acuan.serial}` : 'tanpa XRF & timbangan',
     merek: item.lmMerek && item.lmKondisi ? `${LM_MEREK_LABEL[item.lmMerek]} · ${LM_KONDISI_LABEL[item.lmKondisi].toLowerCase()}` : 'belum dipilih',
@@ -2177,12 +2223,22 @@ function TahapPeriksa({
   const panelBongkar = (
     <div className="cs-bongkar">
       {p.bongkar?.status === 'setuju' ? (
-        <p>
-          <span className="pill ok">✓ Disetujui</span> Pelanggan setuju perhiasan dibongkar ({fmtTime(p.bongkar.at)}). Bongkar perhiasan, lalu lanjut uji XRF 2.
-        </p>
+        lmRusak ? (
+          <>
+            <p>
+              <span className="pill ok">✓ Disetujui</span> Pelanggan setuju logam mulia {tindakan} ({fmtTime(p.bongkar.at)}). Logam mulia rusak wajib{' '}
+              {tindakan}; foto hasilnya, lalu lanjut uji XRF 2.
+            </p>
+            {fotoBongkar}
+          </>
+        ) : (
+          <p>
+            <span className="pill ok">✓ Disetujui</span> Pelanggan setuju perhiasan dibongkar ({fmtTime(p.bongkar.at)}). Bongkar perhiasan, lalu lanjut uji XRF 2.
+          </p>
+        )
       ) : done.xrf ? (
         <p>
-          <span className="pill live">● Menunggu</span> Tablet pelanggan menanyakan persetujuan bongkar perhiasan ini. Bila pelanggan tidak bersedia,
+          <span className="pill live">● Menunggu</span> Tablet pelanggan menanyakan persetujuan {lmRusak ? `${barang} ${tindakan}` : 'bongkar perhiasan ini'}. Bila pelanggan tidak bersedia,
           {tx.items.length > 1 ? ` item ${item.no} keluar dari transaksi dan dikembalikan ke pelanggan; item lain tetap dilanjutkan.` : ' transaksi otomatis tercatat tidak jadi.'}
         </p>
       ) : (
@@ -2522,8 +2578,8 @@ function SubBaru({ item, run, onClose, cek }: { item: Item; run: (fn: () => Prom
   );
 }
 
-function AddItem({ txId, run }: { txId: string; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
-  const [jenis, setJenis] = useState(JENIS_OPTIONS[0]);
+function AddItem({ txId, buybackLm, run }: { txId: string; buybackLm: boolean | null; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
+  const [jenis, setJenis] = useState(buybackLm ? LM_JENIS : JENIS_OPTIONS[0]);
   const [nama, setNama] = useState('');
   return (
     <form
@@ -2541,14 +2597,14 @@ function AddItem({ txId, run }: { txId: string; run: (fn: () => Promise<unknown>
           Jenis barang<b className="wajib">*</b>
         </span>
         <select className="in" value={jenis} onChange={(e) => setJenis(e.target.value)}>
-          {JENIS_OPTIONS.map((j) => (
+          {JENIS_OPTIONS.filter((j) => !barangDitolak(buybackLm, j)).map((j) => (
             <option key={j}>{j}</option>
           ))}
         </select>
       </label>
       <label className="cs-tambah-nama">
         <span>Nama barang</span>
-        <input className="in" placeholder="Contoh: cincin, kalung, batangan" value={nama} onChange={(e) => setNama(e.target.value)} />
+        <input className="in" placeholder={buybackLm ? 'Contoh: LM Raja Emas 5 g, ANTAM 10 g' : buybackLm === false ? 'Contoh: cincin, kalung, gelang' : 'Contoh: cincin, kalung, batangan'} value={nama} onChange={(e) => setNama(e.target.value)} />
       </label>
       <button className="btn cs-tambah-btn">
         <span className="ms" aria-hidden>
@@ -2798,11 +2854,13 @@ function DeviceXrfPanel({ readings, itemNo, onAttach }: { readings: UnassignedXr
 /** mm:ss since `since` (ISO), ticking every second. */
 
 function XrfUpload({
+  tx,
   item,
   phase,
   run,
   live,
 }: {
+  tx: Transaction;
   item: Item;
   phase: Phase;
   run: (fn: () => Promise<unknown>, ok?: string) => void;
@@ -2879,10 +2937,10 @@ function XrfUpload({
       {running && (
         <p className="muted xrf-run-catatan">
           {(() => {
-            const bk = perluBongkar(item.jenis, phase);
+            const bk = perluBongkar(jenisAlur(item), phase);
             const tahap2 = bk && bongkarSetuju(p);
             const n = bk ? (tahap2 ? xrfSetelahBongkar(p).length : xrfSebelumBongkar(p).length) : p.xrf.length;
-            const min = tahap2 ? XRF_SETELAH_BONGKAR : XRF_POINTS[phase];
+            const min = tahap2 ? XRF_SETELAH_BONGKAR : xrfMin(phase, jenisAlur(item));
             const nama = bk ? (tahap2 ? 'XRF 2' : 'XRF 1') : 'XRF';
             return n >= min
               ? `${nama}: ${n} titik, minimal sudah terpenuhi. Tembak titik tambahan bila perlu, lalu tekan ■ Selesai${bk && !tahap2 ? ' — tablet pelanggan baru menanyakan persetujuan bongkar setelah itu' : ''}.`
@@ -2890,6 +2948,7 @@ function XrfUpload({
           })()}
         </p>
       )}
+      <EstimasiXrf1 tx={tx} item={item} phase={phase} />
       {/* PDF PEDX: optional fallback when the analyzer is not connected */}
       <div className="xrf-pdf-opt">
         <button type="button" className="btn ghost sm" disabled={busy} onClick={() => ref.current?.click()}>
@@ -2952,6 +3011,59 @@ function XrfUpload({
         </tbody>
         ))}
       </table>
+    </div>
+  );
+}
+
+/**
+ * Jewellery, XRF 1 stage (before taking the piece apart): the price estimate from the XRF 1 kadar, so CS can tell the
+ * customer before asking to take it apart. Gone once XRF 2 is in (the item's own price then counts). No price in Cek Emas.
+ */
+function EstimasiXrf1({ tx, item, phase }: { tx: Transaction; item: Item; phase: Phase }) {
+  const p = item[phase];
+  const tahap1 = xrfSebelumBongkar(p);
+  if (tx.jenis === 'cek' || !perluBongkar(jenisAlur(item), phase) || !tahap1.length || xrfSetelahBongkar(p).length) return null;
+  const k = kadarXrf1(p);
+  if (k == null) return null;
+  const p1 = { ...p, xrf: tahap1, airs: [], acuan: { sumber: 'ketik' as const, kadar: k, alasan: null } };
+  const h = hargaItem(tx, item, p1);
+  const kt = karat(k);
+  // 5K is bought only after taking it apart (XRF 2): show its price as provisional
+  const k5 = h.perGram == null && kt === KARAT_MIN_SETELAH_BONGKAR ? (tx.hargaTabel?.karat[`K${kt}`] ?? null) : null;
+  const perGram = h.perGram ?? k5;
+  const bersih = beratBersih(p);
+  const nilai = perGram != null && bersih != null ? Math.round(bersih * perGram) : null;
+  return (
+    <div className="estimasi-xrf1">
+      <div className="estimasi-xrf1-judul">Estimasi harga dari XRF 1</div>
+      <div className="estimasi-xrf1-grid">
+        <div>
+          <span className="muted">Kadar</span>
+          <b>
+            {persen(k)}
+            {kt != null ? ` · ${kt}K` : ''}
+          </b>
+        </div>
+        <div>
+          <span className="muted">Harga per gram{h.perGram != null && h.kelas ? ` (${h.kelas})` : k5 != null ? ` (K${kt})` : ''}</span>
+          <b>{perGram != null ? rupiah(perGram) : '–'}</b>
+        </div>
+        <div>
+          <span className="muted">Estimasi{bersih != null ? ` · ${gram(bersih)}` : ''}</span>
+          <b className="estimasi-xrf1-nilai">{nilai != null ? rupiah(nilai) : '–'}</b>
+        </div>
+      </div>
+      <div className="muted estimasi-xrf1-catatan">
+        {k5 != null
+          ? `${KARAT_MIN_SETELAH_BONGKAR}K diterima hanya setelah dibongkar dan diuji XRF 2 (batas normal 6K).`
+          : perGram == null
+            ? h.kelas
+              ? `Belum ada harga untuk ${h.kelas}.`
+              : 'Kadar di bawah 5K: tidak diterima.'
+            : bersih == null
+              ? 'Timbang dulu untuk menghitung estimasi.'
+              : 'Sementara: harga akhir mengikuti XRF 2 setelah dibongkar.'}
+      </div>
     </div>
   );
 }
@@ -3393,20 +3505,28 @@ function ReviewRequest({ tx, run, waGateway }: { tx: Transaction; run: (fn: () =
 
 /** Jenis transaksi, signed documents, and the Google review request for the open transaction. */
 function TxExtras({ tx, run }: { tx: Transaction; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
+  // a jual from before the split and tukar are not among the choices: shown as they are
+  const pilihan = TX_PILIHAN.find((p) => p.jenis === tx.jenis && p.buybackLm === (tx.buybackLm ?? null));
+  const sekarang = pilihan?.key ?? tx.jenis;
   return (
     <div className="row" style={{ alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 8, fontSize: 13 }}>
       <select
         className="pill-select"
-        value={tx.jenis}
-        onChange={(e) => run(() => api(`/api/tx/${tx.id}/jenis`, { body: { jenis: e.target.value } }), 'Jenis transaksi diubah')}
+        value={sekarang}
+        onChange={(e) => {
+          const p = TX_PILIHAN.find((x) => x.key === e.target.value);
+          if (p) run(() => api(`/api/tx/${tx.id}/jenis`, { body: { jenis: p.jenis, buybackLm: p.buybackLm } }), 'Jenis transaksi diubah');
+        }}
         aria-label="Jenis transaksi"
       >
-        {(JENIS_TX_PILIHAN.includes(tx.jenis) ? JENIS_TX_PILIHAN : [...JENIS_TX_PILIHAN, tx.jenis]).map((j) => (
-          <option key={j} value={j} disabled={
+        {!pilihan && <option value={sekarang}>{labelJenisTx(tx.jenis, tx.buybackLm)}</option>}
+        {TX_PILIHAN.map(({ key, jenis: j, buybackLm, label }) => (
+          <option key={key} value={key} disabled={
+              tx.items.some((it) => barangDitolak(buybackLm, it.jenis)) ||
               ((j === 'beli') !== (tx.jenis === 'beli') && (tx.step !== 'welcome' || tx.items.length + tx.beli.length > 0)) ||
               ((j === 'cek') !== (tx.jenis === 'cek') && tx.step !== 'welcome' && tx.step !== 'cek')
             }>
-            {JENIS_TX_LABEL[j]}
+            {label}
           </option>
         ))}
       </select>
@@ -3581,7 +3701,7 @@ function KodeLm({ tx, item, phase, run }: { tx: Transaction; item: Item; phase: 
       <p className="muted" style={{ marginTop: 0 }}>
         {item.lmMerek ? LM_MEREK_LABEL[item.lmMerek] : 'Logam mulia'} kondisi bagus tidak diuji XRF, ditimbang, atau diuji timbangan
         air: catat nomor seri dan berat yang tertera di LM, lalu foto kodenya. Kadar dihitung {persen(LM_KADAR_KODE)},{' '}
-        {item.lmMerek === 'lain' ? `harga K24* + ${rupiah(LM_TAMBAH_K24)}/g.` : 'harga dari produk LM.'}
+        {lmTanpaProduk(item.lmMerek) ? `harga K24* + ${rupiah(LM_TAMBAH_K24)}/g.` : 'harga dari produk LM.'}
       </p>
       {terkunci ? (
         <p>
@@ -3648,6 +3768,68 @@ function KodeLm({ tx, item, phase, run }: { tx: Transaction; item: Item; phase: 
 }
 
 /**
+ * Damaged logam mulia, after the customer agreed on the tablet: CS takes the bar out of its packaging (an unknown brand
+ * is split open too) and photographs it; XRF 2 starts only after that.
+ */
+function FotoBongkarLm({ tx, item, run }: { tx: Transaction; item: Item; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
+  const b = item.awal.bongkar;
+  const [foto, setFoto] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  useEffect(() => setFoto(null), [item.id, b?.foto]);
+  const terkunci = !(tx.step === 'welcome' || tx.step === 'cek') || tx.status !== 'aktif';
+  const tindakan = tindakanLmRusak(item.lmMerek);
+  const ada = foto ?? b?.foto ?? null;
+  const xrf2 = xrfSetelahBongkar(item.awal).length > 0;
+  return (
+    <div className="kode-lm">
+      <div className="muted" style={{ fontSize: 12 }}>
+        Foto logam mulia setelah {tindakan}
+        {b?.fotoAt ? ` · ${fmtTime(b.fotoAt)}${b.fotoOleh ? ` oleh ${b.fotoOleh}` : ''}` : ''}
+      </div>
+      <div className="kode-lm-foto">
+        {ada && <img src={ada} alt={`Logam mulia setelah ${tindakan}`} />}
+        {!terkunci && !xrf2 && (
+          <>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              hidden
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) setFoto(await kecilkanGambar(await fileToDataUrl(f)));
+              }}
+            />
+            <button type="button" className="btn ghost sm" onClick={() => fileRef.current?.click()}>
+              📷 {ada ? 'Foto ulang' : 'Ambil foto'}
+            </button>
+          </>
+        )}
+      </div>
+      {!terkunci && foto && (
+        <div className="row" style={{ gap: 8, marginTop: 10 }}>
+          <button
+            type="button"
+            className="btn gold"
+            onClick={() =>
+              run(async () => {
+                await api(`/api/items/${item.id}/bongkar-foto`, { body: { image: foto } });
+                setFoto(null);
+              }, 'Foto logam mulia tersimpan')
+            }
+          >
+            Simpan foto
+          </button>
+        </div>
+      )}
+      {!foto && !b?.foto && <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>Wajib sebelum uji XRF 2.</div>}
+    </div>
+  );
+}
+
+/**
  * Logam mulia in a Jual: brand (LM REI / ANTAM / other) and condition, which decide the check (code or XRF + water
  * scale) and the price; LM REI also needs its serial number, matched against the customer's invoice.
  */
@@ -3657,13 +3839,11 @@ function LmInfo({ tx, item, run }: { tx: Transaction; item: Item; run: (fn: () =
   const terkunci = !(tx.step === 'welcome' || tx.step === 'cek') || tx.status !== 'aktif';
   const simpan = (body: Record<string, unknown>, ok: string) => run(() => api(`/api/items/${item.id}/lm-info`, { body }), ok);
   const aturan =
-    item.lmMerek === 'rei'
-      ? 'Diuji XRF dan timbangan air; nomor seri dicocokkan dengan invoice. Harga buyback LM Raja Emas, juga bila kemasan terbuka atau rusak.'
-      : item.lmKondisi === 'rusak'
-        ? `Diuji XRF dan timbangan air. XRF 99,99% dan timbangan air 99,99% → K24* + ${rupiah(LM_TAMBAH_K24)}/g; XRF > 99,90% dan timbangan air > 99,50% → K24*; selain itu K23. K24* dan K23 dikonfirmasi ke Leader Area.`
-        : item.lmMerek && item.lmKondisi
-          ? `Cukup dicek kodenya (nomor seri, berat tertera, foto). Harga ${item.lmMerek === 'antam' ? 'dari produk LM ANTAM' : `K24* + ${rupiah(LM_TAMBAH_K24)}/g`}.`
-          : 'Merek dan kondisi menentukan cara cek dan harganya.';
+    item.lmKondisi === 'rusak'
+      ? `Rusak: dicek seperti perhiasan — XRF 1, persetujuan di tablet pelanggan, logam mulia wajib ${tindakanLmRusak(item.lmMerek)} dan difoto, XRF 2, lalu timbangan air. Harga per gram menurut kelas karat.`
+      : item.lmKondisi === 'bagus'
+        ? `Bagus: cukup uji XRF ${LM_XRF_BAGUS} titik, tanpa timbangan air. Harga ${lmTanpaProduk(item.lmMerek) ? `K24* + ${rupiah(LM_TAMBAH_K24)}/g` : item.lmMerek === 'antam' ? 'dari produk LM ANTAM' : item.lmMerek === 'rei' ? 'buyback LM Raja Emas' : 'menurut merek'}.${item.lmMerek === 'rei' ? ' Nomor seri dicocokkan dengan invoice.' : ''}`
+        : 'Merek dan kondisi menentukan cara cek dan harganya.';
   return (
     <div className="kode-lm">
       <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
@@ -3704,8 +3884,8 @@ function LmInfo({ tx, item, run }: { tx: Transaction; item: Item; run: (fn: () =
 function LmProduct({ tx, it, run }: { tx: Transaction; it: Item; run: (fn: () => Promise<unknown>, ok?: string) => void }) {
   const lm = tx.hargaTabel?.lm;
   if (it.jenis !== LM_JENIS || !lm || tx.status !== 'aktif') return null;
-  // other brands and damaged ANTAM are priced by rule (K24* + Rp10.000, or by the test), not by a product
-  if (it.lmMerek === 'lain' || (it.lmMerek === 'antam' && it.lmKondisi === 'rusak')) return null;
+  // other / unknown brands (K24* + Rp10.000) and damaged bars (karat class) are not priced by a product
+  if (lmTanpaProduk(it.lmMerek) || it.lmKondisi === 'rusak') return null;
   return (
     <div style={{ marginTop: 4 }} onClick={(e) => e.stopPropagation()}>
       <select

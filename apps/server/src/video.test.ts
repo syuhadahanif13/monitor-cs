@@ -43,10 +43,14 @@ test('RTP: NAL kecil utuh, NAL besar dipecah FU-A, keyframe selalu membawa SPS/P
 });
 
 test('port UDP dibagi per worker; login TURN berjangka', async () => {
-  const { rentangPort } = await import('./video.ts');
+  const { rentangPort, RENTANG_PORT_BAWAAN } = await import('./video.ts');
   assert.deepEqual(rentangPort([40000, 40099], 0, 2), [40000, 40049]);
   assert.deepEqual(rentangPort([40000, 40099], 1, 2), [40050, 40099]);
   assert.equal(rentangPort(null, 0, 2), undefined);
+  // WEBRTC_UDP_PORTS unset must never mean an ephemeral UDP bind: that crashes cluster workers
+  // (ERR_INTERNAL_ASSERTION, node:internal/cluster/child) on every H.264 stream start.
+  assert.deepEqual(rentangPort(RENTANG_PORT_BAWAAN, 0, 2), [40000, 40199]);
+  assert.deepEqual(rentangPort(RENTANG_PORT_BAWAAN, 1, 2), [40200, 40399]);
 });
 
 test('edge H.264 → WebRTC, start/stop mengikuti penonton, snapshot JPEG tetap, fallback', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE_URL belum diatur' }, async (t) => {
@@ -128,7 +132,7 @@ test('edge H.264 → WebRTC, start/stop mengikuti penonton, snapshot JPEG tetap,
   const a = await tonton('baki');
   assert.equal(a.jawab.aksi, 'answer');
   const start = edge.json.find((m) => m.type === 'h264_start');
-  assert.deepEqual(start, { type: 'h264_start', counterId: c.id, cam: 'baki', width: 960, fps: 15, bitrate: 800_000, gop: 25 });
+  assert.deepEqual(start, { type: 'h264_start', codec: 'h264', counterId: c.id, cam: 'baki', width: 960, fps: 15, bitrate: 800_000, gop: 25 });
   await sampai(() => a.pc.connectionState === 'connected', 'WebRTC tersambung');
   layar.kirim({ type: 'video_main', cams: ['baki'] });
   await sampai(() => edge.json.some((m) => m.type === 'jpeg_rate' && m.cam === 'baki' && m.fps === 1), 'JPEG baki turun ke 1 fps');

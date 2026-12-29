@@ -18,6 +18,7 @@ import {
   type Item,
   type Phase,
   type ScaleRoi,
+  jenisAlur,
 } from '@rajaemas/shared';
 import { api, fmtTime, type CounterLive } from '../../api';
 import { LiveImg, RunClock } from '../../components/ui';
@@ -321,7 +322,7 @@ export function AcuanPicker({ item, phase, run, locked, cek, judul }: { item: It
   const perlu = !locked && perluPilihKadar(p);
   // Jewellery is tested twice: XRF 1 on the whole piece, XRF 2 after it was taken apart. Each stage gets its own
   // heading and numbering, so CS sees which reading comes from where.
-  const bongkar = perluBongkar(item.jenis, phase) || p.xrf.some((x) => x.setelahBongkar) || !!p.airs?.some((x) => x.setelahBongkar);
+  const bongkar = perluBongkar(jenisAlur(item), phase) || p.xrf.some((x) => x.setelahBongkar) || !!p.airs?.some((x) => x.setelahBongkar);
   const jam = (iso: string) => new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
   type Opt = { key: string; label: string; sub: string; value: number | null; karat?: number | null; on: boolean; body: object; foto?: string | null; tahap?: 2 };
   const xrfOpt = (x: Item['awal']['xrf'][number], i: number, tahap: 1 | 2): Opt => ({

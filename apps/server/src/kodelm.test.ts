@@ -1,5 +1,5 @@
-// Jual of a logam mulia: checked by its code (serial number, weight printed on the bar, photo of the code) instead of
-// XRF, scale and water scale; the kadar counts as fine gold and the price is the LM product's. Cek Emas still tests.
+// Jual of a logam mulia (since 29 Dec 2026): good condition (every brand) → XRF 3 titik only, priced by its product;
+// damaged → the jewellery flow, priced per gram by its karat class. Bars checked by their code before keep it.
 // Needs TEST_DATABASE_URL (see cek.test.ts).
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -15,7 +15,7 @@ for (const k of ['WA_DIAL_URL', 'WA_DIAL_PASSWORD', 'WA_WEBHOOK_URL', 'AI_API_KE
 
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-test('jual logam mulia: cek kode LM tanpa XRF dan timbangan', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE_URL belum diatur' }, async (t) => {
+test('jual logam mulia: bagus XRF 3 titik, rusak seperti perhiasan, kode LM lama tetap', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE_URL belum diatur' }, async (t) => {
   const { applySchema, one, pool, q } = await import('./db.ts');
   const { hashPin } = await import('./auth.ts');
   const { routes } = await import('./routes.ts');
@@ -56,81 +56,129 @@ test('jual logam mulia: cek kode LM tanpa XRF dan timbangan', { skip: TEST_DATAB
     return { id: tx.id as string, item: it.id as string };
   };
 
-  const a = await mulai('jual');
+  const ukur = async (item: string, au: number[], berat = 5) => {
+    await q('UPDATE items SET awal_berat = $1, awal_berat_src = $2 WHERE id = $3', [berat, 'manual', item]);
+    const r = await one('SELECT t.counter_id FROM items i JOIN transactions t ON t.id = i.tx_id WHERE i.id = $1', [item]);
+    for (const v of au)
+      await q(
+        `INSERT INTO xrf_measurements (counter_id, item_id, phase, au, elements, method, measured_at, row_hash) VALUES ($1,$2,'awal',$3,'{}','UJI',now(),$4)`,
+        [r.counter_id, item, v, 'uji:' + randomUUID()],
+      );
+  };
+
   // brand and condition first
+  const a = await mulai('jual');
   assert.match((await call('POST', `/api/tx/${a.id}/step`, { step: 'persetujuan' })).body.error, /pilih merek dan kondisi/);
   assert.match((await call('POST', `/api/items/${a.item}/kode-lm`, { serial: 'ABC123', berat: 5, image: PNG })).body.error, /merek dan kondisi/);
   assert.match((await call('POST', `/api/items/${a.item}/lm-info`, { merek: 'emas' })).body.error, /Merek LM/);
   assert.equal((await call('POST', `/api/items/${a.item}/lm-info`, { merek: 'antam', kondisi: 'bagus' })).status, 200);
-  // nothing measured: the code is what is missing, not XRF
-  assert.match((await call('POST', `/api/tx/${a.id}/step`, { step: 'persetujuan' })).body.error, /catat kode LM/);
-  assert.match((await call('POST', `/api/items/${a.item}/kode-lm`, { serial: 'X', berat: 5, image: PNG })).body.error, /Nomor seri/);
-  assert.match((await call('POST', `/api/items/${a.item}/kode-lm`, { serial: 'abc 123', berat: 0, image: PNG })).body.error, /berat/);
-  assert.match((await call('POST', `/api/items/${a.item}/kode-lm`, { serial: 'abc 123', berat: 5 })).body.error, /Foto kode LM/);
-  assert.equal((await call('POST', `/api/items/${a.item}/kode-lm`, { serial: 'abc 123', berat: 5, image: PNG })).status, 200);
+  // good condition (every brand, since 29 Dec 2026): XRF 3 titik only, no code check and no water scale
+  assert.match((await call('POST', `/api/items/${a.item}/kode-lm`, { serial: 'ABC123', berat: 5, image: PNG })).body.error, /diuji dengan XRF/);
+  assert.match((await call('POST', `/api/tx/${a.id}/step`, { step: 'persetujuan' })).body.error, /berat belum ditetapkan/);
+  await ukur(a.item, [99.99, 99.98]);
+  assert.match((await call('POST', `/api/tx/${a.id}/step`, { step: 'persetujuan' })).body.error, /belum 3 titik/);
   let tx = (await loadTx(a.id))!;
   let it = tx.items[0];
-  assert.equal(it.awal.acuan?.sumber, 'lm');
-  assert.equal(it.awal.acuan?.sumber === 'lm' && it.awal.acuan.serial, 'ABC123');
-  assert.ok(it.awal.acuan?.sumber === 'lm' && it.awal.acuan.foto?.includes('/lm/'), 'foto kode LM sebagai URL');
-  assert.equal(it.awal.berat, 5);
-  assert.equal(it.awal.beratSumber, 'manual');
-  assert.ok(it.awal.foto, 'foto kode juga menjadi foto barang');
-  assert.equal(it.reportUrl, null, 'tanpa laporan XRF');
-  assert.equal(kadarAcuan(it.awal), LM_KADAR_KODE);
-  assert.equal(labelAcuan(it.awal), 'Kode LM ABC123');
-  assert.deepEqual(hargaItem(tx, it, it.awal), { kelas: 'LM ANTAM BARU', perGram: 1_500_000 });
-  assert.equal(nilaiEmasTx(tx, 'final'), 7_500_000);
-  assert.ok(itemBeres(it, 'awal') && itemBeres(it, 'validasi'), 'selesai, tidak diukur ulang di Validasi');
-  // the weight changes, the photo stays
-  assert.equal((await call('POST', `/api/items/${a.item}/kode-lm`, { serial: 'ABC123', berat: 10 })).status, 200);
+  assert.equal(itemBeres(it, 'awal'), false);
+  await ukur(a.item, [99.97]);
   tx = (await loadTx(a.id))!;
   it = tx.items[0];
-  assert.equal(it.awal.berat, 10);
-  assert.ok(it.awal.acuan?.sumber === 'lm' && it.awal.acuan.foto);
-  // no XRF, no water scale needed
+  assert.ok(itemBeres(it, 'awal'), 'XRF 3 titik cukup, tanpa timbangan air');
+  assert.deepEqual(hargaItem(tx, it, it.awal), { kelas: 'LM ANTAM BARU', perGram: 1_500_000 });
+  assert.equal(nilaiEmasTx(tx, 'final'), 7_500_000);
   const ok = await call('POST', `/api/tx/${a.id}/step`, { step: 'persetujuan' });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
-  assert.match((await call('POST', `/api/items/${a.item}/kode-lm`, { serial: 'ABC123', berat: 5 })).body.error, /saat cek emas/, 'terkunci setelah cek');
-  const aksi = (await q(`SELECT action FROM audit_log WHERE tx_id = $1 AND action LIKE 'item.kode_lm%' ORDER BY id`, [a.id])).map((r: any) => r.action);
-  assert.deepEqual(aksi, ['item.kode_lm', 'item.kode_lm']);
 
-  // taken back: the item needs its code again
+  // a bar checked by its code before the rule keeps it, and it may still be taken back
   const b = await mulai('jual');
   await call('POST', `/api/items/${b.item}/lm-info`, { merek: 'antam', kondisi: 'bagus' });
-  await call('POST', `/api/items/${b.item}/kode-lm`, { serial: 'DEF456', berat: 5, image: PNG });
+  await q(`UPDATE items SET awal_acuan = $1, awal_berat = 5, awal_berat_src = 'manual' WHERE id = $2`, [JSON.stringify({ sumber: 'lm', serial: 'DEF456', foto: null }), b.item]);
+  tx = (await loadTx(b.id))!;
+  it = tx.items[0];
+  assert.equal(kadarAcuan(it.awal), LM_KADAR_KODE);
+  assert.equal(labelAcuan(it.awal), 'Kode LM DEF456');
+  assert.ok(itemBeres(it, 'awal') && itemBeres(it, 'validasi'));
+  assert.equal((await call('POST', `/api/items/${b.item}/lm-info`, { serial: 'ANT-001' })).status, 200);
+  assert.equal((await loadTx(b.id))!.items[0].awal.acuan?.sumber, 'lm', 'kode tetap bila merek dan kondisi tidak berubah');
   assert.equal((await call('POST', `/api/items/${b.item}/kode-lm`, { hapus: true })).status, 200);
   it = (await loadTx(b.id))!.items[0];
   assert.equal(it.awal.acuan, null);
   assert.equal(it.awal.berat, null);
-  assert.match((await call('POST', `/api/tx/${b.id}/step`, { step: 'persetujuan' })).body.error, /catat kode LM/);
 
   // Cek Emas still tests the bar
   const c = await mulai('cek');
   assert.match((await call('POST', `/api/items/${c.item}/kode-lm`, { serial: 'GHI789', berat: 5, image: PNG })).body.error, /transaksi jual/);
   assert.match((await call('POST', `/api/items/${c.item}/lm-info`, { merek: 'antam', kondisi: 'bagus' })).body.error, /transaksi jual/);
 
-  // LM REI: tested with XRF and the water scale, serial number required; no code check
+  // LM REI: serial number required (checked against the invoice)
   const d = await mulai('jual');
   assert.equal((await call('POST', `/api/items/${d.item}/lm-info`, { merek: 'rei', kondisi: 'bagus' })).status, 200);
-  assert.match((await call('POST', `/api/items/${d.item}/kode-lm`, { serial: 'REI1', berat: 5, image: PNG })).body.error, /diuji XRF/);
   assert.match((await call('POST', `/api/tx/${d.id}/step`, { step: 'persetujuan' })).body.error, /nomor seri LM Raja Emas/);
   assert.equal((await call('POST', `/api/items/${d.item}/lm-info`, { serial: 'rei 777' })).status, 200);
-  assert.match((await call('POST', `/api/tx/${d.id}/step`, { step: 'persetujuan' })).body.error, /berat belum ditetapkan|hasil XRF/);
   it = (await loadTx(d.id))!.items[0];
   assert.deepEqual([it.lmMerek, it.lmKondisi, it.lmSerial], ['rei', 'bagus', 'REI777']);
 
-  // an ANTAM checked by code turns out damaged: the code no longer counts, it has to be tested
+  // damaged (every brand): the jewellery flow — XRF 1 (5 titik), the customer agrees to take it apart, XRF 2, water scale
   const e = await mulai('jual');
-  await call('POST', `/api/items/${e.item}/lm-info`, { merek: 'antam', kondisi: 'bagus' });
-  await call('POST', `/api/items/${e.item}/kode-lm`, { serial: 'ANT1', berat: 5, image: PNG });
-  assert.equal((await call('POST', `/api/items/${e.item}/lm-info`, { kondisi: 'rusak' })).status, 200);
+  await call('POST', `/api/items/${e.item}/lm-info`, { merek: 'antam', kondisi: 'rusak' });
+  await ukur(e.item, [96, 96, 96]);
+  assert.match((await call('POST', `/api/tx/${e.id}/step`, { step: 'persetujuan' })).body.error, /uji XRF pertama belum 5 titik/);
+  await ukur(e.item, [96, 96]);
+  assert.match((await call('POST', `/api/tx/${e.id}/step`, { step: 'persetujuan' })).body.error, /persetujuan bongkar/);
+  assert.match((await call('POST', `/api/items/${e.item}/bongkar-foto`, { image: PNG })).body.error, /persetujuan pelanggan/);
+  // the customer agreed on the tablet: the bar is taken out of its packaging and photographed before XRF 2
+  await q(`UPDATE items SET awal_bongkar = $1 WHERE id = $2`, [JSON.stringify({ status: 'setuju', at: new Date().toISOString() }), e.item]);
+  assert.match((await call('POST', `/api/tx/${e.id}/step`, { step: 'persetujuan' })).body.error, /foto logam mulia setelah dilepas dari kemasan belum ada/);
+  assert.match((await call('POST', `/api/items/${e.item}/xrf-run`, { phase: 'awal', on: true })).body.error, /Foto logam mulia setelah dilepas dari kemasan dulu/);
+  assert.equal((await call('POST', `/api/items/${e.item}/bongkar-foto`, { image: PNG })).status, 200);
   it = (await loadTx(e.id))!.items[0];
+  assert.ok(it.awal.bongkar?.foto?.includes('/bongkar/'), 'foto sebagai URL');
+  assert.equal(it.awal.bongkar?.fotoOleh, `CS ${x}`);
+  assert.equal((await call('POST', `/api/items/${e.item}/xrf-run`, { phase: 'awal', on: true })).status, 200);
+  await call('POST', `/api/items/${e.item}/xrf-run`, { phase: 'awal', on: false });
+  assert.match((await call('POST', `/api/tx/${e.id}/step`, { step: 'persetujuan' })).body.error, /uji XRF kedua/);
+  // an unknown brand is split open too
+  const g = await mulai('jual');
+  assert.equal((await call('POST', `/api/items/${g.item}/lm-info`, { merek: 'tidak_dikenal', kondisi: 'rusak' })).status, 200);
+  await ukur(g.item, [90, 90, 90, 90, 90]);
+  await q(`UPDATE items SET awal_bongkar = $1 WHERE id = $2`, [JSON.stringify({ status: 'setuju', at: new Date().toISOString() }), g.item]);
+  assert.match((await call('POST', `/api/tx/${g.id}/step`, { step: 'persetujuan' })).body.error, /dilepas dari kemasan dan dibelah/);
+  // a good bar has no opening photo
+  assert.match((await call('POST', `/api/items/${a.item}/bongkar-foto`, { image: PNG })).body.error, /hanya untuk logam mulia rusak|saat cek emas/);
+  // a code recorded before goes when the condition changes to damaged
+  const f = await mulai('jual');
+  await call('POST', `/api/items/${f.item}/lm-info`, { merek: 'antam', kondisi: 'bagus' });
+  await q(`UPDATE items SET awal_acuan = $1, awal_berat = 5 WHERE id = $2`, [JSON.stringify({ sumber: 'lm', serial: 'ANT1', foto: null }), f.item]);
+  assert.equal((await call('POST', `/api/items/${f.item}/lm-info`, { kondisi: 'rusak' })).status, 200);
+  it = (await loadTx(f.id))!.items[0];
   assert.equal(it.awal.acuan ?? null, null);
   assert.equal(it.awal.berat, null);
-  assert.match((await call('POST', `/api/tx/${e.id}/step`, { step: 'persetujuan' })).body.error, /berat belum ditetapkan|hasil XRF/);
-  const audit = await one(`SELECT data FROM audit_log WHERE tx_id = $1 AND action = 'item.lm_info' ORDER BY id DESC LIMIT 1`, [e.id]);
+  const audit = await one(`SELECT data FROM audit_log WHERE tx_id = $1 AND action = 'item.lm_info' ORDER BY id DESC LIMIT 1`, [f.id]);
   assert.equal(audit.data.kodeDihapus, true);
+});
+
+test('alur cek logam mulia di jual: bagus XRF 3 titik, rusak seperti perhiasan', async () => {
+  const { jenisAlur, perluBongkar, wajibAir, xrfMin, JENIS_LM_BAGUS } = await import('@rajaemas/shared');
+  assert.equal(jenisAlur({ jenis: 'Logam mulia', lmKondisi: 'bagus' }), JENIS_LM_BAGUS);
+  assert.equal(xrfMin('awal', JENIS_LM_BAGUS), 3);
+  assert.equal(wajibAir(JENIS_LM_BAGUS), false);
+  assert.equal(perluBongkar(JENIS_LM_BAGUS, 'awal'), false);
+  assert.equal(jenisAlur({ jenis: 'Logam mulia', lmKondisi: 'rusak' }), 'LM rusak');
+  assert.equal(perluBongkar(jenisAlur({ jenis: 'Logam mulia', lmKondisi: 'rusak' }), 'awal'), true);
+  const { perluFotoBongkar, itemSelesai, tindakanLmRusak } = await import('@rajaemas/shared');
+  assert.equal(perluFotoBongkar('LM rusak'), true);
+  assert.equal(perluFotoBongkar('Perhiasan'), false);
+  assert.equal(tindakanLmRusak('antam'), 'dilepas dari kemasan');
+  assert.equal(tindakanLmRusak('tidak_dikenal'), 'dilepas dari kemasan dan dibelah');
+  // damaged bar: done only with the photo after opening it
+  const xs = [...[96, 96, 96, 96, 96].map((au, i) => ({ id: `a${i}`, au })), { id: 'b1', au: 95.9, setelahBongkar: true }];
+  const ph: any = { berat: 5, beratSumber: 'manual', beratFoto: null, nonEmas: 0, foto: null, xrf: xs, airs: [], airLewat: { at: '', oleh: 'x', alasan: 'uji' }, bongkar: { status: 'setuju', at: '' } };
+  assert.equal(itemSelesai(ph, 'awal', 'LM rusak'), false);
+  assert.equal(itemSelesai({ ...ph, bongkar: { ...ph.bongkar, foto: '/files/x.jpg' } }, 'awal', 'LM rusak'), true);
+  assert.equal(itemSelesai(ph, 'awal', 'Perhiasan'), true, 'perhiasan tanpa foto bongkar');
+  // Cek Emas (no condition asked) and older items: their own kind
+  assert.equal(jenisAlur({ jenis: 'Logam mulia', lmKondisi: null }), 'Logam mulia');
+  assert.equal(xrfMin('awal', 'Logam mulia'), 5);
 });
 
 test('harga logam mulia per merek dan kondisi (pelatihan REI)', async () => {
@@ -147,11 +195,12 @@ test('harga logam mulia per merek dan kondisi (pelatihan REI)', async () => {
   assert.deepEqual(hargaItem(t as any, lm('lain', 'bagus'), p([99.99])), { kelas: 'K24* + Rp10.000 (LM brand lain)', perGram: 1_410_000 });
   // ANTAM in good condition: its product
   assert.equal(hargaItem(t as any, lm('antam', 'bagus'), p([99.99])).perGram, 1_500_000);
-  // damaged: by XRF and water scale
-  assert.equal(hargaItem(t as any, lm('antam', 'rusak'), p([99.99, 99.99], 99.99)).perGram, 1_410_000);
-  assert.deepEqual(hargaItem(t as any, lm('lain', 'rusak'), p([99.95], 99.7)), { kelas: 'LM rusak: K24* (konfirmasi Leader Area)', perGram: 1_400_000 });
-  assert.equal(hargaItem(t as any, lm('antam', 'rusak'), p([99.95], 99.4)).perGram, 1_300_000, 'timbangan air ≤ 99,5%: K23');
-  assert.equal(hargaItem(t as any, lm('lain', 'rusak'), p([99.85], 99.8)).kelas, 'LM rusak: K23 (konfirmasi Leader Area)');
-  // LM REI: its product, as before
-  assert.equal(hargaItem(t as any, lm('rei', 'rusak'), p([99.99], 99.99)).perGram, 1_500_000);
+  // damaged (every brand): per gram by its karat class, like jewellery
+  assert.deepEqual(hargaItem(t as any, lm('antam', 'rusak'), p([99.99, 99.99], 99.99)), { kelas: 'K24*', perGram: 1_400_000 });
+  assert.deepEqual(hargaItem(t as any, lm('lain', 'rusak'), p([96, 96])), { kelas: 'K23', perGram: 1_300_000 });
+  assert.equal(hargaItem(t as any, lm('rei', 'rusak'), p([96, 96])).perGram, 1_300_000, 'LM REI rusak juga per kelas karat');
+  // unknown brand in good condition: K24* + Rp10.000 like other brands
+  assert.deepEqual(hargaItem(t as any, lm('tidak_dikenal', 'bagus'), p([99.99, 99.99, 99.99])), { kelas: 'K24* + Rp10.000 (LM tidak dikenal)', perGram: 1_410_000 });
+  // LM REI in good condition: its product
+  assert.equal(hargaItem(t as any, lm('rei', 'bagus'), p([99.99, 99.99, 99.99])).perGram, 1_500_000);
 });

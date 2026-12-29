@@ -35,6 +35,11 @@ import {
   kurangSerial,
   titikTampil,
   perluSuratKuasa,
+  jenisAlur,
+  JENIS_LM_BAGUS,
+  LM_XRF_BAGUS,
+  perluFotoBongkar,
+  tindakanLmRusak,
 } from '@rajaemas/shared';
 import { sendWhatsApp, waEnabled } from '../wa.ts';
 import { audit, one, pool, q } from '../db.ts';
@@ -366,23 +371,27 @@ export function stepGuard(tx: Transaction, to: StepKey) {
     for (const it of tx.items) {
       // jual of a logam mulia: brand and condition first; ANTAM / other brand in good condition by its code (serial +
       // photo + weight on the bar), LM REI and damaged bars by XRF and water scale (items from before the rule: no brand)
-      const kode = kodeLmItem(it) && (lmPakaiKode(tx.jenis, it) || !it.lmMerek);
+      // a bar checked by its code before 29 Dec 2026 keeps it; since then every bar is tested (jenisAlur)
+      const kode = kodeLmItem(it);
+      const alur = jenisAlur(it);
       const kurangLm = it.lmMerek || !kodeLmItem(it) ? lmInfoKurang(tx.jenis, it) : null;
       if (kurangLm) need(false, `Item ${it.no}: ${kurangLm}`);
       if (lmPakaiKode(tx.jenis, it) && !kode && !it.awal.xrf.length && !it.awal.airs?.length) need(false, `Item ${it.no}: catat kode LM (nomor seri, berat, foto kode)`);
       need(it.awal.berat != null, `Item ${it.no}: berat belum ditetapkan`);
       need(kode || it.awal.xrf.length > 0 || !!it.awal.airs?.length, `Item ${it.no}: belum ada hasil XRF / timbangan air`);
-      if (!tx.demo && !kode) need(!wajibAir(it.jenis) || !!it.awal.airs?.length || airDilewati(it.awal), `Item ${it.no}: ${it.jenis} (barang solid) wajib diuji timbangan air`);
-      if (!tx.demo && !kode && perluBongkar(it.jenis, 'awal')) {
+      if (!tx.demo && !kode) need(!wajibAir(alur) || !!it.awal.airs?.length || airDilewati(it.awal), `Item ${it.no}: ${it.jenis} (barang solid) wajib diuji timbangan air`);
+      if (!kode && alur === JENIS_LM_BAGUS) need(it.awal.xrf.length >= LM_XRF_BAGUS, `Item ${it.no}: uji XRF LM belum ${LM_XRF_BAGUS} titik`);
+      if (!tx.demo && !kode && perluBongkar(alur, 'awal')) {
         // jewellery: XRF 1 → customer agrees to take it apart → XRF 2 → water scale
         need(bongkarSetuju(it.awal), `Item ${it.no}: ${siapTanyaBongkar(it.awal) ? 'menunggu persetujuan bongkar dari pelanggan di tablet' : `uji XRF pertama belum ${XRF_POINTS.awal} titik`}`);
+        if (perluFotoBongkar(alur)) need(!!it.awal.bongkar?.foto, `Item ${it.no}: foto logam mulia setelah ${tindakanLmRusak(it.lmMerek)} belum ada`);
         need(xrfSetelahBongkar(it.awal).length >= XRF_SETELAH_BONGKAR, `Item ${it.no}: uji XRF kedua (setelah dibongkar) belum ada`);
         need(airSetelahBongkar(it.awal).length > 0 || airDilewati(it.awal), `Item ${it.no}: timbangan air setelah dibongkar belum ada`);
       }
       need(kadarAcuan(it.awal) != null, `Item ${it.no}: pilih pengukuran yang dipakai untuk ${cek ? 'hasil' : 'harga'} (${labelAcuan(it.awal)})`);
       if (cek) continue; // no price in Cek Emas
       const h = hargaItem(tx, it, it.awal);
-      need(h.perGram != null, `Item ${it.no}: belum ada harga (${h.kelas ?? 'kadar di bawah kelas K5 di daftar harga'})`);
+      need(h.perGram != null, `Item ${it.no}: belum ada harga (${h.kelas ?? 'kadar di bawah 5K, tidak diterima'})`);
     }
   }
   if (cek) return;
@@ -400,7 +409,7 @@ export function stepGuard(tx: Transaction, to: StepKey) {
       const p = finalPhase(it);
       need(kadarAcuan(p) != null, `Item ${it.no}: pilih pengukuran yang dipakai untuk harga (${labelAcuan(p)})`);
       const h = hargaItem(tx, it, p);
-      need(h.perGram != null, `Item ${it.no}: belum ada harga (${h.kelas ?? 'kadar di bawah kelas K5 di daftar harga'})`);
+      need(h.perGram != null, `Item ${it.no}: belum ada harga (${h.kelas ?? 'kadar di bawah 5K, tidak diterima'})`);
     }
   }
   if (to === 'headstore' || to === 'pembayaran' || to === 'tanda_terima' || to === 'selesai')

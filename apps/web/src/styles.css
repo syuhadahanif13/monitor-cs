@@ -502,6 +502,15 @@ html, body { max-width: 100%; overflow-x: clip; }
 .devxrf-grade.muted-grade { background: rgba(255,255,255,.12); color: rgba(255,255,255,.6); }
 .devxrf-wait-note { display: flex; gap: 8px; align-items: center; color: rgba(255,255,255,.7); font-size: 13px; margin-top: 10px; line-height: 1.4; }
 .devxrf-wait-note .dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--gold-2); animation: pulse 1.2s infinite; }
+.estimasi-xrf1 { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: #faf6ee; border: 1px solid var(--line); }
+.estimasi-xrf1-judul { font-weight: 800; font-size: 13px; margin-bottom: 8px; }
+.estimasi-xrf1-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.estimasi-xrf1-grid > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.estimasi-xrf1-grid .muted { font-size: 12px; }
+.estimasi-xrf1-grid b { font-size: 16px; }
+.estimasi-xrf1-nilai { color: var(--gold-dark, #8a6a1f); }
+.estimasi-xrf1-catatan { font-size: 12px; margin-top: 8px; }
+@media (max-width: 560px) { .estimasi-xrf1-grid { grid-template-columns: 1fr; } }
 .xrf-pdf-opt { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; font-size: 12px; }
 
 /* =====================================================================

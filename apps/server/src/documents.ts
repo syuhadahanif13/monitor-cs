@@ -11,7 +11,7 @@
 import crypto from 'node:crypto';
 import {
   DOC_TITLE,
-  JENIS_TX_LABEL,
+  labelJenisTx,
   beratBersih,
   finalPhase,
   hargaItem,
@@ -169,7 +169,7 @@ export function persetujuanContent(
     title: DOC_TITLE.persetujuan,
     no: docNo('persetujuan', tx.no),
     tx_no: tx.no,
-    jenis_transaksi: JENIS_TX_LABEL[tx.jenis] ?? tx.jenis,
+    jenis_transaksi: labelJenisTx(tx.jenis, tx.buybackLm),
     ...parties(tx),
     harga_murni: tx.hargaMurni,
     daftar_harga: tx.hargaTabel
@@ -232,7 +232,7 @@ export function pembelianContent(tx: Transaction, metode: MetodeBayar) {
     ...(po ? { po: { estimasi: tx.po!.estimasi } } : {}),
     no: docNo('pembelian', tx.no),
     tx_no: tx.no,
-    jenis_transaksi: JENIS_TX_LABEL[tx.jenis] ?? tx.jenis,
+    jenis_transaksi: labelJenisTx(tx.jenis, tx.buybackLm),
     ...parties(tx),
     daftar_harga: tx.hargaJual ? { sumber: tx.hargaJual.sumber, diambil: tx.hargaJual.diambil } : null,
     keping: tx.beli.map((b) => ({ no: b.no, sku: b.sku, jenis: b.jenis, nama: b.nama, berat: b.berat, serial: b.serial, harga: b.harga })),

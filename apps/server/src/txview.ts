@@ -20,7 +20,8 @@ function phase(row: any, prefix: 'awal' | 'val', xrf: XrfPoint[]): PhaseData {
     // logam mulia checked by its code: the photo's storage path becomes its URL
     acuan: ((a) => (a?.sumber === 'lm' ? { ...a, foto: fileUrl(a.foto) } : (a ?? null)))(row[`${prefix}_acuan`]),
     airLewat: row[`${prefix}_air_lewat`] ?? null,
-    ...(prefix === 'awal' ? { bongkar: row.awal_bongkar ?? null } : {}),
+    // damaged logam mulia: the photo after opening it becomes its URL
+    ...(prefix === 'awal' ? { bongkar: ((b) => (b?.foto ? { ...b, foto: fileUrl(b.foto) } : (b ?? null)))(row.awal_bongkar) } : {}),
   };
 }
 
@@ -206,6 +207,7 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     receivedAt: t.received_at?.toISOString() ?? null,
     waSentAt: t.wa_sent_at?.toISOString() ?? null,
     jenis: t.jenis ?? 'jual',
+    buybackLm: t.buyback_lm ?? null,
     demo: !!t.demo,
     googleReview: {
       status: t.google_review ?? 'belum',

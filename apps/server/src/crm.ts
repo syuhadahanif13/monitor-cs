@@ -13,6 +13,9 @@ import {
   DOC_TITLE,
   GOOGLE_REVIEW_LABEL,
   JENIS_TX_LABEL,
+  SUBTIPE_JUAL,
+  labelJenisTx,
+  subtipeJual,
   STATUS_LABEL,
   stepLabel,
   beratBersih,
@@ -45,7 +48,7 @@ import { AWAL_IONBIT, statusTarikIonbit } from './ionbitkunjungan.ts';
 
 const besokWib = () => new Date(Date.now() + 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
 
-export const API_VERSION = '1.14.0';
+export const API_VERSION = '1.15.0';
 
 class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -294,7 +297,8 @@ function visitOut(tx: Transaction, row: VisitRow, meta: Meta) {
     // nip = employee number (REI employee data): CS accounts follow it since 2026-12-10, new CS have no crm_cs_id.
     staff: { id: tx.staff.id, crm_cs_id: row.crm_cs_id, nip: row.nip ?? null, name: tx.staff.nama },
     transaction_type: tx.jenis,
-    transaction_type_label: JENIS_TX_LABEL[tx.jenis] ?? tx.jenis,
+    transaction_subtype: subtipeJual(tx.jenis, tx.buybackLm),
+    transaction_type_label: labelJenisTx(tx.jenis, tx.buybackLm),
     status: tx.status,
     status_label: STATUS_LABEL[tx.status],
     step: tx.step,
@@ -780,7 +784,7 @@ export async function crmRoutes(app: FastifyInstance) {
     const rows = await q(
       `SELECT p.*, ${TS_US.replace('%s', 'p.updated_at')} AS cur_ts, p.called_at + $11::interval AS expires_at,
               b.kode AS b_kode, b.nama AS b_nama, b.crm_outlet_id AS b_outlet, c.nama AS c_nama,
-              t.no AS t_no, t.jenis AS t_jenis, t.status AS t_status, t.created_at AS t_created, t.customer->>'nik' AS t_nik, t.customer->>'nama' AS t_nama,
+              t.no AS t_no, t.jenis AS t_jenis, t.buyback_lm AS t_buyback_lm, t.status AS t_status, t.created_at AS t_created, t.customer->>'nik' AS t_nik, t.customer->>'nama' AS t_nama,
               s.id AS s_id, s.nama AS s_nama, s.crm_cs_id AS s_crm, s.nip AS s_nip
          FROM antrian_panggilan p
          JOIN branches b ON b.id = p.branch_id
@@ -825,7 +829,8 @@ export async function crmRoutes(app: FastifyInstance) {
           ticket: p.ticket,
           service: p.service ?? null,
           service_type: p.jenis ?? null,
-          service_type_label: p.jenis ? ((JENIS_TX_LABEL as Record<string, string>)[p.jenis] ?? p.jenis) : null,
+          service_subtype: subtipeJual(p.jenis, p.buyback_lm),
+          service_type_label: p.jenis ? labelJenisTx(p.jenis, p.buyback_lm) : null,
           source: p.source === 'manual' ? 'manual' : 'queue_machine',
           status,
           status_label: CALL_STATUS_LABEL[status] ?? status,
@@ -844,6 +849,7 @@ export async function crmRoutes(app: FastifyInstance) {
                 id: p.tx_id,
                 number: p.t_no,
                 type: p.t_jenis,
+                subtype: subtipeJual(p.t_jenis, p.t_buyback_lm),
                 status: p.t_status,
                 status_label: (STATUS_LABEL as Record<string, string>)[p.t_status] ?? p.t_status,
                 customer: p.t_nik ? { nik: p.t_nik, name: p.t_nama ?? null } : null,
@@ -959,6 +965,9 @@ export async function crmRoutes(app: FastifyInstance) {
     if (badOutcome) throw new ApiError(400, 'invalid_parameter', `outcome "${badOutcome}" tidak dikenal (${Object.keys(OUTCOME_SQL).join(', ')})`);
     const type = qs.type || null;
     if (type && !(type in JENIS_TX_LABEL)) throw new ApiError(400, 'invalid_parameter', `type "${type}" tidak dikenal (${Object.keys(JENIS_TX_LABEL).join(', ')})`);
+    const subtype = qs.subtype || null;
+    if (subtype && !(SUBTIPE_JUAL as readonly string[]).includes(subtype))
+      throw new ApiError(400, 'invalid_parameter', `subtype "${subtype}" tidak dikenal (${SUBTIPE_JUAL.join(', ')})`);
     let branch: string | null = k.branch_id;
     if (qs.branch) {
       const b = await one('SELECT id FROM branches WHERE upper(kode) = upper($1) OR id::text = $1', [qs.branch]);
@@ -976,6 +985,7 @@ export async function crmRoutes(app: FastifyInstance) {
           AND ($7::timestamptz IS NULL OR t.created_at >= $7)
           AND ($8::timestamptz IS NULL OR t.created_at < $8)
           AND ($10::text IS NULL OR t.jenis = $10)
+          AND ($13::boolean IS NULL OR (t.jenis = 'jual' AND t.buyback_lm = $13))
           AND ($11::text IS NULL OR t.batal_kode = $11)
           AND ($12 OR NOT t.demo)
           ${outcomes.length ? `AND (${outcomes.map((o) => OUTCOME_SQL[o as Outcome]).join(' OR ')})` : ''}
@@ -994,6 +1004,7 @@ export async function crmRoutes(app: FastifyInstance) {
         type,
         qs.reason_code || null,
         qs.exclude_demo !== 'true',
+        subtype && subtype === 'buyback_lm',
       ],
     );
     const page = rows.slice(0, limit);

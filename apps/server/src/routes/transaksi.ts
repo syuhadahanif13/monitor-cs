@@ -9,6 +9,7 @@ import {
   isMetodeBayar,
   GOOGLE_REVIEW_LABEL,
   JENIS_TX_PILIHAN,
+  barangDitolak,
   type GoogleReview,
   waNumber,
   type StepKey,
@@ -426,8 +427,10 @@ export async function transaksiRoutes(app: FastifyInstance) {
       idvRef?: string;
       idvOverride?: string;
       jenis?: string;
+      buybackLm?: boolean | null;
     };
     const jenis = body.jenis && (JENIS_TX_PILIHAN as readonly string[]).includes(body.jenis) ? body.jenis : 'jual';
+    const buybackLm = jenis === 'jual' && typeof body.buybackLm === 'boolean' ? body.buybackLm : null;
     const demo = !!(await one('SELECT demo FROM staff WHERE id = $1', [s.sid]))?.demo;
     const ktpPath = parseKtpRef(body.ktpRef);
     // Identity document: KTP (NIK + Dukcapil), or SIM / passport — no NIK on those, so no Dukcapil
@@ -531,13 +534,14 @@ export async function transaksiRoutes(app: FastifyInstance) {
         t = (
           await client.query(
             `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, ktp_path, idv, jenis, harga_tabel, harga_jual, demo,
-                                       google_review, google_reviewed_at, biaya_meterai, biaya_transfer)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, CASE WHEN $13 THEN 'sudah' ELSE 'belum' END, CASE WHEN $13 THEN now() END, $14, $15) RETURNING id, no`,
+                                       google_review, google_reviewed_at, biaya_meterai, biaya_transfer, buyback_lm)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, CASE WHEN $13 THEN 'sudah' ELSE 'belum' END, CASE WHEN $13 THEN now() END, $14, $15, $16) RETURNING id, no`,
             [no, s.branchId, cid, s.sid, JSON.stringify({ ...cust, tglLahir: tglLahir ?? undefined }), harga.hargaMurni, ktpPath, idv && JSON.stringify(idv), jenis, hargaTabel && JSON.stringify(hargaTabel), hj && JSON.stringify(hj), demo, sudahUlasan,
              // Jual: the e-meterai fee is taken off the seller's total, only while e-meterai is switched on (Pengaturan)
              jenis === 'jual' && env.ezMeteraiAktif ? BIAYA_METERAI : 0,
              // Jual: the bank admin fee for a non-BCA payout (applies only when such an account is chosen, see potonganTransfer)
-             jenis === 'jual' ? BIAYA_TRANSFER : 0],
+             jenis === 'jual' ? BIAYA_TRANSFER : 0,
+             buybackLm],
           )
         ).rows[0];
         await client.query('UPDATE counters SET active_tx_id = $1 WHERE id = $2', [t.id, cid]);
@@ -570,7 +574,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
       [cust.nik, cust.nama, tglLahir, cust.hp, idJenis, idJenis === 'ktp' ? null : kewarganegaraan || null, alamat || null, agama, kota || null, ionbit?.id ?? null, sudahUlasan],
     );
     if (ionbit) await audit(t!.id, s.nama, 'pelanggan.ionbit', { id: ionbit!.id, cocok: ionbit.cocok, sudahUlasan: ionbit.sudahUlasan, transaksi: ionbit.transaksi });
-    await audit(t!.id, s.nama, 'tx.create', { no, hargaMurni: harga.hargaMurni, jenis, hargaJual: hj && { produk: hj.produk.length, diambil: hj.diambil }, hargaTabel: hargaTabel && { wilayah: hargaTabel.wilayahKarat.nama, diperbarui: hargaTabel.diperbarui },
+    await audit(t!.id, s.nama, 'tx.create', { no, hargaMurni: harga.hargaMurni, jenis, buybackLm, hargaJual: hj && { produk: hj.produk.length, diambil: hj.diambil }, hargaTabel: hargaTabel && { wilayah: hargaTabel.wilayahKarat.nama, diperbarui: hargaTabel.diperbarui },
       // which prices were the store's manual ones when this transaction froze its list
       hargaManual: [...Object.keys(hargaTabel?.manual?.karat ?? {}), ...Object.keys(hargaTabel?.manual?.lm ?? {}), ...(hj?.produk.filter((p) => p.manual).map((p) => p.sku) ?? [])] });
     if (idv) await audit(t!.id, s.nama, idv.result === 'verified' ? 'idv.verified' : 'idv.override', idv);
@@ -701,12 +705,14 @@ export async function transaksiRoutes(app: FastifyInstance) {
     const status = f.status === 'tidak_berlaku' ? null : f.status && /^[a-z_]{2,30}$/.test(f.status) ? f.status : null;
     const tgl = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
     const petugas = f.staff && /^[0-9a-f-]{36}$/.test(f.staff) ? f.staff : null;
-    const jenis = f.jenis && /^[a-z]{2,10}$/.test(f.jenis) ? f.jenis : null;
+    // jual_perhiasan / jual_lm: the two kinds of jual (jual = all of them, also from before the split)
+    const lm = f.jenis === 'jual_lm' ? true : f.jenis === 'jual_perhiasan' ? false : null;
+    const jenis = lm != null ? 'jual' : f.jenis && /^[a-z]{2,10}$/.test(f.jenis) ? f.jenis : null;
     const cari = f.q?.trim().slice(0, 60) || null;
     const cariHp = cari && /^\+?[\d\s-]{6,}$/.test(cari) ? cari.replace(/\D/g, '').replace(/^(62|0)/, '') : null;
     const rows = await q(
       `SELECT t.id, t.no, t.status, t.step, t.customer->>'nama' AS nama, t.customer->>'hp' AS hp, t.total, t.created_at, t.rating,
-              t.jenis, t.demo, t.google_review, t.google_review_bukti_path, s.nama AS staff, t.batal_kode, t.batal_alasan, t.batal_catatan, t.batal_oleh,
+              t.jenis, t.buyback_lm, t.demo, t.google_review, t.google_review_bukti_path, s.nama AS staff, t.batal_kode, t.batal_alasan, t.batal_catatan, t.batal_oleh,
               t.invalid_at, t.invalid_alasan, b.nama AS branch, t.hs_validated_nama, t.paid_by_nama, t.paid_at, t.wa_sent_at,
               t.pembayaran, t.paid_proof_path, t.paid_proof2_path, t.bukti_bagian,
               (SELECT count(*)::int FROM foto_mentah f WHERE f.tx_id = t.id) AS foto_mentah,
@@ -723,13 +729,13 @@ export async function transaksiRoutes(app: FastifyInstance) {
           AND ($3::timestamptz IS NULL OR t.created_at < $3)
           AND ($4::text IS NULL OR t.status = $4) AND (NOT $5 OR t.invalid_at IS NOT NULL)
           AND ($6::uuid IS NULL OR t.staff_id = $6)
-          AND ($7::text IS NULL OR t.jenis = $7)
+          AND ($7::text IS NULL OR t.jenis = $7) AND ($12::boolean IS NULL OR t.buyback_lm = $12)
           AND ($8::date IS NULL OR t.created_at >= ($8::date)::timestamp AT TIME ZONE 'Asia/Jakarta')
           AND ($9::date IS NULL OR t.created_at < ($9::date + 1)::timestamp AT TIME ZONE 'Asia/Jakarta')
           -- a CS does not see another CS's transaction while it is still running (see bukanMilikCs)
           AND ($11::uuid IS NULL OR t.status <> 'aktif' OR t.staff_id = $11)
         ORDER BY t.created_at DESC LIMIT 100`,
-      [cabang, cari, sebelum, status, f.status === 'tidak_berlaku', petugas, jenis, tgl(f.dari), tgl(f.sampai), cariHp, s.role === 'cs' ? s.sid : null],
+      [cabang, cari, sebelum, status, f.status === 'tidak_berlaku', petugas, jenis, tgl(f.dari), tgl(f.sampai), cariHp, s.role === 'cs' ? s.sid : null, lm],
     );
     // Ringkasan: per item its name, fineness, price (as on the nota) and tray photo; LM bars for beli emas.
     const ringkasan = new Map(
@@ -898,6 +904,13 @@ export async function transaksiRoutes(app: FastifyInstance) {
     const t = await txForStaff(s, id);
     const jenis = String((req.body as any)?.jenis ?? '');
     if (!(JENIS_TX_PILIHAN as readonly string[]).includes(jenis)) throw bad('Jenis transaksi tidak dikenal');
+    // Jual Perhiasan or Buyback LM; not said = as it was. The items must fit the new type.
+    const pilihLm = (req.body as any)?.buybackLm;
+    const buybackLm: boolean | null = jenis !== 'jual' ? null : typeof pilihLm === 'boolean' ? pilihLm : (t.buyback_lm ?? null);
+    for (const it of await q('SELECT no, jenis FROM items WHERE tx_id = $1 ORDER BY no', [id])) {
+      const tolak = barangDitolak(buybackLm, it.jenis);
+      if (tolak) throw bad(`Item ${it.no} (${it.jenis}): ${tolak}`);
+    }
     // Beli has its own flow and items: switching to or from it only before anything was recorded.
     if ((jenis === 'beli') !== (t.jenis === 'beli')) {
       const n = await one(
@@ -921,8 +934,8 @@ export async function transaksiRoutes(app: FastifyInstance) {
       await q('UPDATE transactions SET harga_murni = $1, harga_tabel = $2 WHERE id = $3', [baru.hargaMurni, baru.hargaTabel && JSON.stringify(baru.hargaTabel), id]);
     }
     // a PO is a purchase: leaving beli drops it
-    await q(`UPDATE transactions SET jenis = $1, po = po AND $1 = 'beli', po_estimasi = CASE WHEN $1 = 'beli' THEN po_estimasi END WHERE id = $2`, [jenis, id]);
-    await audit(id, s.nama, 'tx.jenis', { from: t.jenis, to: jenis, hargaMurni: baru?.hargaMurni });
+    await q(`UPDATE transactions SET jenis = $1, buyback_lm = $3, po = po AND $1 = 'beli', po_estimasi = CASE WHEN $1 = 'beli' THEN po_estimasi END WHERE id = $2`, [jenis, id, buybackLm]);
+    await audit(id, s.nama, 'tx.jenis', { from: t.jenis, to: jenis, buybackLm, hargaMurni: baru?.hargaMurni });
     await publishTx(t.counter_id);
     return { ok: true };
   });

@@ -8,6 +8,7 @@ process.env.DATABASE_URL ??= 'postgres://x@127.0.0.1:1/x';
 const URLS = process.env.TEST_FRAME_REDIS_URLS ?? '';
 process.env.REDIS_URL = URLS ? (process.env.TEST_REDIS_URL ?? '') : '';
 process.env.FRAME_REDIS_URLS = URLS;
+process.env.FRAME_SNAPSHOT = 'berkala'; // snapshots written per picture, as the shard placement below expects
 
 test('shard loket: tetap, dan terbagi rata', async () => {
   const { shardIndex } = await import('./backplane.ts');

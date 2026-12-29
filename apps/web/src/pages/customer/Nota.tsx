@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { DOC_SHORT, LM_KONDISI_LABEL, LM_MEREK_LABEL, laporanPdfUrl, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rincianBayar, nilaiEmasTx, potonganTx, potonganMeterai, potonganTransfer, rupiah, teksSni, terbilang, totalTx, tahapXrf, itemSelesai, karatAcuan, type Item, type Phase, type PhaseData, jumlahSplit, type Ownership, type Transaction, identitas, tanggalPanjang } from '@rajaemas/shared';
+import { DOC_SHORT, LM_KONDISI_LABEL, LM_MEREK_LABEL, laporanPdfUrl, METODE_BAYAR_LABEL, STATUS_LABEL, finalPhase, subNo, gram, gramasi, hargaItem, kadar, kadarAcuan, nilaiPhase, persen, rincianBayar, nilaiEmasTx, potonganTx, potonganMeterai, potonganTransfer, rupiah, teksSni, terbilang, totalTx, tahapXrf, itemSelesai, karatAcuan, type Item, type Phase, type PhaseData, jumlahSplit, type Ownership, type Transaction, identitas, tanggalPanjang, jenisAlur } from '@rajaemas/shared';
 import { api, fmtDate } from '../../api';
 import { Brand, PrintBar, Qr } from '../../components/ui';
 import { COMPANY } from '../../config';
@@ -492,7 +492,7 @@ function NotaBeli({ tx }: { tx: Transaction }) {
 function fasePelanggan(it: Item): PhaseData | null {
   const p = finalPhase(it);
   const phase: Phase = p === it.validasi ? 'validasi' : 'awal';
-  return p.acuan != null || itemSelesai(p, phase, it.jenis) ? p : null;
+  return p.acuan != null || itemSelesai(p, phase, jenisAlur(it) ?? undefined) ? p : null;
 }
 
 /** Every XRF shot of each item and their average, inside the nota (printed with it). */

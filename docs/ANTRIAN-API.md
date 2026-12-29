@@ -4,7 +4,7 @@ Panduan untuk tim yang membuat mesin antrian. Sistem counter Raja Emas memberi t
 
 | | |
 |---|---|
-| **Versi** | 1.5 |
+| **Versi** | 1.6 |
 | **Alamat dasar** | `https://monitor-cs.rajaemas.cloud/api/antrian/v1` |
 | **Format** | JSON UTF-8, waktu ISO 8601 UTC (akhiran `Z`; WIB = UTC+7) |
 | **Sumber cabang, counter, dan CS** | Monitoring CS. Antrian tidak menyimpan daftar sendiri (lihat [bagian 5.2](#52-get-counters)). |
@@ -103,7 +103,8 @@ X-Event-Id: 1024
     "id": "c91274e3-0ffc-4332-9b51-f86f55e1d8ac",
     "no": "RE/2026/00012",
     "type": "jual",
-    "type_label": "Jual (buyback)",
+    "subtype": "jual_perhiasan",
+    "type_label": "Jual Perhiasan",
     "started_at": "2026-12-03T04:02:40.100Z",
     "finished_at": "2026-12-03T04:21:09.512Z",
     "result": "completed"
@@ -125,6 +126,8 @@ X-Event-Id: 1024
 | `counter.staff` | CS di counter itu: yang sedang atau baru saja melayani; selain itu CS yang **ditugaskan** di counter (oleh Head Store atau dipilih CS sendiri); selain itu CS yang tablet pelanggannya terpasang di counter. `crm_cs_id` adalah ID CS di CRM (kosong untuk CS baru sejak 10 Desember 2026); `nip` adalah NIP di data karyawan REI, sumber akun CS sejak tanggal itu. `assigned_by` menjelaskan asal CS itu di counter (lihat [bagian 5.2](#52-get-counters)). `null` bila belum ada CS. |
 | `service.id`, `service.no` | ID dan nomor transaksi |
 | `service.type` | `jual` (pelanggan menjual emas), `beli` (pelanggan membeli emas), `cek` (cek emas) |
+| `service.subtype` | Khusus `jual`: `jual_perhiasan` (perhiasan dan emas selain logam mulia) atau `buyback_lm` (hanya logam mulia). `null` untuk jenis lain dan transaksi jual lama. |
+| `service.type_label` | Teks untuk ditampilkan: `Jual Perhiasan`, `Buyback LM`, `Beli Emas`, `Cek Emas`. Jangan dipakai untuk logika. |
 | `service.started_at`, `service.finished_at` | Mulai dan selesai. `finished_at` bernilai `null` di `service.started`. |
 | `service.ticket` | Nomor tiket yang sedang dilayani, dari `POST /calls` atau diketik CS di konsol. `null` bila tidak ada panggilan sebelum transaksi dibuka. |
 | `service.result` | `completed` = selesai. `cancelled` = tidak jadi. `awaiting_payment` = counter ditutup, pembayaran menyusul. `null` di `service.started`. |
@@ -290,7 +293,7 @@ Saat mesin antrian memanggil nomor ke sebuah loket, kirim `POST /calls`. Nomor i
 curl -s -X POST https://monitor-cs.rajaemas.cloud/api/antrian/v1/calls \
   -H "Authorization: Bearer $RAJAEMAS_ANTRIAN_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"branch":"OUTLET-LEMBANG-BANDUNG","counter":2,"ticket":"A012","service":"Jual emas","service_type":"jual"}'
+  -d '{"branch":"OUTLET-LEMBANG-BANDUNG","counter":2,"ticket":"A012","service":"Buyback LM","service_type":"buyback_lm"}'
 ```
 
 | Field | Wajib | Isi |
@@ -300,7 +303,7 @@ curl -s -X POST https://monitor-cs.rajaemas.cloud/api/antrian/v1/calls \
 | `branch` + `counter` | salah satu | Kode cabang dan nomor loket. `2` cocok dengan counter bernama "Counter 2" atau "Loket 2", bukan "Counter 12". Nama lengkap counter juga boleh. |
 | `crm_outlet_id` + `counter` | salah satu | Sama, tetapi cabang dari ID outlet CRM |
 | `service` | tidak | Nama layanan yang tampil di konsol, maksimal 60 karakter |
-| `service_type` | tidak | Layanan yang dipilih pelanggan di kiosk: `jual`, `beli`, atau `cek`. Jenis transaksi di konsol CS langsung terpilih sesuai ini. Kosong = ditebak dari `service` ("Jual emas" → `jual`, "Beli emas" → `beli`, "Cek emas" → `cek`). |
+| `service_type` | tidak | Layanan yang dipilih pelanggan di kiosk: `jual_perhiasan`, `buyback_lm`, `beli`, atau `cek`. Jenis transaksi di konsol CS langsung terpilih sesuai ini. `jual` tetap diterima bila kiosk tidak membedakannya: konsol memilih Jual Perhiasan, dan CS menggantinya bila perlu. Kosong = ditebak dari `service` ("Jual Perhiasan" → `jual_perhiasan`, "Buyback LM" → `buyback_lm`, "Jual emas" → `jual`, "Beli emas" → `beli`, "Cek emas" → `cek`). |
 | `started` | tidak | `true` bila pelanggan sudah di counter saat dipanggil (sama dengan `POST /calls/{id}/start`). Bawaan `false`. |
 | `called_at` | tidak | Waktu panggilan (ISO 8601), paling lama satu jam lalu. Kosong = sekarang. |
 
@@ -311,8 +314,9 @@ Jawaban:
   "call": {
     "id": "5b0c3a5e-6f43-4a51-9d0b-6d2a8f2f6a10",
     "ticket": "A012",
-    "service": "Jual emas",
+    "service": "Buyback LM",
     "service_type": "jual",
+    "service_subtype": "buyback_lm",
     "source": "api",
     "status": "called",
     "recalls": 0,
@@ -324,6 +328,8 @@ Jawaban:
   "branch": { "id": "…", "crm_outlet_id": 33, "code": "OUTLET-LEMBANG-BANDUNG", "name": "RAJA EMAS - LEMBANG" }
 }
 ```
+
+Di jawaban, `service_type` untuk Jual Perhiasan dan Buyback LM selalu `jual`; pembedanya `service_subtype` (`jual_perhiasan`, `buyback_lm`, atau `null`).
 
 Aturannya:
 
@@ -430,6 +436,7 @@ curl -s -X POST https://monitor-cs.rajaemas.cloud/api/antrian/v1/test \
 - [ ] Nomor yang dipanggil ke loket 2 tampil di konsol CS Counter 2 (`POST /calls`), dan `service.started` berikutnya membawa `service.ticket`
 - [ ] Formulir KTP di konsol terkunci setelah panggilan, dan terbuka setelah **Mulai layanan** (`POST /calls/{id}/start`)
 - [ ] Tiket dengan `service_type: "beli"` membuat konsol CS memilih **Beli Emas**
+- [ ] Tiket dengan `service_type: "buyback_lm"` membuat konsol CS memilih **Buyback LM**, dan `"jual_perhiasan"` memilih **Jual Perhiasan**
 - [ ] Login petugas di panel antrian memakai `POST /staff/verify`; PIN salah ditolak, dan PIN tidak tersimpan di mesin antrian
 
 ---
@@ -458,6 +465,7 @@ curl -s -X POST https://monitor-cs.rajaemas.cloud/api/antrian/v1/test \
 
 | Versi | Tanggal | Perubahan |
 |---|---|---|
+| 1.6 | 2026-12-29 | Jual dipisah menjadi Jual Perhiasan dan Buyback LM: `service_type` di `POST /calls` menerima `jual_perhiasan` dan `buyback_lm` (`jual` tetap berlaku); `service_subtype` di panggilan, `service.subtype` di event dan `GET /counters`; `service.type_label` mengikuti |
 | 1.5 | 2026-12-25 | `staff` di `GET /counters` dan event mengikuti penugasan counter (Head Store atau dipilih CS sendiri) sebelum tablet; `staff.assigned_by`; aturan sinkron counter di bagian 5.2 |
 | 1.4 | 2026-12-08 | `POST /staff/verify`: petugas login di mesin antrian dengan username dan PIN Monitoring CS |
 | 1.3 | 2026-12-08 | `POST /calls/{id}/start` (Mulai layanan) mengunci formulir KTP sampai pelanggan di counter; `service_type` dan `started` di `POST /calls` |

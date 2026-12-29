@@ -1,7 +1,7 @@
 // Item transaksi, sub item, dan pengisian demo.
 import type { FastifyInstance } from 'fastify';
 import crypto from 'node:crypto';
-import { XRF_POINTS, perluBongkar, type ItemPart, subNo } from '@rajaemas/shared';
+import { barangDitolak, jenisAlur, perluBongkar, type ItemPart, subNo, xrfMin } from '@rajaemas/shared';
 import { audit, one, q } from '../db.ts';
 import { type StaffSession } from '../auth.ts';
 import { publishTx } from '../realtime.ts';
@@ -16,6 +16,8 @@ export async function itemRoutes(app: FastifyInstance) {
     if (t.status !== 'aktif') throw bad('Transaksi tidak aktif');
     if (t.jenis === 'beli') throw bad('Transaksi beli memakai daftar logam mulia, bukan item emas');
     const { jenis, nama } = (req.body ?? {}) as { jenis?: string; nama?: string };
+    const tolak = barangDitolak(t.buyback_lm, jenis || 'Perhiasan');
+    if (tolak) throw bad(tolak);
     const n = await one('SELECT COALESCE(MAX(no),0)+1 AS no FROM items WHERE tx_id = $1', [id]);
     const code = crypto.randomBytes(3).toString('hex').toUpperCase();
     const it = await one(
@@ -40,6 +42,10 @@ export async function itemRoutes(app: FastifyInstance) {
       validasiNonEmas: 'val_non_emas',
       produkLm: 'produk_lm',
     };
+    if ('jenis' in b) {
+      const tolak = barangDitolak((await one('SELECT buyback_lm FROM transactions WHERE id = $1', [it.tx_id]))?.buyback_lm, String(b.jenis));
+      if (tolak) throw bad(tolak);
+    }
     const sets: string[] = [];
     const vals: unknown[] = [];
     for (const [k, col] of Object.entries(allowed)) {
@@ -162,7 +168,7 @@ export async function itemRoutes(app: FastifyInstance) {
       if (first) await q('UPDATE items SET produk_lm = $1 WHERE id = $2', [first, id]);
     }
     const have = await one('SELECT count(*)::int AS n FROM xrf_measurements WHERE item_id = $1 AND phase = $2 AND NOT excluded', [id, phase]);
-    const need = Math.max(0, XRF_POINTS[phase] - have.n);
+    const need = Math.max(0, xrfMin(phase, jenisAlur({ jenis: it.jenis, lmKondisi: it.lm_kondisi })) - have.n);
     const center = lm ? 99.95 : 75.4;
     const points: number[] = [];
     for (let i = 0; i < need; i++) {
@@ -178,7 +184,7 @@ export async function itemRoutes(app: FastifyInstance) {
     }
     if (points.length) await audit(it.tx_id, s.nama, 'xrf.upload', { itemId: id, phase, source: 'demo', points });
     // Demo jewellery: the customer agrees to take it apart, XRF 2 and the water scale are filled in too
-    if (perluBongkar(it.jenis, phase) && !it.awal_bongkar) {
+    if (perluBongkar(jenisAlur({ jenis: it.jenis, lmKondisi: it.lm_kondisi }), phase) && !it.awal_bongkar) {
       const au = Math.round(rnd(center - 0.2, center + 0.2) * 100) / 100;
       const kadar = Math.round(rnd(center - 0.3, center + 0.3) * 100) / 100;
       await q(
