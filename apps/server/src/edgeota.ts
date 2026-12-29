@@ -206,8 +206,63 @@ async function catat(counterId: string, r: { host?: unknown; dari?: unknown; ke:
   ]).catch((e) => console.warn('[edge-ota] catat gagal:', e.message));
 }
 
+// ---------- Edge switched on → n8n ----------
+/** An edge whose service started less than this long ago is "just switched on" (the board boots, the service starts). */
+export const BARU_MENYALA_DETIK = 300;
+/** Sockets already announced: once per connection, not on every status report. */
+const sudahDiumumkan = new WeakSet<object>();
+
+/**
+ * First status of an edge socket whose service just started (board switched on, power back, restart): the n8n
+ * workflow is told at once (EDGE_OTA_N8N_WEBHOOK), and asks /api/ops/edge-update for that counter, so a board that was
+ * off during a release updates when it comes on instead of waiting for the next round. The server and edge still
+ * check that the counter is idle; when it is not, the scheduled round picks it up later.
+ */
+export async function umumkanMenyala(counterId: string, status: Record<string, any>, kirim: typeof fetch = fetch): Promise<string> {
+  if (!env.edgeOtaN8nWebhook) return 'webhook n8n tidak diatur';
+  const ids = edgeRooms(counterId);
+  if (!ids.length || ids[0] !== counterId) return 'bukan edge utama';
+  const sock = room(counterId).agent;
+  if (!sock || sudahDiumumkan.has(sock)) return 'sudah diumumkan';
+  const uptime = Number(status.uptimeSec);
+  if (!Number.isFinite(uptime)) return 'uptime tidak dilaporkan';
+  sudahDiumumkan.add(sock); // a reconnect of a long-running edge is not a switch-on
+  if (uptime > BARU_MENYALA_DETIK) return 'tersambung ulang, bukan baru menyala';
+  const cab = await one<{ kode: string; nama: string }>('SELECT b.kode, b.nama FROM counters c JOIN branches b ON b.id = c.branch_id WHERE c.id = $1', [counterId]);
+  const body = {
+    event: 'edge_menyala',
+    counterId,
+    counterIds: ids,
+    cabang: cab?.kode ?? null,
+    namaCabang: cab?.nama ?? null,
+    host: typeof status.host === 'string' ? status.host.slice(0, 100) : null,
+    version: typeof status.version === 'string' ? status.version.slice(0, 20) : null,
+    platform: typeof status.platform === 'string' ? status.platform.slice(0, 40) : null,
+    ota: !!status.ota,
+    uptimeSec: Math.round(uptime),
+    at: new Date().toISOString(),
+  };
+  try {
+    const r = await kirim(env.edgeOtaN8nWebhook, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(env.edgeOtaToken ? { authorization: `Bearer ${env.edgeOtaToken}` } : {}) },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    console.log(`[edge-ota] ${body.host ?? counterId} menyala (${body.version ?? '?'}, ${body.uptimeSec} detik): n8n diberi tahu`);
+    return 'dikirim';
+  } catch (e: any) {
+    console.warn(`[edge-ota] n8n tidak bisa diberi tahu edge ${body.host ?? counterId} menyala: ${e.message}`);
+    return `gagal: ${e.message}`;
+  }
+}
+
 // Every status report of an edge held by this process.
-onEdgeStatus((counterId, status) => void cekUpdateEdge(counterId, status).catch((e) => console.warn('[edge-ota]', e.message)));
+onEdgeStatus((counterId, status) => {
+  void cekUpdateEdge(counterId, status).catch((e) => console.warn('[edge-ota]', e.message));
+  void umumkanMenyala(counterId, status).catch((e) => console.warn('[edge-ota]', e.message));
+});
 onBackplane((ev) => {
   if (ev.t !== 'edge_ota_cek') return;
   const r = room(String(ev.counterId));
