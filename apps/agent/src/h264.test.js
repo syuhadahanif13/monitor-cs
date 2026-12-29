@@ -3,7 +3,7 @@
 // gst-inspect / gst-launch / ffmpeg answer.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { argumenGst, cariEncoder, jalurEncoder, propertiGst, propsOmx } from './h264.js';
+import { PemotongAu, argumenGst, cariEncoder, jalurEncoder, pesanVideo, propertiGst, propsOmx } from './h264.js';
 
 const INSPECT_OMX = `Factory Details:
   Long-name                OpenMAX H.264 Video Encoder
@@ -26,7 +26,7 @@ const papan = (nodes, jawab) => {
       jalankan: async (cmd, args) => {
         panggilan.push([cmd, args]);
         if (jawab) return jawab(cmd, args);
-        if (args.includes('omxh264videoenc') && cmd === 'gst-inspect-1.0') return { ok: true, out: INSPECT_OMX, err: '' };
+        if ((args.includes('omxh264videoenc') || args.includes('omxh265videoenc')) && cmd === 'gst-inspect-1.0') return { ok: true, out: INSPECT_OMX, err: '' };
         return { ok: true, out: '', err: '' };
       },
     },
@@ -39,12 +39,17 @@ test('jalur: Cedar didahulukan, Rockchip cadangan, tanpa node tidak ada jalur', 
   assert.deepEqual(jalurEncoder({ cedar: true }), ['omxh264videoenc']);
   assert.deepEqual(jalurEncoder({ mpp: true }), ['mpph264enc', 'h264_rkmpp']);
   assert.deepEqual(jalurEncoder({}), []);
+  assert.deepEqual(jalurEncoder({ cedar: true, mpp: true }, 'h265'), ['omxh265videoenc']);
+  assert.deepEqual(jalurEncoder({ mpp: true }, 'h265'), [], 'H.265 hanya Cedar');
 });
 
 test('Orange Pi 4 Pro (cedar_dev): omxh264videoenc dipilih, props dari gst-inspect', async () => {
   const { deps, panggilan } = papan(['/dev/cedar_dev']);
-  const { encoder, alasan } = await cariEncoder(deps);
+  const { encoder, alasan, encoderH265, alasanH265 } = await cariEncoder(deps);
   assert.equal(alasan, null);
+  assert.equal(alasanH265, null);
+  assert.equal(encoderH265.name, 'omxh265videoenc');
+  assert.equal(encoderH265.codec, 'h265');
   assert.equal(encoder.name, 'omxh264videoenc');
   assert.equal(encoder.gst, true);
   assert.deepEqual(encoder.props, ['name', 'target-bitrate', 'control-rate', 'interval-intraframes']);
@@ -79,30 +84,35 @@ test('propsOmx: hanya properti yang ada di element papan ini', () => {
 
 test('element Cedar menolak nilai props: dicoba polos, tetap hardware', async () => {
   const { deps } = papan(['/dev/cedar_dev'], (cmd, args) => {
-    if (cmd === 'gst-inspect-1.0' && args.includes('omxh264videoenc')) return { ok: true, out: INSPECT_OMX, err: '' };
+    if (cmd === 'gst-inspect-1.0' && args.some((a) => a.startsWith('omxh'))) return { ok: true, out: INSPECT_OMX, err: '' };
     if (args.some((a) => a.startsWith('target-bitrate='))) return gagal('ERROR: wrong type for property');
     return { ok: true, out: '', err: '' };
   });
-  const { encoder, alasan } = await cariEncoder(deps);
+  const { encoder, alasan, encoderH265, alasanH265 } = await cariEncoder(deps);
   assert.equal(alasan, null);
+  assert.equal(alasanH265, null);
+  assert.equal(encoderH265.name, 'omxh265videoenc');
+  assert.equal(encoderH265.codec, 'h265');
   assert.equal(encoder.name, 'omxh264videoenc');
   assert.deepEqual(encoder.props, []);
 });
 
 test('Cedar ada tapi element tidak ada: alasan menyebut omxh264videoenc, bukan Rockchip', async () => {
   const { deps } = papan(['/dev/cedar_dev'], (cmd, args) =>
-    cmd === 'gst-inspect-1.0' && args.includes('omxh264videoenc') ? gagal('No such element or plugin') : { ok: true, out: '', err: '' },
+    cmd === 'gst-inspect-1.0' && args.some((a) => a.startsWith('omxh')) ? gagal('No such element or plugin') : { ok: true, out: '', err: '' },
   );
-  const { encoder, alasan } = await cariEncoder(deps);
+  const { encoder, alasan, encoderH265, alasanH265 } = await cariEncoder(deps);
   assert.equal(encoder, null);
+  assert.equal(encoderH265, null);
   assert.match(alasan, /omxh264videoenc: element tidak ada/);
+  assert.match(alasanH265, /omxh265videoenc: element tidak ada/);
   assert.doesNotMatch(alasan, /mpp_service/);
 });
 
 test('Cedar gagal uji, Rockchip ada: jatuh ke mpph264enc', async () => {
   const { deps } = papan(['/dev/cedar_dev', '/dev/mpp_service'], (cmd, args) => {
-    if (cmd === 'gst-inspect-1.0' && args.includes('omxh264videoenc')) return { ok: true, out: INSPECT_OMX, err: '' };
-    if (args.includes('omxh264videoenc')) return gagal('cedar: open failed');
+    if (cmd === 'gst-inspect-1.0' && args.some((a) => a.startsWith('omxh'))) return { ok: true, out: INSPECT_OMX, err: '' };
+    if (args.some((a) => a.startsWith('omxh'))) return gagal('cedar: open failed');
     return { ok: true, out: '', err: '' };
   });
   const { encoder } = await cariEncoder(deps);
@@ -125,11 +135,47 @@ test('tanpa node encoder: h264 mati dengan alasan kedua node, tidak ada encoder 
 
 test('y4mdec tidak ada: Cedar tidak dipilih, alasan menyebut paketnya', async () => {
   const { deps } = papan(['/dev/cedar_dev'], (cmd, args) => {
-    if (cmd === 'gst-inspect-1.0' && args.includes('omxh264videoenc')) return { ok: true, out: INSPECT_OMX, err: '' };
+    if (cmd === 'gst-inspect-1.0' && args.some((a) => a.startsWith('omxh'))) return { ok: true, out: INSPECT_OMX, err: '' };
     if (cmd === 'gst-inspect-1.0' && args.includes('y4mdec')) return gagal('No such element');
     return { ok: true, out: '', err: '' };
   });
   const { encoder, alasan } = await cariEncoder(deps);
   assert.equal(encoder, null);
   assert.match(alasan, /y4mdec tidak ada \(pasang gstreamer1\.0-plugins-bad\)/);
+});
+
+test('H.265 Cedar gagal, H.264 Cedar tetap jalan (codec tidak saling memblokir)', async () => {
+  const { deps } = papan(['/dev/cedar_dev'], (cmd, args) => {
+    if (cmd === 'gst-inspect-1.0' && args.some((a) => a.startsWith('omxh'))) return { ok: true, out: INSPECT_OMX, err: '' };
+    if (args.includes('omxh265videoenc')) return gagal('cedar h265: open failed');
+    return { ok: true, out: '', err: '' };
+  });
+  const r = await cariEncoder(deps);
+  assert.equal(r.encoderH265, null);
+  assert.match(r.alasanH265, /omxh265videoenc: cedar h265/);
+  assert.equal(r.encoder?.name, 'omxh264videoenc');
+});
+
+test('pipeline jalan H.265: omxh265videoenc → h265parse Annex B', () => {
+  const args = argumenGst({ element: 'omxh265videoenc', codec: 'h265', props: ['target-bitrate', 'control-rate', 'interval-intraframes'] }, { bitrate: 520_000, gop: 25 });
+  assert.deepEqual(args, [
+    '-q', 'fdsrc', 'fd=0', '!', 'y4mdec', '!', 'videoconvert', '!', 'omxh265videoenc',
+    'target-bitrate=520000', 'control-rate=constant', 'interval-intraframes=25',
+    '!', 'h265parse', 'config-interval=-1', '!', 'video/x-h265,stream-format=byte-stream,alignment=au', '!', 'fdsink', 'fd=3', 'sync=false',
+  ]);
+});
+
+test('PemotongAu H.265: VPS/SPS/PPS+IDR satu gambar, slice berikutnya gambar baru, keyframe IRAP', () => {
+  const nal265 = (type, first, n = 4) => Buffer.concat([Buffer.from([(type << 1) & 0x7e, 0x01, first ? 0x80 : 0x00]), Buffer.alloc(n, type)]);
+  const au1 = Buffer.concat([Buffer.from([0, 0, 0, 1]), nal265(32, false), Buffer.from([0, 0, 1]), nal265(33, false), Buffer.from([0, 0, 1]), nal265(34, false), Buffer.from([0, 0, 1]), nal265(19, true, 20)]);
+  const au2 = Buffer.concat([Buffer.from([0, 0, 0, 1]), nal265(1, true, 10)]);
+  const au3 = Buffer.concat([Buffer.from([0, 0, 0, 1]), nal265(1, true, 10)]);
+  const dapat = [];
+  const p = new PemotongAu((au, key) => dapat.push([au, key]), 'h265');
+  const semua = Buffer.concat([au1, au2, au3]);
+  for (let i = 0; i < semua.length; i += 3) p.push(semua.subarray(i, i + 3));
+  assert.equal(dapat.length, 2);
+  assert.deepEqual(dapat[0], [au1, true]);
+  assert.deepEqual(dapat[1], [au2, false]);
+  assert.deepEqual(pesanVideo('h265', 'baki', true, 1000, au1).subarray(0, 10), Buffer.concat([Buffer.from([9]), Buffer.from('h265:baki')]));
 });

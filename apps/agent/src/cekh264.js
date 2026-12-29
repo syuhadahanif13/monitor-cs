@@ -1,4 +1,4 @@
-// "rajaemas-edge cek-h264 [/dev/video0] [width] [fps] [kbps]": is this board able to encode H.264, and at what cost?
+// "rajaemas-edge cek-h264 [/dev/video0] [width] [fps] [kbps] [detik] [h265|h264]": can this board encode H.265/H.264, and at what cost?
 // Prints the report asked for before H.264 is switched on: board and SoC, kernel, /dev/cedar_dev, /dev/mpp_service, encoder, input,
 // output bitrate, CPU. Reads only; changes nothing. The camera must be free (no transaction, no camera test).
 import fs from 'node:fs';
@@ -6,14 +6,17 @@ import os from 'node:os';
 import { Camera } from './camera.js';
 import { cariEncoder, periksaPerangkat } from './h264.js';
 
-const [dev, width = 960, fps = 15, kbps = 800, detik = 20] = process.argv.slice(2);
+const [dev, width = 960, fps = 15, kbps = 800, detik = 20, codecArg] = process.argv.slice(2);
+const codecMinta = codecArg === 'h264' ? 'h264' : 'h265'; // H.265 first, like the server
 const sumber = !dev ? null : /^(rtsp|v4l2|lavfi|avf):/.test(dev) ? dev : `v4l2:${dev}`;
 const cpu = () => os.cpus().reduce((a, c) => ({ idle: a.idle + c.times.idle, total: a.total + Object.values(c.times).reduce((x, y) => x + y, 0) }), { idle: 0, total: 0 });
 const pakai = (a, b) => Math.round((1 - (b.idle - a.idle) / Math.max(1, b.total - a.total)) * 1000) / 10;
 const tunggu = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const p = await periksaPerangkat();
-const { encoder, alasan } = await cariEncoder();
+const hasil = await cariEncoder();
+const encoder = codecMinta === 'h265' ? (hasil.encoderH265 ?? hasil.encoder) : hasil.encoder;
+const alasan = codecMinta === 'h265' ? hasil.alasanH265 : hasil.alasan;
 const baris = [
   ['Model', p.model ?? '(tidak terbaca)'],
   ['SoC', p.soc ?? '(tidak terbaca)'],
@@ -21,11 +24,14 @@ const baris = [
   ['/dev/cedar_dev', p.cedarDev ? 'ada' : 'TIDAK ada'],
   ['/dev/cedar_dev_ve2', p.cedarDevVe2 ? 'ada' : 'tidak ada'],
   ['/dev/mpp_service', p.mppService ? 'ada' : 'TIDAK ada'],
+  ['GStreamer omxh265videoenc', p.gstOmxH265 ? 'ada' : 'tidak ada'],
   ['GStreamer omxh264videoenc', p.gstOmx ? 'ada' : 'tidak ada'],
   ['ffmpeg h264_rkmpp', p.ffmpegRkmpp ? 'ada' : 'tidak ada'],
   ['GStreamer mpph264enc', p.gstMpp ? 'ada' : 'tidak ada'],
   ['Node video', p.video.map((v) => `${v.node} (${v.name ?? '?'})`).join(', ') || '(tidak ada)'],
-  ['Encoder dipakai', encoder ? encoder.name : `tidak ada: ${alasan}`],
+  ['Encoder H.265', hasil.encoderH265 ? hasil.encoderH265.name : `tidak ada: ${hasil.alasanH265}`],
+  ['Encoder H.264', hasil.encoder ? hasil.encoder.name : `tidak ada: ${hasil.alasan}`],
+  ['Encoder diukur', encoder ? `${encoder.name} (${encoder.codec})` : `tidak ada: ${alasan}`],
 ];
 const cetak = (b) => b.forEach(([k, v]) => console.log(`${k.padEnd(22)}: ${v}`));
 cetak(baris);
@@ -59,7 +65,7 @@ const cam = new Camera('uji', sumber, {
 const diam = cpu();
 await tunggu(3000);
 const cpuDiam = pakai(diam, cpu());
-cam.setH264({ encoder, width: Number(width), fps: Number(fps), bitrate: Number(kbps) * 1000, gop: 25 });
+cam.setH264({ codec: encoder.codec, encoder, width: Number(width), fps: Number(fps), bitrate: Number(kbps) * 1000, gop: 25 });
 cam.start();
 for (let i = 0; i < 150 && !au; i++) await tunggu(100);
 if (!au) {
@@ -76,7 +82,7 @@ console.log('');
 cetak([
   ['Input', `${dev}, lebar ${width}px, ${fps} fps diminta`],
   ['Hasil', `${(au / s).toFixed(1)} fps, ${kunci} keyframe dalam ${s.toFixed(0)} detik`],
-  ['Bitrate H.264', `${((bytes * 8) / s / 1000).toFixed(0)} kbps (diminta ${kbps})`],
+  [`Bitrate ${encoder.codec === 'h265' ? 'H.265' : 'H.264'}`, `${((bytes * 8) / s / 1000).toFixed(0)} kbps (diminta ${kbps})`],
   ['Snapshot JPEG', `${(jpeg / s).toFixed(1)} per detik`],
   ['CPU seluruh board', `${pakai(c0, cpu())}% saat encode, ${cpuDiam}% sebelum encode (${os.cpus().length} core)`],
 ]);

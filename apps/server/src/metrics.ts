@@ -48,6 +48,10 @@ export function metricsText(): string {
     for (const s of video) lines.push(`${name}{proses="${proses}",counter="${s.counterId}",cam="${s.cam}"} ${v(s)}`);
   };
   satu('mcs_h264_streams_active', 'gauge', 'Stream H.264 yang sedang diterima dari edge', video.filter((v) => v.aktif).length);
+  lines.push('# HELP mcs_video_streams_active Stream video yang sedang diterima dari edge, per codec', '# TYPE mcs_video_streams_active gauge');
+  for (const codec of ['h265', 'h264']) lines.push(`mcs_video_streams_active{proses="${proses}",codec="${codec}"} ${video.filter((v) => v.aktif && v.codec === codec).length}`);
+  lines.push('# HELP mcs_video_received_bytes_total Byte video yang diterima dari edge, per codec', '# TYPE mcs_video_received_bytes_total counter');
+  for (const s of video) lines.push(`mcs_video_received_bytes_total{proses="${proses}",counter="${s.counterId}",cam="${s.cam}",codec="${s.codec}"} ${s.bytes}`);
   perKamera('mcs_h264_bitrate_bps', 'gauge', 'Bitrate H.264 per loket dan kamera (bit per detik)', (s) => s.bitrate);
   perKamera('mcs_h264_received_bytes_total', 'counter', 'Byte H.264 yang diterima dari edge', (s) => s.bytes);
   perKamera('mcs_webrtc_viewers', 'gauge', 'Layar yang menonton lewat WebRTC', (s) => s.penonton);

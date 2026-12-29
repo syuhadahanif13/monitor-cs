@@ -22,7 +22,7 @@ import { BAUDS, DEFAULT_SCALE, ScaleReader, listSerialPorts } from './scale.js';
 import { AIR_DEVICES, AirScaleReader, DEFAULT_AIR_SCALE } from './airscale.js';
 import { LcdThread } from './lcdthread.js';
 import { createOta, otaSupported } from './ota.js';
-import { cariEncoder, periksaPerangkat, pesanH264 } from './h264.js';
+import { cariEncoder, periksaPerangkat, pesanVideo } from './h264.js';
 import { PenjagaCpu, cekWebp, pesanWebp } from './webp.js';
 
 const VERSION = '1.8.1';
@@ -273,11 +273,14 @@ function onFrame(role, buf) {
 
 let cameras = [];
 
-// ---------- H.264 (apps/agent/src/h264.js) ----------
-// The server asks for a camera's video only while somebody watches it, with the size, rate and bitrate to use. Beside it
-// the JPEG pictures go on (photo proof, reading the displays), thinned to the rate the server asks for.
+// ---------- H.265/H.264 (apps/agent/src/h264.js) ----------
+// The server asks for a camera's video only while somebody watches it, with the codec (H.265 preferred where the
+// browser and this board both can), size, rate and bitrate to use. Beside it the JPEG pictures go on (photo
+// proof, reading the displays), thinned to the rate the server asks for.
 let encoder = null;
+let encoderH265 = null;
 let h264Alasan = 'encoder belum diperiksa';
+let h265Alasan = 'encoder belum diperiksa';
 let perangkat = null;
 /** role → parameters of the video asked for by the server */
 const videoDiminta = {};
@@ -287,36 +290,43 @@ const videoStat = {}; // role → { bytes, au, since, buang }
 /** Cameras this edge can encode: the analyzer's screen (adb:layar) stays JPEG. */
 const kameraFfmpeg = () => cameras.filter((c) => c instanceof Camera).map((c) => c.role);
 const kameraVideo = () => (encoder ? kameraFfmpeg() : []);
+const kameraVideoH265 = () => (encoderH265 ? kameraFfmpeg() : []);
 
 function laporKemampuan() {
   if (ws?.readyState !== WebSocket.OPEN) return;
-  ws.send(JSON.stringify({ type: 'edge_capabilities', h264: !!encoder, encoder: encoder?.name ?? null, version: VERSION, cams: kameraVideo(), alasan: encoder ? null : h264Alasan, webp: !webpAlasan, webpAlasan, webpCams: webpAlasan ? [] : kameraFfmpeg(), perangkat }));
+  ws.send(JSON.stringify({ type: 'edge_capabilities', h264: !!encoder, encoder: encoder?.name ?? null, h265: !!encoderH265, encoderH265: encoderH265?.name ?? null, version: VERSION, cams: kameraVideo(), camsH265: kameraVideoH265(), alasan: encoder ? null : h264Alasan, alasanH265: encoderH265 ? null : h265Alasan, webp: !webpAlasan, webpAlasan, webpCams: webpAlasan ? [] : kameraFfmpeg(), perangkat }));
 }
 void Promise.all([cariEncoder(), periksaPerangkat(), cekWebp()])
   .then(([e, p, w]) => {
     webpAlasan = w;
     encoder = e.encoder;
+    encoderH265 = e.encoderH265;
     h264Alasan = e.alasan;
+    h265Alasan = e.alasanH265;
     perangkat = p;
+    log.info(encoderH265 ? `Encoder H.265: ${encoderH265.name}` : `Tanpa H.265: ${h265Alasan}`);
     log.info(encoder ? `Encoder H.264: ${encoder.name}` : `Tanpa H.264, kamera dikirim sebagai JPEG: ${h264Alasan}`);
   })
-  .catch((e) => (h264Alasan = e.message))
+  .catch((e) => (h264Alasan = h265Alasan = e.message))
   .finally(laporKemampuan);
 
 const angka = (v, min, max, bawaan) => Math.min(max, Math.max(min, Math.round(Number(v)) || bawaan));
 function mulaiVideo(msg) {
   const cam = cameras.find((c) => c.role === msg.cam);
-  if (!encoder || !kameraVideo().includes(msg.cam)) return laporKemampuan(); // the server goes back to JPEG
-  videoDiminta[msg.cam] = { encoder, width: angka(msg.width, 320, 1920, 960), fps: angka(msg.fps, 1, 30, 15), bitrate: angka(msg.bitrate, 100_000, 8_000_000, 800_000), gop: angka(msg.gop, 1, 300, 25) };
-  videoStat[msg.cam] = { bytes: 0, au: 0, since: Date.now(), tunggu: true };
-  log.info(`[cam ${msg.cam}] video H.264 mulai (${videoDiminta[msg.cam].width}px, ${videoDiminta[msg.cam].fps} fps, ${Math.round(videoDiminta[msg.cam].bitrate / 1000)} kbps)`);
+  const codec = msg.codec === 'h265' ? 'h265' : 'h264';
+  const enc = codec === 'h265' ? encoderH265 : encoder;
+  const bisa = codec === 'h265' ? kameraVideoH265() : kameraVideo();
+  if (!enc || !bisa.includes(msg.cam)) return laporKemampuan(); // the server picks another codec / JPEG
+  videoDiminta[msg.cam] = { codec, encoder: enc, width: angka(msg.width, 320, 1920, 960), fps: angka(msg.fps, 1, 30, 15), bitrate: angka(msg.bitrate, 50_000, 8_000_000, 800_000), gop: angka(msg.gop, 1, 300, 25) };
+  videoStat[msg.cam] = { bytes: 0, au: 0, since: Date.now(), tunggu: true, codec };
+  log.info(`[cam ${msg.cam}] video ${codec === 'h265' ? 'H.265' : 'H.264'} mulai (${videoDiminta[msg.cam].width}px, ${videoDiminta[msg.cam].fps} fps, ${Math.round(videoDiminta[msg.cam].bitrate / 1000)} kbps)`);
   cam.setH264(videoDiminta[msg.cam]);
 }
 function hentikanVideo(role) {
   if (!videoDiminta[role]) return;
   delete videoDiminta[role];
   delete videoStat[role];
-  log.info(`[cam ${role}] video H.264 berhenti`);
+  log.info(`[cam ${role}] video berhenti`);
   cameras.find((c) => c.role === role)?.setH264?.(null);
 }
 /** No server, no viewers: nothing is encoded, and the JPEG rate is the configured one again. */
@@ -325,7 +335,7 @@ function hentikanSemuaVideo() {
   for (const r of Object.keys(webpDiminta)) hentikanWebp(r);
   for (const r of Object.keys(jpegRate)) delete jpegRate[r];
 }
-function onH264(role, au, key) {
+function onH264(role, au, key, codec = 'h264') {
   const st = videoStat[role];
   if (!st || !(active || testing()) || ws?.readyState !== WebSocket.OPEN) return;
   // Slow uplink: skip to the next keyframe instead of queueing (a missing picture breaks the ones that follow).
@@ -334,7 +344,7 @@ function onH264(role, au, key) {
   st.tunggu = false;
   st.bytes += au.length;
   st.au++;
-  ws.send(pesanH264(role, key, Date.now(), au), { binary: true });
+  ws.send(pesanVideo(codec, role, key, Date.now(), au), { binary: true });
 }
 
 // ---------- WebP (apps/agent/src/webp.js) ----------
@@ -645,12 +655,13 @@ function applyConfig() {
       keep.push(c);
     } else {
       const opts = { fps: w.fps, width: w.width, log, onFrame: (b) => onFrame(w.role, b),
-        onH264: (au, key) => onH264(w.role, au, key),
-        onH264Gagal: (alasan) => {
-          // this board cannot do it after all: JPEG for every camera until the service starts again
-          encoder = null;
-          h264Alasan = alasan;
-          hentikanSemuaVideo();
+        onH264: (au, key, codec) => onH264(w.role, au, key, codec),
+        onH264Gagal: (alasan, codec = 'h264') => {
+          // this codec cannot do it after all on this board: off until the service starts again; the other
+          // codec (and JPEG/WebP) keeps working, the server re-picks from the new capability report
+          if (codec === 'h265') (encoderH265 = null), (h265Alasan = alasan);
+          else (encoder = null), (h264Alasan = alasan);
+          for (const [role, v] of Object.entries(videoDiminta)) if (v.codec === codec) hentikanVideo(role);
           laporKemampuan();
         },
         onWebp: (g) => onWebp(w.role, g),
@@ -863,7 +874,12 @@ function statusJson() {
     h264: {
       encoder: encoder?.name ?? null,
       alasan: encoder ? null : h264Alasan,
-      stream: Object.entries(videoStat).map(([cam, v]) => ({ cam, kbps: Math.round((v.bytes * 8) / Math.max(1, Date.now() - v.since)), fps: Math.round((v.au * 10_000) / Math.max(1, Date.now() - v.since)) / 10 })),
+      stream: Object.entries(videoStat).filter(([, v]) => v.codec !== 'h265').map(([cam, v]) => ({ cam, kbps: Math.round((v.bytes * 8) / Math.max(1, Date.now() - v.since)), fps: Math.round((v.au * 10_000) / Math.max(1, Date.now() - v.since)) / 10 })),
+    },
+    h265: {
+      encoder: encoderH265?.name ?? null,
+      alasan: encoderH265 ? null : h265Alasan,
+      stream: Object.entries(videoStat).filter(([, v]) => v.codec === 'h265').map(([cam, v]) => ({ cam, kbps: Math.round((v.bytes * 8) / Math.max(1, Date.now() - v.since)), fps: Math.round((v.au * 10_000) / Math.max(1, Date.now() - v.since)) / 10 })),
     },
     webp: {
       alasan: webpAlasan,
