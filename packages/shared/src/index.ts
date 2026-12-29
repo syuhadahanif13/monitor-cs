@@ -83,6 +83,24 @@ export type TxJenis = 'jual' | 'cek' | 'beli' | 'tukar';
 export const JENIS_TX_LABEL: Record<TxJenis, string> = { jual: 'Jual (buyback)', cek: 'Cek Emas', beli: 'Beli Emas', tukar: 'Tukar tambah' };
 /** Types offered for new transactions. 'tukar' (tukar tambah) is no longer offered; the label stays for old records. */
 export const JENIS_TX_PILIHAN: readonly TxJenis[] = ['jual', 'cek', 'beli'];
+/** Jual is offered as two types: jewellery, or logam mulia only (Buyback LM). Both are jenis 'jual', told apart by buybackLm. */
+export const JUAL_PERHIASAN_LABEL = 'Jual Perhiasan';
+export const BUYBACK_LM_LABEL = 'Buyback LM';
+/** The type buttons CS chooses from. */
+export const TX_PILIHAN: readonly { key: string; jenis: TxJenis; buybackLm: boolean | null; label: string }[] = [
+  { key: 'jual_perhiasan', jenis: 'jual', buybackLm: false, label: JUAL_PERHIASAN_LABEL },
+  { key: 'jual_lm', jenis: 'jual', buybackLm: true, label: BUYBACK_LM_LABEL },
+  { key: 'cek', jenis: 'cek', buybackLm: null, label: JENIS_TX_LABEL.cek },
+  { key: 'beli', jenis: 'beli', buybackLm: null, label: JENIS_TX_LABEL.beli },
+];
+/** Label of a transaction's type; a jual from before the split (buybackLm null) keeps "Jual (buyback)". */
+export const labelJenisTx = (jenis: TxJenis, buybackLm: boolean | null | undefined): string =>
+  jenis === 'jual' && buybackLm != null ? (buybackLm ? BUYBACK_LM_LABEL : JUAL_PERHIASAN_LABEL) : (JENIS_TX_LABEL[jenis] ?? jenis);
+/** The two kinds of jual as the CRM and queue APIs name them; null = other types, or a jual that does not say. */
+export type SubtipeJual = 'jual_perhiasan' | 'buyback_lm';
+export const SUBTIPE_JUAL: readonly SubtipeJual[] = ['jual_perhiasan', 'buyback_lm'];
+export const subtipeJual = (jenis: string | null | undefined, buybackLm: boolean | null | undefined): SubtipeJual | null =>
+  jenis !== 'jual' || buybackLm == null ? null : buybackLm ? 'buyback_lm' : 'jual_perhiasan';
 
 /**
  * Alasan pelanggan tidak jadi bertransaksi. `kode` disimpan di database dan dikirim ke CRM: jangan diganti artinya.
@@ -570,6 +588,12 @@ export interface PriceTable {
   manual?: { karat?: Record<string, HargaManualInfo>; lm?: Record<string, HargaManualInfo> };
 }
 export const LM_JENIS = 'Logam mulia';
+/** Why an item kind does not belong in this jual: Buyback LM takes logam mulia only, Jual Perhiasan everything else. null = fine. */
+export function barangDitolak(buybackLm: boolean | null | undefined, jenisBarang: string): string | null {
+  if (buybackLm === true && jenisBarang !== LM_JENIS) return 'Buyback LM hanya untuk logam mulia. Barang lain dijual lewat transaksi Jual Perhiasan';
+  if (buybackLm === false && jenisBarang === LM_JENIS) return 'Logam mulia tidak bisa di Jual Perhiasan. Gunakan transaksi Buyback LM';
+  return null;
+}
 
 /** Ownership statement the customer fills on the tablet before agreeing to sell. */
 export interface Ownership {
@@ -652,6 +676,8 @@ export interface Transaction {
   receivedAt: string | null;
   waSentAt: string | null;
   jenis: TxJenis;
+  /** Jual only: true = Buyback LM (logam mulia items only), false = Jual Perhiasan (no logam mulia), null = other types and older jual. */
+  buybackLm?: boolean | null;
   /** Made by a demo account: gold check may be auto-filled, no KTP/Dukcapil. Not a real transaction. */
   demo: boolean;
   googleReview: { status: GoogleReview; requestedAt: string | null; reviewedAt: string | null; /** photo of the posted review, taken by CS */ buktiUrl?: string | null };

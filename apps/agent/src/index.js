@@ -26,7 +26,7 @@ import { cariEncoder, periksaPerangkat, pesanVideo } from './h264.js';
 import { PenjagaCpu, cekWebp, pesanWebp } from './webp.js';
 import { INTERVAL_SUMBER_DAYA, bacaSumberDaya } from './sumberdaya.js';
 
-const VERSION = '1.8.2';
+const VERSION = '1.8.3';
 // cameras: tray, scale, XRF device, water scale (density meter)
 const ROLES = ['baki', 'timbangan', 'xrf', 'air'];
 const argi = process.argv.indexOf('--config');

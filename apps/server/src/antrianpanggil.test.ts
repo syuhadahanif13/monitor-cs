@@ -151,7 +151,7 @@ test('panggilan antrian ke counter: API, pindai, layani', { skip: TEST_DATABASE_
 });
 
 test('jenis layanan tiket dibaca dari service_type atau nama layanan', async () => {
-  const { jenisLayanan } = await import('./antrian.ts');
+  const { jenisLayanan, layananBuybackLm } = await import('./antrian.ts');
   assert.equal(jenisLayanan('beli', 'Jual emas'), 'beli', 'service_type menang');
   assert.equal(jenisLayanan(null, 'Jual emas'), 'jual');
   assert.equal(jenisLayanan('', 'Penjualan / Buyback'), 'jual');
@@ -159,6 +159,17 @@ test('jenis layanan tiket dibaca dari service_type atau nama layanan', async () 
   assert.equal(jenisLayanan(undefined, 'Cek emas'), 'cek');
   assert.equal(jenisLayanan(undefined, 'Tanya harga'), null);
   assert.equal(jenisLayanan('tukar', null), null);
+  assert.equal(jenisLayanan('buyback_lm', null), 'jual');
+  assert.equal(jenisLayanan('jual_perhiasan', null), 'jual');
+  // which jual
+  assert.equal(layananBuybackLm('buyback_lm', 'Jual Perhiasan'), true, 'service_type menang');
+  assert.equal(layananBuybackLm('jual_perhiasan', null), false);
+  assert.equal(layananBuybackLm(null, 'Buyback LM'), true);
+  assert.equal(layananBuybackLm('jual', 'Jual Logam Mulia'), true);
+  assert.equal(layananBuybackLm(null, 'Jual Perhiasan'), false);
+  assert.equal(layananBuybackLm(null, 'Jual Perhiasan / LM'), null, 'dua-duanya: CS yang memilih');
+  assert.equal(layananBuybackLm(null, 'Jual emas'), null);
+  assert.equal(layananBuybackLm(null, 'Beli Logam Mulia'), null, 'pelanggan membeli');
 });
 
 test('Mulai layanan di antrian membuka formulir KTP; jenis tiket ikut', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE_URL belum diatur' }, async (t) => {
@@ -219,6 +230,13 @@ test('Mulai layanan di antrian membuka formulir KTP; jenis tiket ikut', { skip: 
   const b2 = (await api('/calls', { counter_id: c1, ticket: 'A002', started: true })).body.call;
   assert.deepEqual([b2.id, b2.recalls, b2.service_type, !!b2.started_at], [b.id, 0, 'cek', true]);
   assert.deepEqual(await terkunci(), [false, false]);
+  // jual_perhiasan / buyback_lm: service_type stays jual, service_subtype tells them apart; a recall keeps it
+  const lm = (await api('/calls', { counter_id: c1, ticket: 'A010', service_type: 'buyback_lm' })).body.call;
+  assert.deepEqual([lm.service_type, lm.service_subtype, (await panggilanCounter(c1))?.buybackLm], ['jual', 'buyback_lm', true]);
+  assert.equal((await api('/calls', { counter_id: c1, ticket: 'A010' })).body.call.service_subtype, 'buyback_lm');
+  assert.equal((await api('/calls', { counter_id: c1, ticket: 'A010', service_type: 'jual_perhiasan' })).body.call.service_subtype, 'jual_perhiasan');
+  const ganti = (await api('/calls', { counter_id: c1, ticket: 'A010', service_type: 'beli' })).body.call;
+  assert.deepEqual([ganti.service_type, ganti.service_subtype], ['beli', null]);
 
   // A number typed by CS never locks; nor does a dismissed call.
   const c = (await api('/calls', { counter_id: c1, ticket: 'A003' })).body.call;

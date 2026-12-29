@@ -2,7 +2,7 @@
 // Server: /api/checker/dashboard (routes.ts), /api/mutasi*, /api/items/:id/lacak (mutasi.ts).
 import { useEffect, useState } from 'react';
 import {
-  JENIS_TX_LABEL,
+  labelJenisTx,
   MUTASI_STATUS_LABEL,
   POSISI_LABEL,
   STATUS_LABEL,
@@ -238,6 +238,7 @@ interface TxHari {
   no: string;
   status: TxStatus;
   jenis: TxJenis;
+  buyback_lm: boolean | null;
   created_at: string;
   nama: string;
   counter: string;
@@ -288,7 +289,7 @@ function TransaksiHari({ hari, semuaCabang, buka, tutup, toast }: { hari: string
                 <td data-label="Transaksi" className="m-title">
                   <b>{r.no}</b>
                   <div className="muted" style={{ fontSize: 12 }}>
-                    {jam(r.created_at)} · {JENIS_TX_LABEL[r.jenis] ?? r.jenis} · {r.nama}
+                    {jam(r.created_at)} · {labelJenisTx(r.jenis, r.buyback_lm)} · {r.nama}
                   </div>
                 </td>
                 {semuaCabang && <td data-label="Cabang">{singkat(r.branch)}</td>}
@@ -357,7 +358,7 @@ export function DetailTransaksi({ id, tutup, toast }: { id: string; tutup: () =>
               <span className={`pill ${tx.invalid ? 'bad' : ['dibayar', 'lunas'].includes(tx.status) ? 'ok' : tx.status === 'batal' ? 'bad' : 'live'}`}>
                 {tx.invalid ? 'Tidak berlaku' : STATUS_LABEL[tx.status]}
               </span>
-              <span className="pill">{JENIS_TX_LABEL[tx.jenis] ?? tx.jenis}</span>
+              <span className="pill">{labelJenisTx(tx.jenis, tx.buybackLm)}</span>
             </div>
             <dl className="kv chk-kv">
               <dt>Cabang</dt>

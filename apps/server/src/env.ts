@@ -124,6 +124,11 @@ export const env = {
   edgeOtaManifest: (process.env.EDGE_OTA_MANIFEST || '').trim(),
   /** Bearer token of the DevOps watcher for /api/ops/edge-* (list and trigger); empty = those endpoints off. */
   edgeOtaToken: (process.env.EDGE_OTA_TOKEN || '').trim(),
+  /**
+   * n8n Webhook node called when an edge comes up (its service just started: board switched on, or restarted), so the
+   * n8n workflow checks right away whether it needs an update; empty = off. Sent with Authorization: Bearer EDGE_OTA_TOKEN.
+   */
+  edgeOtaN8nWebhook: (process.env.EDGE_OTA_N8N_WEBHOOK || '').trim(),
   clusterWorkers: Math.max(1, Math.min(16, Number(process.env.CLUSTER_WORKERS || 1) || 1)),
   // Fastify log level: production defaults to warn (errors and slow requests only), elsewhere info.
   logLevel: (process.env.LOG_LEVEL || '').trim() || (process.env.NODE_ENV === 'production' ? 'warn' : 'info'),

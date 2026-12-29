@@ -94,6 +94,18 @@ let logVideo: LogVideo = console;
 /** Tests: capture the capability/offer log lines. */
 export const setLogVideo = (l: LogVideo) => void (logVideo = l);
 
+/**
+ * The Cedar library check of edge 1.8.3+: can the board's own Allwinner encoder library do H.265 at all, which OpenMAX
+ * encoder components it has, and which ones gstomx.conf turns into GStreamer elements.
+ */
+function ringkasCedarLib(c: any): string {
+  if (!c || typeof c !== 'object') return '';
+  const daftar = (v: unknown, n: number) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').slice(0, n).map((x: string) => x.slice(0, 60)) : []);
+  const lib = Array.isArray(c.lib) ? c.lib.slice(0, 12).map((l: any) => `${String(l?.path ?? '?').split('/').pop()}${daftar(l?.h265, 4).length ? `:${daftar(l.h265, 4).join('|')}` : ''}`) : [];
+  const conf = Array.isArray(c.gstomx) ? c.gstomx.slice(0, 3).map((g: any) => daftar(g?.komponen, 10).join('|') || '-') : [];
+  return `, cedar_lib_h265=${c.h265 === true ? 'ada' : c.h265 === false ? 'tidak' : '?'}, cedar_lib=[${lib.join(',')}], omx_encoder=[${daftar(c.komponenEncoder, 10).join(',')}], gstomx_conf=[${conf.join(';')}]`;
+}
+
 /** One line with everything that decides the path: encoder, reason, and the board facts behind it. */
 export function ringkasKemampuan(k: KemampuanEdge): string {
   const p: any = k.perangkat && typeof k.perangkat === 'object' ? k.perangkat : {};
@@ -103,7 +115,11 @@ export function ringkasKemampuan(k: KemampuanEdge): string {
     `h264=${k.h264} encoder=${k.encoder ?? '-'} versi=${k.version ?? '-'} cams=[${k.cams.join(',')}] ` +
     `alasan=${k.alasan ?? '-'} webp=[${k.webp.join(',')}] webpAlasan=${k.webpAlasan ?? '-'} ` +
     `perangkat={model=${p.model ?? '?'}, cedar_dev=${ya(p.cedarDev)}, cedar_dev_ve2=${ya(p.cedarDevVe2)}, ` +
-    `mpp_service=${ya(p.mppService)}, gst_omxh265videoenc=${ya(p.gstOmxH265)}, gst_omxh264videoenc=${ya(p.gstOmx)}, gst_mpph264enc=${ya(p.gstMpp)}, ffmpeg_h264_rkmpp=${ya(p.ffmpegRkmpp)}}`
+    `mpp_service=${ya(p.mppService)}, gst_omxh265videoenc=${ya(p.gstOmxH265)}, gst_omxhevcvideoenc=${ya(p.gstOmxHevc)}, gst_omxh264videoenc=${ya(p.gstOmx)}, gst_mpph264enc=${ya(p.gstMpp)}, ffmpeg_h264_rkmpp=${ya(p.ffmpegRkmpp)}, ` +
+    // every element of the board's gst-omx build (edge 1.8.3+): shows whether the image has any H.265/HEVC encoder at all
+    `gst_omx=[${Array.isArray(p.gstOmxElemen) ? p.gstOmxElemen.filter((x: unknown) => typeof x === 'string' && /^omx[a-z0-9]{1,40}$/i.test(x)).slice(0, 40).join(',') : '?'}]` +
+    ringkasCedarLib(p.cedarLib) +
+    '}'
   );
 }
 

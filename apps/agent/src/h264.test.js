@@ -39,7 +39,7 @@ test('jalur: Cedar didahulukan, Rockchip cadangan, tanpa node tidak ada jalur', 
   assert.deepEqual(jalurEncoder({ cedar: true }), ['omxh264videoenc']);
   assert.deepEqual(jalurEncoder({ mpp: true }), ['mpph264enc', 'h264_rkmpp']);
   assert.deepEqual(jalurEncoder({}), []);
-  assert.deepEqual(jalurEncoder({ cedar: true, mpp: true }, 'h265'), ['omxh265videoenc']);
+  assert.deepEqual(jalurEncoder({ cedar: true, mpp: true }, 'h265'), ['omxh265videoenc', 'omxhevcvideoenc']);
   assert.deepEqual(jalurEncoder({ mpp: true }, 'h265'), [], 'H.265 hanya Cedar');
 });
 
@@ -147,12 +147,13 @@ test('y4mdec tidak ada: Cedar tidak dipilih, alasan menyebut paketnya', async ()
 test('H.265 Cedar gagal, H.264 Cedar tetap jalan (codec tidak saling memblokir)', async () => {
   const { deps } = papan(['/dev/cedar_dev'], (cmd, args) => {
     if (cmd === 'gst-inspect-1.0' && args.some((a) => a.startsWith('omxh'))) return { ok: true, out: INSPECT_OMX, err: '' };
-    if (args.includes('omxh265videoenc')) return gagal('cedar h265: open failed');
+    if (args.includes('omxh265videoenc') || args.includes('omxhevcvideoenc')) return gagal('cedar h265: open failed');
     return { ok: true, out: '', err: '' };
   });
   const r = await cariEncoder(deps);
   assert.equal(r.encoderH265, null);
   assert.match(r.alasanH265, /omxh265videoenc: cedar h265/);
+  assert.match(r.alasanH265, /omxhevcvideoenc: cedar h265/);
   assert.equal(r.encoder?.name, 'omxh264videoenc');
 });
 
@@ -178,4 +179,73 @@ test('PemotongAu H.265: VPS/SPS/PPS+IDR satu gambar, slice berikutnya gambar bar
   assert.deepEqual(dapat[0], [au1, true]);
   assert.deepEqual(dapat[1], [au2, false]);
   assert.deepEqual(pesanVideo('h265', 'baki', true, 1000, au1).subarray(0, 10), Buffer.concat([Buffer.from([9]), Buffer.from('h265:baki')]));
+});
+
+test('nama H.265 Allwinner (hevc) dikenali, dan daftar element gst-omx terbaca', async () => {
+  const { codecDariElement, elemenOmx } = await import('./h264.js');
+  assert.equal(codecDariElement('omxhevcvideoenc'), 'h265');
+  assert.equal(codecDariElement('omxh265videoenc'), 'h265');
+  assert.equal(codecDariElement('omxh264videoenc'), 'h264');
+  const teks = 'Plugin Details:\n  Name                     omx\n\n  omxh264videoenc: OpenMAX H.264 Video Encoder\n  omxhevcvideodec: OpenMAX H.265 Video Decoder\n  omxmjpegvideoenc: OpenMAX MJPEG Video Encoder\n\n  3 features:\n';
+  assert.deepEqual(elemenOmx(teks), ['omxh264videoenc', 'omxhevcvideodec', 'omxmjpegvideoenc']);
+  assert.deepEqual(elemenOmx(''), []);
+});
+
+test('Cedar: omxhevcvideoenc dipakai untuk H.265 bila omxh265videoenc tidak ada dan uji encode lulus', async () => {
+  const panggil = [];
+  const jalankan = async (cmd, args) => {
+    panggil.push([cmd, ...args].join(' '));
+    if (cmd === 'gst-inspect-1.0') {
+      if (args[0] === 'omxh265videoenc') return { ok: false, out: '', err: 'No such element or plugin' };
+      return { ok: true, out: 'Element Properties:\n  name                : x\n', err: '' };
+    }
+    return { ok: true, out: '', err: '' };
+  };
+  const r = await cariEncoder({ platform: 'linux', ada: (n) => n === '/dev/cedar_dev', jalankan });
+  assert.equal(r.encoderH265?.element, 'omxhevcvideoenc');
+  assert.equal(r.encoderH265?.codec, 'h265');
+  assert.ok(panggil.some((c) => c.includes('omxhevcvideoenc') && c.includes('h265parse')), 'uji encode lewat h265parse');
+  assert.equal(r.encoder?.element, 'omxh264videoenc');
+});
+
+test('pustaka Cedar: tanda encoder H.265 di libvencoder, komponen OMX, dan gstomx.conf', async () => {
+  const { periksaCedarLib, tandaH265, komponenOmx } = await import('./h264.js');
+  assert.deepEqual(tandaH265(Buffer.from('\0\0H265EncInit\0xx\0VENC_CODEC_H265\0h264only\0')), ['H265EncInit', 'VENC_CODEC_H265']);
+  assert.deepEqual(komponenOmx('component-name=OMX.allwinner.video.encoder.avc\n'), ['OMX.allwinner.video.encoder.avc']);
+  const berkas = {
+    '/usr/lib/libvencoder.so': Buffer.from('\0VencInit\0H265EncInit\0VENC_CODEC_H265\0'),
+    '/usr/lib/libOmxVenc.so': Buffer.from('\0OMX.allwinner.video.encoder.avc\0OMX.allwinner.video.encoder.hevc\0'),
+    '/usr/lib/libc.so.6': Buffer.from('h265 bukan cedar'),
+    '/etc/xdg/gstomx.conf': Buffer.from('[omxh264videoenc]\ncore-name=/usr/lib/libOmxCore.so\ncomponent-name=OMX.allwinner.video.encoder.avc\n'),
+  };
+  const io = {
+    folder: ['/usr/lib', '/tidak/ada'],
+    conf: ['/etc/xdg/gstomx.conf', '/usr/share/gstreamer-1.0/gstomx.conf'],
+    isi: (d) => {
+      if (d !== '/usr/lib') throw new Error('ENOENT');
+      return ['libvencoder.so', 'libOmxVenc.so', 'libc.so.6'];
+    },
+    ukuran: () => 100,
+    baca: (p) => {
+      if (!(p in berkas)) throw new Error('ENOENT');
+      return berkas[p];
+    },
+  };
+  const r = periksaCedarLib(io);
+  assert.equal(r.h265, true);
+  assert.deepEqual(r.lib.map((l) => l.path), ['/usr/lib/libOmxVenc.so', '/usr/lib/libvencoder.so']);
+  assert.deepEqual(r.komponenEncoder, ['OMX.allwinner.video.encoder.avc', 'OMX.allwinner.video.encoder.hevc']);
+  // gstomx.conf only turns the AVC (H.264) encoder into an element: H.265 is missing from the configuration only
+  assert.deepEqual(r.gstomx, [{ path: '/etc/xdg/gstomx.conf', komponen: ['OMX.allwinner.video.encoder.avc'], h265: false }]);
+
+  // a BSP without H.265 anywhere
+  berkas['/usr/lib/libvencoder.so'] = Buffer.from('\0VencInit\0H264EncInit\0');
+  berkas['/usr/lib/libOmxVenc.so'] = Buffer.from('\0OMX.allwinner.video.encoder.avc\0');
+  assert.equal(periksaCedarLib(io).h265, false);
+
+  // many libraries with long names: the report stays small enough for the server
+  const banyak = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`libvenc_x${i}.so`, Buffer.from(Array.from({ length: 10 }, (_, j) => `\0Fungsi_H265_panjang_sekali_nomor_${i}_${j}\0`).join(''))]));
+  const besar = periksaCedarLib({ ...io, isi: () => Object.keys(banyak), baca: (p) => banyak[p.split('/').pop()] ?? berkas[p] ?? (() => { throw new Error('x'); })() });
+  assert.ok(JSON.stringify(besar).length <= 2500, `laporan ${JSON.stringify(besar).length} byte`);
+  assert.equal(besar.h265, false, 'nama fungsi tanpa enc bukan tanda encoder');
 });

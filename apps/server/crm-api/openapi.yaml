@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Raja Emas — API CRM
-  version: 1.14.0
+  version: 1.15.0
   description: |
     API read-only untuk menarik data pelanggan yang datang ke toko Raja Emas Indonesia
     beserta setiap kunjungannya (transaksi jual emas di counter).
@@ -302,6 +302,10 @@ paths:
           in: query
           description: Jenis transaksi
           schema: { type: string, enum: [jual, cek, beli, tukar] }
+        - name: subtype
+          in: query
+          description: 'Dua jenis jual: `jual_perhiasan` atau `buyback_lm`. Transaksi jual sebelum pemisahan ini tidak ikut.'
+          schema: { type: string, enum: [jual_perhiasan, buyback_lm] }
         - name: outcome
           in: query
           description: 'Hasil, satu atau beberapa dipisah koma. Jadi: `sold`. Tidak jadi: `cancelled_by_customer,cancelled`'
@@ -626,6 +630,7 @@ components:
         ticket: { type: string, example: A012 }
         service: { type: string, nullable: true, example: Jual Emas }
         service_type: { type: string, nullable: true, enum: [jual, beli, cek] }
+        service_subtype: { type: string, nullable: true, enum: [jual_perhiasan, buyback_lm, null], description: Khusus service_type = jual. Null bila tiket tidak membedakannya }
         service_type_label: { type: string, nullable: true }
         source: { type: string, enum: [queue_machine, manual] }
         status: { type: string, enum: [called, served, superseded, cancelled] }
@@ -657,6 +662,7 @@ components:
             id: { type: string, format: uuid }
             number: { type: string }
             type: { type: string }
+            subtype: { type: string, nullable: true, enum: [jual_perhiasan, buyback_lm, null] }
             status: { type: string }
             status_label: { type: string }
             customer:
@@ -757,7 +763,8 @@ components:
         counter: { type: object, properties: { id: { type: string, format: uuid }, name: { type: string } } }
         staff: { $ref: '#/components/schemas/StaffRef' }
         transaction_type: { type: string, enum: [jual, cek, beli, tukar], description: 'Dari sisi pelanggan. jual = pelanggan menjual emas ke toko (buyback). cek = hanya memeriksa berat & kadar, tanpa harga.' }
-        transaction_type_label: { type: string, example: Jual (buyback) }
+        transaction_subtype: { type: string, nullable: true, enum: [jual_perhiasan, buyback_lm, null], description: 'Khusus transaction_type = jual. jual_perhiasan = tanpa logam mulia. buyback_lm = hanya logam mulia. Null untuk jenis lain dan transaksi jual sebelum pemisahan ini.' }
+        transaction_type_label: { type: string, example: Jual Perhiasan, description: 'Untuk jual: Jual Perhiasan, Buyback LM, atau Jual (buyback) bila transaction_subtype null' }
         status:
           type: string
           enum: [aktif, batal, dicek, menunggu_validasi, menunggu_pembayaran, dibayar, lunas]

@@ -136,6 +136,8 @@ export interface AntrianCall {
   service: string | null;
   /** Transaction type of the ticket (chosen by the customer at the kiosk). */
   jenis: 'jual' | 'beli' | 'cek' | null;
+  /** jual only: true = Buyback LM, false = Jual Perhiasan, null = the ticket does not say. */
+  buybackLm?: boolean | null;
   source: 'api' | 'manual';
   /** dipanggil = waiting for CS; dilayani = its customer is the transaction now open. */
   status: 'dipanggil' | 'dilayani' | 'diganti' | 'batal';
