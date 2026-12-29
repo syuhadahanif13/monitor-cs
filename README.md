@@ -1366,6 +1366,12 @@ sekali. Sesudah itu semua rilis berikutnya masuk otomatis. Edge Android tidak ik
   hampir bersamaan; patok `EDGE_OTA_VERSION` bila ingin bertahap.
 - `EDGE_OTA=perintah`: server hanya memperbarui bila diminta lewat `POST /api/ops/edge-update/<counterId>`. Dipakai oleh
   workflow n8n yang menaikkan versi per cabang: [docs/n8n](docs/n8n/README.md).
+- **Cek update setiap Orange Pi menyala** (`EDGE_OTA_N8N_WEBHOOK`): laporan status pertama dari sambungan edge yang
+  layanannya baru mulai (`uptimeSec` < 300: papan dinyalakan, listrik kembali, atau layanan dijalankan ulang) membuat
+  server memanggil webhook n8n sekali per sambungan. Workflow n8n langsung meminta `POST /api/ops/edge-update/<counterId>`
+  untuk edge itu, juga di luar jam jadwal. Gerbang tetap sama: versi target, loket kosong, jeda gagal 6 jam; bila loket
+  sudah melayani, putaran terjadwal yang memperbaruinya nanti. Sambung ulang edge yang sudah lama menyala (jaringan putus
+  sebentar) tidak dihitung menyala. Berlaku untuk semua edge 1.7.8+ tanpa rilis edge baru.
 
 **Melihat hasil:**
 - Panel `/edge` menampilkan versi target dan update terakhir tiap counter.
@@ -1516,6 +1522,7 @@ File `apps/server/.env` (tidak ikut git). Contoh di `apps/server/.env.example`.
 | `EDGE_OTA_REPO` | `syuhadahanif13/monitor-cs` | Repo GitHub tempat rilis edge |
 | `EDGE_OTA_MANIFEST` | – | Pengganti GitHub (staging): JSON `{version, assets: {arm64: {url, sha256}, amd64: {…}}}` |
 | `EDGE_OTA_TOKEN` | – | Token Bearer watcher DevOps untuk `/api/ops/edge-versions` dan `/api/ops/edge-update/:counterId`; kosong = endpoint mati |
+| `EDGE_OTA_N8N_WEBHOOK` | – | Alamat node Webhook n8n *Edge menyala* (`…/webhook/edge-menyala`). Saat Orange Pi menyala (layanan edge baru mulai, < 5 menit), server mengirim `{event: "edge_menyala", counterId, cabang, host, version, ota, uptimeSec}` dengan `Authorization: Bearer <EDGE_OTA_TOKEN>`, lalu n8n meminta update edge itu; kosong = mati |
 | `LOG_LEVEL` | `warn` di production, `info` di luar itu | Satu baris log per request (`GET /api/… 200 12ms`, tanpa query string). Pada `warn` hanya error 5xx dan request lambat (≥ 3 detik) yang tercetak; `info` mencetak semua request |
 | `APP_SECRET` | ✓ | String acak panjang; menandatangani sesi petugas & link nota/laporan. **Jangan diganti** setelah produksi (link lama jadi tidak berlaku) |
 | `STORAGE_DIR` | – | Folder foto/PDF/tanda tangan bila S3 tidak dipakai, dan tempat menunggu saat S3 putus (default `./storage`) |
