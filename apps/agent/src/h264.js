@@ -1,12 +1,16 @@
 // H.264 on the edge: which hardware encoder this board really has, the encoder pipelines, and cutting the encoder's
-// output into pictures. The board encodes (Rockchip MPP): GStreamer mpph264enc, else ffmpeg h264_rkmpp. No VAAPI, no
-// software encoder: a board without a working MPP encoder reports h264: false and keeps sending JPEG.
+// output into pictures. The board encodes, never the server and never the CPU:
+//   Allwinner Cedar VE (Orange Pi 4 Pro / A733): GStreamer omxh264videoenc (OpenMAX, cedarc), when /dev/cedar_dev
+//     (or /dev/cedar_dev_ve2) is there;
+//   Rockchip MPP: GStreamer mpph264enc, else ffmpeg h264_rkmpp, when /dev/mpp_service is there.
+// No VAAPI, no software encoder: a board without a working hardware encoder reports h264: false with the reason
+// and keeps sending JPEG (WebP where the server asks for it).
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { ffmpegPath } from './camera.js';
 
 export const GST = process.env.GST_LAUNCH || 'gst-launch-1.0';
-/** Only for tests on a computer without MPP: "libx264" (ffmpeg) or "gst:x264enc". Never set on a counter's edge. */
+/** Only for tests on a computer without a hardware encoder: "libx264" (ffmpeg) or "gst:x264enc". Never set on a counter's edge. */
 const UJI = process.env.RAJAEMAS_EDGE_H264_UJI || '';
 
 const run = (cmd, args, timeout = 15_000) =>
@@ -20,20 +24,60 @@ const read = (p) => {
     return null;
   }
 };
-const lastLine = (t) => t.trim().split('\n').at(-1)?.slice(0, 200) ?? '';
+const lastLine = (t) => String(t ?? '').trim().split('\n').at(-1)?.slice(0, 200) ?? '';
+
+/** Device nodes that say which encoder family this board has. */
+export const NODE_CEDAR = ['/dev/cedar_dev', '/dev/cedar_dev_ve2'];
+export const NODE_MPP = '/dev/mpp_service';
+
+/**
+ * Which encoder candidates to try, in order, for these device nodes. Cedar first (the Orange Pi 4 Pro in the
+ * branches is Allwinner), then Rockchip. Empty = no hardware encoder family on this board.
+ */
+export function jalurEncoder({ cedar = false, mpp = false } = {}) {
+  return [...(cedar ? ['omxh264videoenc'] : []), ...(mpp ? ['mpph264enc', 'h264_rkmpp'] : [])];
+}
+
+/** Property names of a GStreamer element, from `gst-inspect-1.0 <element>` output. */
+export function propertiGst(teks) {
+  const bagian = String(teks ?? '').split(/Element Properties:/)[1] ?? '';
+  return [...bagian.matchAll(/^\s{2}([a-z][a-z0-9-]*)\s*:/gm)].map((m) => m[1]);
+}
+
+/**
+ * omxh264videoenc properties for the size/rate the server asked for. Only properties the element on this board
+ * really has (vendor builds differ): an unknown property makes gst-launch refuse the whole pipeline.
+ * target-bitrate is bits a second on the Allwinner OpenMAX element.
+ */
+export function propsOmx(p, tersedia) {
+  const ada = (n) => !tersedia || tersedia.includes(n);
+  return [
+    ...(ada('target-bitrate') ? [`target-bitrate=${p.bitrate}`] : []),
+    ...(ada('control-rate') ? ['control-rate=constant'] : []),
+    ...(ada('interval-intraframes') ? [`interval-intraframes=${p.gop}`] : []),
+  ];
+}
 
 /** Board facts for the report (the checks asked for before choosing an encoder path). */
-export async function periksaPerangkat() {
-  const video = fs.existsSync('/dev') ? fs.readdirSync('/dev').filter((d) => /^video\d+$/.test(d)).sort() : [];
-  const [uname, enc, gst] = await Promise.all([run('uname', ['-r']), run(ffmpegPath, ['-hide_banner', '-encoders']), run('gst-inspect-1.0', ['mpph264enc'])]);
+export async function periksaPerangkat(jalankan = run, ada = fs.existsSync) {
+  const video = ada('/dev') ? fs.readdirSync('/dev').filter((d) => /^video\d+$/.test(d)).sort() : [];
+  const [uname, enc, gstMpp, gstOmx] = await Promise.all([
+    jalankan('uname', ['-r']),
+    jalankan(ffmpegPath, ['-hide_banner', '-encoders']),
+    jalankan('gst-inspect-1.0', ['mpph264enc']),
+    jalankan('gst-inspect-1.0', ['omxh264videoenc']),
+  ]);
   return {
     model: read('/proc/device-tree/model'),
     soc: read('/proc/device-tree/compatible'),
     kernel: uname.out.trim() || null,
-    mppService: fs.existsSync('/dev/mpp_service'),
+    cedarDev: ada('/dev/cedar_dev'),
+    cedarDevVe2: ada('/dev/cedar_dev_ve2'),
+    mppService: ada(NODE_MPP),
     video: video.map((d) => ({ node: `/dev/${d}`, name: read(`/sys/class/video4linux/${d}/name`) })),
     ffmpegRkmpp: /\bh264_rkmpp\b/.test(enc.out),
-    gstMpp: gst.ok,
+    gstMpp: gstMpp.ok,
+    gstOmx: gstOmx.ok,
   };
 }
 
@@ -58,31 +102,66 @@ export function argumenGst(encoder, p) {
   const props =
     encoder.element === 'mpph264enc'
       ? [`bps=${p.bitrate}`, `gop=${p.gop}`, 'rc-mode=cbr', 'header-mode=each-idr', 'profile=baseline']
-      : [`bitrate=${Math.round(p.bitrate / 1000)}`, `key-int-max=${p.gop}`, 'tune=zerolatency', 'speed-preset=ultrafast'];
+      : encoder.element === 'omxh264videoenc'
+        ? propsOmx(p, encoder.props)
+        : [`bitrate=${Math.round(p.bitrate / 1000)}`, `key-int-max=${p.gop}`, 'tune=zerolatency', 'speed-preset=ultrafast'];
   return ['-q', 'fdsrc', 'fd=0', '!', 'y4mdec', '!', 'videoconvert', '!', encoder.element, ...props, '!', 'h264parse', 'config-interval=-1', '!', 'video/x-h264,stream-format=byte-stream,alignment=au', '!', 'fdsink', 'fd=3', 'sync=false'];
 }
 
+const UJI_GST = (element, props) => ['-q', 'videotestsrc', 'num-buffers=15', '!', 'video/x-raw,format=NV12,width=640,height=480,framerate=15/1', '!', element, ...props, '!', 'h264parse', 'config-interval=-1', '!', 'fakesink'];
+
 /**
  * The encoder to use, or null with the reason. Listed is not enough (a build may contain an encoder the board's
- * kernel cannot run): each candidate encodes a short test picture first.
+ * kernel cannot run): each candidate encodes a short test picture first, through the same elements the running
+ * pipeline needs (y4mdec + videoconvert come from gstreamer1.0-plugins-bad / -base).
+ * Dependencies are injectable for tests: { platform, ada(path), jalankan(cmd, args) }.
  */
-export async function cariEncoder() {
+export async function cariEncoder({ platform = process.platform, ada = fs.existsSync, jalankan = run } = {}) {
   if (UJI) {
     const gst = UJI.startsWith('gst:');
     const element = gst ? UJI.slice(4) : UJI;
     return { encoder: { name: `${element} (uji)`, element, gst }, alasan: null };
   }
-  if (process.platform !== 'linux') return { encoder: null, alasan: 'bukan Linux' };
-  if (!fs.existsSync('/dev/mpp_service')) return { encoder: null, alasan: '/dev/mpp_service tidak ada (bukan Rockchip, atau kernel tanpa MPP)' };
+  if (platform !== 'linux') return { encoder: null, alasan: 'bukan Linux' };
+  const cedar = NODE_CEDAR.some((n) => ada(n));
+  const mpp = ada(NODE_MPP);
+  if (!cedar && !mpp)
+    return { encoder: null, alasan: '/dev/cedar_dev dan /dev/mpp_service tidak ada (bukan Allwinner Cedar / Rockchip MPP, atau kernel tanpa encoder hardware)' };
   const gagal = [];
-  const g = await run(GST, ['-q', 'videotestsrc', 'num-buffers=15', '!', 'video/x-raw,format=NV12,width=640,height=480,framerate=15/1', '!', 'mpph264enc', '!', 'h264parse', '!', 'fakesink']);
-  // the running pipeline needs these two as well (gstreamer1.0-plugins-bad)
-  const y = g.ok && (await run('gst-inspect-1.0', ['y4mdec']));
-  if (g.ok && y.ok) return { encoder: { name: 'mpph264enc', element: 'mpph264enc', gst: true }, alasan: null };
-  gagal.push(`mpph264enc: ${g.ok ? 'y4mdec tidak ada (pasang gstreamer1.0-plugins-bad)' : lastLine(g.err)}`);
-  const f = await run(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=640x480:rate=15', '-t', '1', '-pix_fmt', 'nv12', '-c:v', 'h264_rkmpp', '-f', 'null', '-']);
-  if (f.ok) return { encoder: { name: 'h264_rkmpp', element: 'h264_rkmpp', gst: false }, alasan: null };
-  gagal.push(`h264_rkmpp: ${lastLine(f.err)}`);
+  // the running GStreamer pipeline reads ffmpeg's raw pictures through y4mdec, whichever element encodes
+  let y4m = null;
+  const adaY4m = async () => (y4m ??= (await jalankan('gst-inspect-1.0', ['y4mdec'])).ok);
+  const tanpaY4m = (nama) => `${nama}: y4mdec tidak ada (pasang gstreamer1.0-plugins-bad)`;
+
+  for (const calon of jalurEncoder({ cedar, mpp })) {
+    if (calon === 'omxh264videoenc') {
+      const periksa = await jalankan('gst-inspect-1.0', ['omxh264videoenc']);
+      if (!periksa.ok) {
+        gagal.push(`omxh264videoenc: element tidak ada di GStreamer papan ini (${lastLine(periksa.err) || 'gst-inspect gagal'})`);
+        continue;
+      }
+      const props = propertiGst(periksa.out);
+      const denganProps = propsOmx({ bitrate: 800_000, gop: 25 }, props);
+      let uji = await jalankan(GST, UJI_GST('omxh264videoenc', denganProps));
+      let dipakai = props;
+      if (!uji.ok && denganProps.length) {
+        // a vendor build that lists a property but refuses its value: bare element still encodes in hardware,
+        // only bitrate/GOP stay at the element's defaults
+        const polos = await jalankan(GST, UJI_GST('omxh264videoenc', []));
+        if (polos.ok) (uji = polos), (dipakai = []);
+      }
+      if (uji.ok && (await adaY4m())) return { encoder: { name: 'omxh264videoenc', element: 'omxh264videoenc', gst: true, props: dipakai }, alasan: null };
+      gagal.push(uji.ok ? tanpaY4m('omxh264videoenc') : `omxh264videoenc: ${lastLine(uji.err) || 'uji encode gagal'}`);
+    } else if (calon === 'mpph264enc') {
+      const g = await jalankan(GST, UJI_GST('mpph264enc', []));
+      if (g.ok && (await adaY4m())) return { encoder: { name: 'mpph264enc', element: 'mpph264enc', gst: true }, alasan: null };
+      gagal.push(g.ok ? tanpaY4m('mpph264enc') : `mpph264enc: ${lastLine(g.err) || 'uji encode gagal'}`);
+    } else {
+      const f = await jalankan(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=640x480:rate=15', '-t', '1', '-pix_fmt', 'nv12', '-c:v', 'h264_rkmpp', '-f', 'null', '-']);
+      if (f.ok) return { encoder: { name: 'h264_rkmpp', element: 'h264_rkmpp', gst: false }, alasan: null };
+      gagal.push(`h264_rkmpp: ${lastLine(f.err) || 'uji encode gagal'}`);
+    }
+  }
   return { encoder: null, alasan: gagal.join('; ') };
 }
 

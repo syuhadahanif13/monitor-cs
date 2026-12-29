@@ -2042,11 +2042,24 @@ fan-out. Pakai minimal 20 counter, lalu lihat CPU pod dan HPA selama berjalan. `
 
 ### 16.2 Video H.264 (WebRTC)
 
-Edge Linux 1.8.0+ di papan dengan encoder H.264 Rockchip (`/dev/mpp_service`, lewat GStreamer `mpph264enc` atau ffmpeg
-`h264_rkmpp`) mengirim H.264; server meneruskannya sebagai WebRTC tanpa decode atau encode ulang. Bawaannya mati
-(`H264_STREAM=off`); nyalakan dulu `pilot` dengan `H264_PILOT`.
+Edge Linux 1.8.1+ di papan dengan encoder H.264 hardware mengirim H.264; server meneruskannya sebagai WebRTC tanpa
+decode atau encode ulang. Jalurnya dipilih dari node perangkat papan, dicoba encode sungguhan lebih dulu, tanpa
+encoder software:
 
-- **Kemampuan.** Saat tersambung edge mengirim `edge_capabilities`. `h264: false` berarti kamera tetap JPEG (16.1).
+- **Allwinner Cedar VE** (Orange Pi 4 Pro / A733): ada `/dev/cedar_dev` (atau `/dev/cedar_dev_ve2`) → GStreamer
+  `omxh264videoenc` (OpenMAX/cedarc dari image papan), `target-bitrate`/`control-rate=constant`/`interval-intraframes`
+  hanya bila element di papan itu memang punya properti tersebut.
+- **Rockchip MPP**: ada `/dev/mpp_service` → GStreamer `mpph264enc`, atau ffmpeg `h264_rkmpp` bila GStreamer gagal.
+
+Paket `.deb` menarik `gstreamer1.0-tools`, `-plugins-base`, `-plugins-bad` (`y4mdec`, `h264parse`, `videoconvert`);
+element encoder vendor berasal dari image papan. Bawaannya mati (`H264_STREAM=off`); nyalakan dulu `pilot` dengan
+`H264_PILOT`, atau `on` untuk semua cabang.
+
+- **Kemampuan.** Saat tersambung edge mengirim `edge_capabilities` (`h264`, `encoder`, `cams`, `alasan`, `perangkat`:
+  model, `cedar_dev`, `mpp_service`, element GStreamer). Server mencatatnya di log (`[video] edge_capabilities …`),
+  mencatat sekali per alasan bila `kameraVideo` kosong, dan mencatat + menghitung offer yang ditolak
+  (`mcs_webrtc_offer_rejected_total{kategori}`). `h264: false` berarti kamera tetap JPEG/WebP (16.1/16.3), dengan
+  alasan encodernya di log dan di halaman `/edge`.
 - **Hanya saat ditonton.** Server mengirim `h264_start` (lebar, fps, bitrate) untuk penonton pertama kamera itu dan
   `h264_stop` 3 detik setelah yang terakhir pergi. Tanpa penonton edge tidak meng-encode.
 - **Foto bukti.** Di samping video edge tetap mengirim JPEG 1 gambar/detik; foto baki, timbangan, XRF, dan pembacaan angka
@@ -2058,16 +2071,18 @@ Edge Linux 1.8.0+ di papan dengan encoder H.264 Rockchip (`/dev/mpp_service`, le
   port tidak bisa dibuka ke tiap pod, pasang TURN (coturn, `WEBRTC_TURN_URLS` + `WEBRTC_TURN_SECRET`), termasuk
   `turns:` 5349/TCP untuk jaringan cabang yang memblokir UDP.
 - **Metrik.** `mcs_h264_streams_active`, `mcs_h264_bitrate_bps`, `mcs_h264_received_bytes_total`, `mcs_webrtc_viewers`,
-  `mcs_webrtc_signaling_failures_total`, `mcs_webrtc_ice_failures_total`, `mcs_webrtc_fallback_jpeg_total`.
+  `mcs_webrtc_signaling_failures_total`, `mcs_webrtc_offer_rejected_total`, `mcs_webrtc_ice_failures_total`,
+  `mcs_webrtc_fallback_jpeg_total`.
 
-**Periksa papan dulu.** `rajaemas-edge cek-h264` mencetak model, SoC, kernel, `/dev/mpp_service`, dan encoder;
-`rajaemas-edge cek-h264 /dev/video0` (saat loket kosong) juga mengukur fps, bitrate, dan CPU. Orange Pi 4 Pro memakai
-Allwinner A733, bukan Rockchip, sehingga kemungkinan besar tidak punya `/dev/mpp_service` dan tetap JPEG sampai jalur
-encoder lain dipilih.
+**Periksa papan dulu.** `rajaemas-edge cek-h264` mencetak model, SoC, kernel, `/dev/cedar_dev`, `/dev/mpp_service`,
+element encoder, dan encoder yang dipakai; `rajaemas-edge cek-h264 /dev/video0` (saat loket kosong) juga mengukur fps,
+bitrate, dan CPU. Bila element Cedar tidak ada di image papan, edge melaporkan `h264: false` dengan alasan itu —
+perbaiki image/paket GStreamer vendor di papan, jangan pindahkan encode ke server atau CPU.
 
 ### 16.3 Gambar live WebP
 
-Untuk papan tanpa encoder H.264 yang didukung (mis. Orange Pi 4 Pro, Allwinner A733). Edge Linux 1.8.0+ membuat WebP dengan
+Untuk papan tanpa encoder H.264 hardware yang bekerja (element Cedar/MPP tidak ada atau uji encode gagal). Edge Linux
+1.8.0+ membuat WebP dengan
 ffmpeg `libwebp` di CPU; server hanya meneruskannya. Bawaannya mati (`FRAME_WEBP=off`); mulai dari `pilot` dengan
 `FRAME_WEBP_PILOT=<kode cabang atau id counter>`.
 

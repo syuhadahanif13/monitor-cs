@@ -25,7 +25,7 @@ import { createOta, otaSupported } from './ota.js';
 import { cariEncoder, periksaPerangkat, pesanH264 } from './h264.js';
 import { PenjagaCpu, cekWebp, pesanWebp } from './webp.js';
 
-const VERSION = '1.8.0';
+const VERSION = '1.8.1';
 // cameras: tray, scale, XRF device, water scale (density meter)
 const ROLES = ['baki', 'timbangan', 'xrf', 'air'];
 const argi = process.argv.indexOf('--config');

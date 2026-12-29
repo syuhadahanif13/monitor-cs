@@ -72,16 +72,64 @@ export function bacaKemampuan(msg: any): KemampuanEdge {
 }
 export const kemampuanEdge = (ws: WebSocket | null) => (ws && kemampuan.get(ws)) || null;
 
+// ---------- Capability logging ----------
+// Why an edge is (not) on H.264 must be readable in the server log: before this, an edge reporting h264: false
+// (e.g. an Allwinner board whose Cedar encoder the agent did not know) left no trace here at all.
+type LogVideo = Pick<typeof console, 'log' | 'warn'>;
+let logVideo: LogVideo = console;
+/** Tests: capture the capability/offer log lines. */
+export const setLogVideo = (l: LogVideo) => void (logVideo = l);
+
+/** One line with everything that decides the path: encoder, reason, and the board facts behind it. */
+export function ringkasKemampuan(k: KemampuanEdge): string {
+  const p: any = k.perangkat && typeof k.perangkat === 'object' ? k.perangkat : {};
+  const ya = (v: unknown) => (v === true ? 'ada' : v === false ? 'tidak' : '?');
+  return (
+    `h264=${k.h264} encoder=${k.encoder ?? '-'} versi=${k.version ?? '-'} cams=[${k.cams.join(',')}] ` +
+    `alasan=${k.alasan ?? '-'} webp=[${k.webp.join(',')}] webpAlasan=${k.webpAlasan ?? '-'} ` +
+    `perangkat={model=${p.model ?? '?'}, cedar_dev=${ya(p.cedarDev)}, cedar_dev_ve2=${ya(p.cedarDevVe2)}, ` +
+    `mpp_service=${ya(p.mppService)}, gst_omxh264videoenc=${ya(p.gstOmx)}, gst_mpph264enc=${ya(p.gstMpp)}, ffmpeg_h264_rkmpp=${ya(p.ffmpegRkmpp)}}`
+  );
+}
+
+/** Why kameraVideo is empty for this counter, or null when it is not. */
+export function alasanKameraVideoKosong(counterId: string, k: KemampuanEdge | null): string | null {
+  if (k?.h264 && diizinkan(counterId) && k.cams.length) return null;
+  if (!k) return 'edge belum melaporkan edge_capabilities';
+  if (!k.h264) return `edge melaporkan h264=false: ${k.alasan ?? 'tanpa alasan'}`;
+  if (!k.cams.length) return 'edge melaporkan h264=true tapi cams kosong (tidak ada kamera yang bisa di-encode)';
+  if (env.h264Stream === 'off') return 'H264_STREAM=off di server';
+  return `H264_STREAM=pilot dan counter/cabang ini tidak ada di H264_PILOT (cabang=${kodeCabang.get(counterId) ?? '?'})`;
+}
+
 /** The edge told what it can encode (on connect, and again when its encoder stops working or its cameras change). */
 export function terimaKemampuan(ws: WebSocket, msg: any) {
   const baru = bacaKemampuan(msg);
+  const lama = kemampuan.get(ws);
   kemampuan.set(ws, baru);
+  // the same report again (assign, camera change) is not news; a changed one is, with its reason
+  if (!lama || ringkasKemampuan(lama) !== ringkasKemampuan(baru))
+    (baru.h264 ? logVideo.log : logVideo.warn)(`[video] edge_capabilities ${ringkasKemampuan(baru)}`);
   for (const [cam, s] of streams.get(ws) ?? []) if (!baru.h264 || !baru.cams.includes(cam)) tutupStream(s, 'edge tidak lagi mengirim H.264');
+  return baru;
 }
 
-/** The cameras a screen of this counter may open as WebRTC ([] = JPEG only). */
+/** Last empty reason logged per counter, so kameraVideo (called on every screen/edge change) logs once per change. */
+const kosongTerakhir = new Map<string, string>();
+
+/** The cameras a screen of this counter may open as WebRTC ([] = JPEG only, logged once per reason). */
 export function kameraVideo(counterId: string, k: KemampuanEdge | null): Cam[] {
-  return k?.h264 && diizinkan(counterId) ? k.cams : [];
+  const cams = k?.h264 && diizinkan(counterId) ? k.cams : [];
+  if (cams.length) kosongTerakhir.delete(counterId);
+  else if (k) {
+    // only once an edge has reported: before that there is nothing to diagnose yet
+    const alasan = alasanKameraVideoKosong(counterId, k) ?? 'tidak diketahui';
+    if (kosongTerakhir.get(counterId) !== alasan) {
+      kosongTerakhir.set(counterId, alasan);
+      logVideo.warn(`[video] kameraVideo kosong counter=${counterId}: ${alasan} (${ringkasKemampuan(k)}, H264_STREAM=${env.h264Stream})`);
+    }
+  }
+  return cams;
 }
 
 /** The cameras this counter's edge sends as WebP: only those it cannot send as H.264, which is lighter still. */
@@ -94,8 +142,13 @@ function kameraWebp(counterId: string, k: KemampuanEdge | null): Cam[] {
 const mati = () => env.h264Stream === 'off' && env.frameWebp === 'off';
 
 // ---------- Counters for /metrics ----------
-export const videoMetrik = { sinyalGagal: 0, iceGagal: 0, fallback: new Map<string, number>() };
+export const videoMetrik = { sinyalGagal: 0, iceGagal: 0, fallback: new Map<string, number>(), offerDitolak: new Map<string, number>() };
 const catatFallback = (alasan: string) => videoMetrik.fallback.set(alasan, (videoMetrik.fallback.get(alasan) ?? 0) + 1);
+/** An offer the server refused, by bounded category (metric label), always with a log line naming counter/camera. */
+function offerDitolak(kategori: string, counterId: string, cam: string, detail: string) {
+  videoMetrik.offerDitolak.set(kategori, (videoMetrik.offerDitolak.get(kategori) ?? 0) + 1);
+  logVideo.warn(`[video] offer ditolak counter=${counterId} cam=${cam} kategori=${kategori}: ${detail}`);
+}
 
 // ---------- Streams of the edges held here ----------
 interface Penonton {
@@ -234,10 +287,15 @@ async function tambahPenonton(proses: string, layar: string, counterId: string, 
   const id = String(m.id);
   const cam = String(m.cam);
   const balas = (msg: Record<string, unknown>) => jawab(proses, layar, { type: 'webrtc', id, cam, ...msg });
-  if (!ws || !kameraVideo(counterId, kemampuanEdge(ws)).includes(cam)) return balas({ aksi: 'gagal', alasan: 'H.264 tidak tersedia di edge ini' });
+  if (!ws || !kameraVideo(counterId, kemampuanEdge(ws)).includes(cam)) {
+    videoMetrik.sinyalGagal++;
+    offerDitolak(!ws ? 'tanpa_edge' : 'tanpa_h264', counterId, cam, !ws ? 'edge counter ini tidak tersambung ke proses mana pun' : (alasanKameraVideoKosong(counterId, kemampuanEdge(ws)) ?? `kamera ${cam} tidak ada di daftar H.264 edge`));
+    return balas({ aksi: 'gagal', alasan: 'H.264 tidak tersedia di edge ini' });
+  }
   const s = streamOf(ws, cam);
   if (s.penonton.size >= env.webrtcMaxPenonton) {
     videoMetrik.sinyalGagal++;
+    offerDitolak('penonton_penuh', counterId, cam, `${s.penonton.size} penonton (batas ${env.webrtcMaxPenonton})`);
     return balas({ aksi: 'gagal', alasan: 'penonton kamera ini sudah penuh' });
   }
   let p: Penonton | undefined;
@@ -285,7 +343,7 @@ async function tambahPenonton(proses: string, layar: string, counterId: string, 
     balas({ aksi: 'answer', sdp });
   } catch (e: any) {
     videoMetrik.sinyalGagal++;
-    console.warn(`[video] offer ${cam} ditolak: ${e?.message ?? e}`);
+    offerDitolak('sdp', counterId, cam, String(e?.message ?? e).slice(0, 200));
     if (p && s.penonton.has(id)) lepasPenonton(s, p, String(e?.message ?? e).slice(0, 200));
     else balas({ aksi: 'gagal', alasan: String(e?.message ?? e).slice(0, 200) });
   }
@@ -321,6 +379,7 @@ export function sinyalLayar(counterId: string, layar: string, m: any) {
   if (!['offer', 'ice', 'tutup'].includes(m?.aksi)) return;
   if (m.aksi === 'offer' && (typeof m.id !== 'string' || typeof m.cam !== 'string' || typeof m.sdp !== 'string' || m.sdp.length > 60_000)) {
     videoMetrik.sinyalGagal++;
+    offerDitolak('offer_tidak_sah', counterId, String(m.cam ?? '?').slice(0, 20), 'id/cam/sdp tidak lengkap atau sdp terlalu besar');
     return;
   }
   const bersih = { aksi: m.aksi, id: m.id, cam: m.cam, sdp: m.sdp, candidate: m.candidate };
