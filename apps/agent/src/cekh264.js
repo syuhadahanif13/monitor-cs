@@ -1,5 +1,5 @@
 // "rajaemas-edge cek-h264 [/dev/video0] [width] [fps] [kbps]": is this board able to encode H.264, and at what cost?
-// Prints the report asked for before H.264 is switched on: board and SoC, kernel, /dev/mpp_service, encoder, input,
+// Prints the report asked for before H.264 is switched on: board and SoC, kernel, /dev/cedar_dev, /dev/mpp_service, encoder, input,
 // output bitrate, CPU. Reads only; changes nothing. The camera must be free (no transaction, no camera test).
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,7 +18,10 @@ const baris = [
   ['Model', p.model ?? '(tidak terbaca)'],
   ['SoC', p.soc ?? '(tidak terbaca)'],
   ['Kernel', p.kernel],
+  ['/dev/cedar_dev', p.cedarDev ? 'ada' : 'TIDAK ada'],
+  ['/dev/cedar_dev_ve2', p.cedarDevVe2 ? 'ada' : 'tidak ada'],
   ['/dev/mpp_service', p.mppService ? 'ada' : 'TIDAK ada'],
+  ['GStreamer omxh264videoenc', p.gstOmx ? 'ada' : 'tidak ada'],
   ['ffmpeg h264_rkmpp', p.ffmpegRkmpp ? 'ada' : 'tidak ada'],
   ['GStreamer mpph264enc', p.gstMpp ? 'ada' : 'tidak ada'],
   ['Node video', p.video.map((v) => `${v.node} (${v.name ?? '?'})`).join(', ') || '(tidak ada)'],
@@ -27,8 +30,8 @@ const baris = [
 const cetak = (b) => b.forEach(([k, v]) => console.log(`${k.padEnd(22)}: ${v}`));
 cetak(baris);
 
-// Without MPP: what else the kernel offers, for deciding the next path (nothing is chosen here).
-if (!p.mppService) {
+// Without Cedar and without MPP: what else the kernel offers, for deciding the next path (nothing is chosen here).
+if (!p.cedarDev && !p.cedarDevVe2 && !p.mppService) {
   const lain = fs.existsSync('/dev') ? fs.readdirSync('/dev').filter((d) => /cedar|^ve$|vcodec|dma_heap|^media\d/.test(d)) : [];
   console.log(`${'Node codec lain'.padEnd(22)}: ${lain.map((d) => `/dev/${d}`).join(', ') || '(tidak ada)'}`);
 }

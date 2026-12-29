@@ -203,7 +203,7 @@ export class Camera {
       const deviceProblem = /Inappropriate ioctl|Permission denied|No such file|No such device/i.test(errText);
       const bandwidth = /No space left on device/i.test(errText);
       // the encoder, not the camera: try twice, then go on with JPEG only and tell the server
-      const encoderProblem = !!h && !auMasuk && !deviceProblem && !bandwidth && (!!gstErr || /rkmpp|mpp|encod|h264|pipe:3|Broken pipe/i.test(errText));
+      const encoderProblem = !!h && !auMasuk && !deviceProblem && !bandwidth && (!!gstErr || /rkmpp|mpp|omx|cedar|encod|h264|pipe:3|Broken pipe/i.test(errText));
       if (encoderProblem && ++this.h264Gagal >= 2) {
         const alasan = (gstErr || errText).trim().split('\n').at(-1).slice(0, 200);
         this.h264 = null;

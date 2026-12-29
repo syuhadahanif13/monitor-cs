@@ -10,7 +10,7 @@ Paket **`.deb`** untuk Orange Pi (arm64) dan mini PC/laptop (amd64). Satu paket 
 | Perintah | `/usr/bin/rajaemas-edge` | `status`, `logs`, `setup '<link>'`, `gui`, `restart`, `autostart on\|off`, `version` |
 | Lain-lain | udev, autostart | Akses USB alat XRF (ADB) tanpa root; aplikasi terbuka saat login sebagai **jendela biasa** |
 
-Dependensi paket: `ffmpeg`, `adb`, `curl`, dan pustaka WebKitGTK 4.1 (otomatis lewat `apt`).
+Dependensi paket: `ffmpeg`, `adb`, `curl`, GStreamer (`gstreamer1.0-tools`, `-plugins-base`, `-plugins-bad` untuk jalur H.264 hardware; element encoder vendor `omxh264videoenc` Cedar / `mpph264enc` MPP berasal dari image papan), dan pustaka WebKitGTK 4.1 (otomatis lewat `apt`).
 OS: Ubuntu 22.04+, Debian 12+, Armbian (bookworm / jammy) — arm64 atau amd64.
 
 ## Pasang di Orange Pi

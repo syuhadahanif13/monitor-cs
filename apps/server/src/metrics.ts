@@ -52,6 +52,9 @@ export function metricsText(): string {
   perKamera('mcs_h264_received_bytes_total', 'counter', 'Byte H.264 yang diterima dari edge', (s) => s.bytes);
   perKamera('mcs_webrtc_viewers', 'gauge', 'Layar yang menonton lewat WebRTC', (s) => s.penonton);
   satu('mcs_webrtc_signaling_failures_total', 'counter', 'Offer WebRTC yang gagal dijawab', videoMetrik.sinyalGagal);
+  lines.push('# HELP mcs_webrtc_offer_rejected_total Offer WebRTC yang ditolak server, per kategori', '# TYPE mcs_webrtc_offer_rejected_total counter');
+  for (const [kategori, n] of videoMetrik.offerDitolak) lines.push(`mcs_webrtc_offer_rejected_total{proses="${proses}",kategori="${kategori}"} ${n}`);
+  if (!videoMetrik.offerDitolak.size) lines.push(`mcs_webrtc_offer_rejected_total{proses="${proses}",kategori="tanpa_h264"} 0`);
   satu('mcs_webrtc_ice_failures_total', 'counter', 'Koneksi WebRTC yang tidak tersambung atau terputus', videoMetrik.iceGagal);
   lines.push('# HELP mcs_webrtc_fallback_jpeg_total Layar yang kembali ke JPEG setelah mencoba WebRTC', '# TYPE mcs_webrtc_fallback_jpeg_total counter');
   for (const [alasan, n] of videoMetrik.fallback) lines.push(`mcs_webrtc_fallback_jpeg_total{proses="${proses}",alasan="${alasan}"} ${n}`);
