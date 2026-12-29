@@ -24,7 +24,16 @@ const baris = [
   ['/dev/cedar_dev', p.cedarDev ? 'ada' : 'TIDAK ada'],
   ['/dev/cedar_dev_ve2', p.cedarDevVe2 ? 'ada' : 'tidak ada'],
   ['/dev/mpp_service', p.mppService ? 'ada' : 'TIDAK ada'],
-  ['GStreamer omxh265videoenc', p.gstOmxH265 ? 'ada' : 'tidak ada'],
+  ['GStreamer H.265 Cedar', p.gstOmxHevc ? 'omxhevcvideoenc ada' : p.gstOmxH265 ? 'omxh265videoenc ada' : 'tidak ada (omxh265videoenc / omxhevcvideoenc)'],
+  ['Element gst-omx', p.gstOmxElemen.join(', ') || '(plugin omx tidak ada)'],
+  ...(p.cedarLib
+    ? [
+        ['Pustaka Cedar', p.cedarLib.lib.map((l) => `${l.path}${l.h265.length ? ` [${l.h265.join(', ')}]` : ''}`).join('; ') || '(tidak ditemukan)'],
+        ['Komponen encoder OMX', p.cedarLib.komponenEncoder.join(', ') || '(tidak ada)'],
+        ['gstomx.conf', p.cedarLib.gstomx.map((g) => `${g.path}: ${g.komponen.join(', ') || '-'}`).join('; ') || '(tidak ada)'],
+        ['Pustaka bisa H.265', p.cedarLib.h265 ? 'ADA tanda encoder H.265/HEVC' : 'tidak ada tanda encoder H.265/HEVC'],
+      ]
+    : []),
   ['GStreamer omxh264videoenc', p.gstOmx ? 'ada' : 'tidak ada'],
   ['ffmpeg h264_rkmpp', p.ffmpegRkmpp ? 'ada' : 'tidak ada'],
   ['GStreamer mpph264enc', p.gstMpp ? 'ada' : 'tidak ada'],

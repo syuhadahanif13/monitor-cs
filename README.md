@@ -2100,11 +2100,23 @@ element encoder vendor berasal dari image papan. Bawaannya mati (`H264_STREAM=of
   pod yang memegang edge mengekspos `monitor_cs_edge_cpu_persen{edge_id}`, `monitor_cs_edge_load1{edge_id}`,
   `monitor_cs_edge_ram_pakai_persen{edge_id}`, `monitor_cs_edge_suhu_celsius{edge_id}` (tidak ada bila `null`); edge
   yang 3 menit tidak melapor hilang dari `/metrics`. Edge lama tanpa pesan ini tidak terpengaruh.
-- **H.265 hanya bila uji encode lulus.** `h265=true` di `edge_capabilities` hanya bila `omxh265videoenc` terdaftar
-  **dan** encode uji 15 gambar lewat Cedar (`videotestsrc ! omxh265videoenc ! h265parse`) berhasil; element terdaftar
-  saja tidak cukup. Papan tanpa element itu (image Orange Pi sekarang: `gst_omxh265videoenc=tidak`) tetap H.264, lalu
-  JPEG/WebP. Setelah image memuat plugin OpenMAX Cedar lengkap, periksa dengan `gst-inspect-1.0 omxh265videoenc` dan
-  `rajaemas-edge cek-h264 /dev/video0` (H.265 lebih dulu).
+- **H.265 hanya bila uji encode lulus.** `h265=true` di `edge_capabilities` hanya bila element H.265 Cedar terdaftar
+  **dan** encode uji 15 gambar lewat Cedar (`videotestsrc ! <element> ! h265parse`) berhasil; element terdaftar saja
+  tidak cukup. Papan tanpa element itu tetap H.264, lalu JPEG/WebP. Edge 1.8.3 mencoba dua nama: `omxh265videoenc` dan
+  `omxhevcvideoenc` (gst-omx Allwinner memakai nama *hevc*, mis. `omxhevcvideodec` di image A733), dan melaporkan semua
+  element plugin omx di papan (`perangkat.gstOmxElemen`, di log server `gst_omx=[…]`). Bila daftar itu hanya berisi
+  `omxh264videoenc`/`omxmjpegvideoenc` dan decoder, image papan tidak punya element encoder H.265. Periksa di papan
+  dengan `gst-inspect-1.0 omx | grep -i enc` dan `rajaemas-edge cek-h264 /dev/video0` (H.265 lebih dulu).
+- **Apakah pustaka Cedar papan bisa H.265 (edge 1.8.3).** Di papan dengan `/dev/cedar_dev`, edge membaca pustaka
+  Allwinner BSP (`libvencoder`, `libvenc_*`, `libcdc_*`, `libOmxVenc`, `libOmxCore`, `libVE` di `/usr/lib`, …) dan
+  `gstomx.conf`, hanya membaca. Log server memuat `cedar_lib_h265=ada|tidak` (ada nama encoder H.265/HEVC di pustaka),
+  `cedar_lib=[…]`, `omx_encoder=[…]` (komponen encoder OpenMAX), dan `gstomx_conf=[…]` (komponen yang dijadikan element
+  GStreamer). Cara membaca:
+  - `cedar_lib_h265=tidak`: BSP ini tidak punya encoder H.265; tetap H.264 sampai Allwinner/Orange Pi merilis BSP baru.
+  - `cedar_lib_h265=ada`, ada `OMX.…hevc`/`…h265` di `omx_encoder` tetapi tidak di `gstomx_conf`: encodernya ada, hanya
+    belum terdaftar di gst-omx. Konfigurasi/element itu bisa dibawa paket `.deb` edge sehingga terpasang lewat OTA.
+  - `cedar_lib_h265=ada` tanpa komponen OMX H.265: pustaka bisa H.265, tetapi perlu element GStreamer sendiri yang
+    memanggil `libvencoder`, dibangun di workflow rilis lalu dibawa paket `.deb`.
 
 **Periksa papan dulu.** `rajaemas-edge cek-h264` mencetak model, SoC, kernel, `/dev/cedar_dev`, `/dev/mpp_service`,
 element encoder H.265/H.264, dan encoder yang dipakai; `rajaemas-edge cek-h264 /dev/video0` (saat loket kosong, H.265
