@@ -19,6 +19,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 
 | Fitur | Ringkas | Bagian |
 |---|---|---|
+| CPU, RAM, suhu edge | Edge Linux 1.8.2 mengirim `edge_sumber_daya` tiap 60 detik (load, CPU % total dan per core, RAM, swap, suhu CPU/SoC, uptime, RSS proses edge) dibaca dari `/proc` dan `/sys/class/thermal`; server mencatat satu baris log per heartbeat (`[edge] sumber_daya {…}`) dan mengekspos `monitor_cs_edge_cpu_persen`, `monitor_cs_edge_load1`, `monitor_cs_edge_ram_pakai_persen`, `monitor_cs_edge_suhu_celsius` per `edge_id` di `/metrics` | [16.2](#162-video-h265h264-webrtc) |
 | PO (pre-order) beli LM | LM yang belum ada di store dipesan dan **dibayar lunas** sekarang (harga dikunci, tanpa DP, tidak bisa dibatalkan setelah dibayar). Tunai cukup divalidasi Head Store; ada transfer → Finance memverifikasi. Head Store menandai **Barang tiba** di menu **PO** (`/po`), pelanggan dikabari WhatsApp, lalu CS memulai pengambilan dengan **Ambil PO** di konsol (store yang sama), mengisi nomor seri, pelanggan TTD serah terima. Migrasi `0036_po_beli.sql` | [6a](#6a-alur-beli-emas) |
 | Biaya admin transfer selain BCA | Jual di bawah Rp20.000.000 yang ditransfer ke rekening selain BCA dipotong biaya admin bank Rp6.500, ke blu dan BCA Syariah Rp2.500 (tunai, BCA, dan Rp20 juta ke atas tidak); tablet menampilkannya saat bank dipilih, nota menulisnya di *Biaya Adm Bank & Materai*, Finance membayar total setelah potongan. Migrasi `0037_biaya_transfer.sql` | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | E-meterai atau TTD kertas | **E-meterai dinyalakan/dimatikan admin pusat di Pengaturan; selama mati semua surat TTD kertas dan Jual tidak dipotong biaya materai.** Bila menyala: CS memilih surat kepemilikan dibubuhi e-meterai (bawaan) atau ditandatangani di kertas dengan meterai tempel, sampai CS menandatangani nota. Migrasi `0038_meterai_kertas.sql` | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
@@ -2081,6 +2082,22 @@ element encoder vendor berasal dari image papan. Bawaannya mati (`H264_STREAM=of
 - **Metrik.** `mcs_video_streams_active{codec}`, `mcs_video_received_bytes_total{codec}`, `mcs_h264_streams_active`, `mcs_h264_bitrate_bps`, `mcs_h264_received_bytes_total`, `mcs_webrtc_viewers`,
   `mcs_webrtc_signaling_failures_total`, `mcs_webrtc_offer_rejected_total`, `mcs_webrtc_ice_failures_total`,
   `mcs_webrtc_fallback_jpeg_total`.
+- **Sumber daya papan (edge 1.8.2+).** Tiap 60 detik, terlepas dari stream, edge mengirim
+  `{type: "edge_sumber_daya", edgeId: <hostname, mis. opi-5e4864>, version, sumber_daya}` dengan `load1/5/15`
+  (`/proc/loadavg`), `cpu_persen` dan `cpu_per_core_persen` (selisih dua pembacaan `/proc/stat`, idle = idle + iowait;
+  pembacaan pertama setelah start `null`), `ram_total_kb`, `ram_tersedia_kb`, `ram_pakai_persen`, `swap_total_kb`,
+  `swap_bebas_kb` (`/proc/meminfo`), `suhu_c` (`/sys/class/thermal`, zona bertipe cpu/soc bila ada, selain itu zona
+  pertama; tanpa file `null`), `uptime_detik`, `proses_rss_kb` (`VmRSS` proses edge). Field yang gagal dibaca `null`,
+  heartbeat tetap terkirim. Server (`sumberdaya.ts`) memeriksa per field (field asing diabaikan, persen di luar 0–100 dan
+  nilai di luar rentang jadi `null`), menulis satu baris `[edge] sumber_daya {"edge_id":…,"counter":…,"versi":…, …}`, dan
+  pod yang memegang edge mengekspos `monitor_cs_edge_cpu_persen{edge_id}`, `monitor_cs_edge_load1{edge_id}`,
+  `monitor_cs_edge_ram_pakai_persen{edge_id}`, `monitor_cs_edge_suhu_celsius{edge_id}` (tidak ada bila `null`); edge
+  yang 3 menit tidak melapor hilang dari `/metrics`. Edge lama tanpa pesan ini tidak terpengaruh.
+- **H.265 hanya bila uji encode lulus.** `h265=true` di `edge_capabilities` hanya bila `omxh265videoenc` terdaftar
+  **dan** encode uji 15 gambar lewat Cedar (`videotestsrc ! omxh265videoenc ! h265parse`) berhasil; element terdaftar
+  saja tidak cukup. Papan tanpa element itu (image Orange Pi sekarang: `gst_omxh265videoenc=tidak`) tetap H.264, lalu
+  JPEG/WebP. Setelah image memuat plugin OpenMAX Cedar lengkap, periksa dengan `gst-inspect-1.0 omxh265videoenc` dan
+  `rajaemas-edge cek-h264 /dev/video0` (H.265 lebih dulu).
 
 **Periksa papan dulu.** `rajaemas-edge cek-h264` mencetak model, SoC, kernel, `/dev/cedar_dev`, `/dev/mpp_service`,
 element encoder H.265/H.264, dan encoder yang dipakai; `rajaemas-edge cek-h264 /dev/video0` (saat loket kosong, H.265

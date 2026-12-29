@@ -132,7 +132,7 @@ test('edge H.264 → WebRTC, start/stop mengikuti penonton, snapshot JPEG tetap,
   const a = await tonton('baki');
   assert.equal(a.jawab.aksi, 'answer');
   const start = edge.json.find((m) => m.type === 'h264_start');
-  assert.deepEqual(start, { type: 'h264_start', counterId: c.id, cam: 'baki', width: 960, fps: 15, bitrate: 800_000, gop: 25 });
+  assert.deepEqual(start, { type: 'h264_start', codec: 'h264', counterId: c.id, cam: 'baki', width: 960, fps: 15, bitrate: 800_000, gop: 25 });
   await sampai(() => a.pc.connectionState === 'connected', 'WebRTC tersambung');
   layar.kirim({ type: 'video_main', cams: ['baki'] });
   await sampai(() => edge.json.some((m) => m.type === 'jpeg_rate' && m.cam === 'baki' && m.fps === 1), 'JPEG baki turun ke 1 fps');

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { terimaSumberDaya } from './sumberdaya.ts';
 import type { WebSocket } from 'ws';
 import type { ScaleReading, ScaleSource, Transaction } from '@rajaemas/shared';
 import { one, q } from './db.ts';
@@ -874,9 +875,17 @@ export function joinAgent(counterId: string, ws: WebSocket, shared = false): boo
       for (const fn of edgeStatusHooks) fn(counterId, msg.status);
       return;
     }
+    if (msg?.type === 'edge_sumber_daya') {
+      // board CPU/RAM/temperature every 60 s (edge 1.8.2+); once per socket like the capabilities
+      if (sharedRooms(ws)[0] === counterId) terimaSumberDaya(msg, counterId);
+      return;
+    }
     if (msg?.type === 'edge_capabilities') {
       // once per socket: a shared edge has a handler per counter it serves
-      if (sharedRooms(ws)[0] === counterId) terimaKemampuan(ws, msg);
+      if (sharedRooms(ws)[0] === counterId) {
+        terimaKemampuan(ws, msg);
+        if (msg.sumber_daya) terimaSumberDaya(msg, counterId);
+      }
       setEdgeVideo(counterId, kemampuanEdge(ws));
       kabariJpeg(counterId);
       return publishEdge(counterId, r);

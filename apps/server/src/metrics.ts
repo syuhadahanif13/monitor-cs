@@ -6,6 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { env } from './env.ts';
 import { backplaneEnabled, frameStats, melangganFrame, originId, shardOf, shardStats, type FrameStat } from './backplane.ts';
 import { statVideo, videoMetrik } from './video.ts';
+import { metrikSumberDaya } from './sumberdaya.ts';
 
 const METRICS: [keyof FrameStat, string, string][] = [
   ['published', 'mcs_frame_published_total', 'Frame kamera yang dikirim proses ini ke channel Redis counter'],
@@ -63,6 +64,8 @@ export function metricsText(): string {
   lines.push('# HELP mcs_webrtc_fallback_jpeg_total Layar yang kembali ke JPEG setelah mencoba WebRTC', '# TYPE mcs_webrtc_fallback_jpeg_total counter');
   for (const [alasan, n] of videoMetrik.fallback) lines.push(`mcs_webrtc_fallback_jpeg_total{proses="${proses}",alasan="${alasan}"} ${n}`);
   if (!videoMetrik.fallback.size) lines.push(`mcs_webrtc_fallback_jpeg_total{proses="${proses}",alasan="ice"} 0`);
+  // board resources of the edges this process holds (edge 1.8.2+)
+  lines.push(...metrikSumberDaya());
   return lines.join('\n') + '\n';
 }
 

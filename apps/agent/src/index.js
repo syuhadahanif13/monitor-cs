@@ -24,8 +24,9 @@ import { LcdThread } from './lcdthread.js';
 import { createOta, otaSupported } from './ota.js';
 import { cariEncoder, periksaPerangkat, pesanVideo } from './h264.js';
 import { PenjagaCpu, cekWebp, pesanWebp } from './webp.js';
+import { INTERVAL_SUMBER_DAYA, bacaSumberDaya } from './sumberdaya.js';
 
-const VERSION = '1.8.1';
+const VERSION = '1.8.2';
 // cameras: tray, scale, XRF device, water scale (density meter)
 const ROLES = ['baki', 'timbangan', 'xrf', 'air'];
 const argi = process.argv.indexOf('--config');
@@ -753,6 +754,15 @@ function reportStatus() {
   );
 }
 setInterval(reportStatus, 5000);
+
+// Board resources (CPU, load, RAM, temperature) every 60 s, whatever the streams do: the server logs them per edge and
+// exposes them on /metrics. The first reading only sets the CPU baseline (cpu_persen null until the second).
+let statSebelum = bacaSumberDaya(null).stat;
+setInterval(() => {
+  const r = bacaSumberDaya(statSebelum);
+  statSebelum = r.stat ?? statSebelum;
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'edge_sumber_daya', edgeId: os.hostname(), version: VERSION, sumber_daya: r.sumber_daya }));
+}, INTERVAL_SUMBER_DAYA).unref?.();
 
 // ---------- USB webcams ----------
 // A webcam is addressed by its USB port (/dev/v4l/by-path/…-video-index0), not by /dev/videoN: the
