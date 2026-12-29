@@ -16,6 +16,7 @@ test('Jual Perhiasan dan Buyback LM dibedakan', { skip: TEST_DATABASE_URL ? fals
   const { applySchema, one, pool, q } = await import('./db.ts');
   const { hashPin } = await import('./auth.ts');
   const { routes } = await import('./routes.ts');
+  const { crmRoutes, newApiKey } = await import('./crm.ts');
   const { loadTx } = await import('./txview.ts');
   const { labelJenisTx } = await import('@rajaemas/shared');
   const Fastify = (await import('fastify')).default;
@@ -28,6 +29,7 @@ test('Jual Perhiasan dan Buyback LM dibedakan', { skip: TEST_DATABASE_URL ? fals
   });
   await app.register(websocket);
   await app.register(routes);
+  await app.register(crmRoutes, { prefix: '/api/crm/v1' });
   await app.ready();
 
   const x = randomUUID().slice(0, 8);
@@ -71,6 +73,21 @@ test('Jual Perhiasan dan Buyback LM dibedakan', { skip: TEST_DATABASE_URL ? fals
   assert.deepEqual(await ids('jual_lm'), [lm]);
   assert.deepEqual(await ids('jual_perhiasan'), [ph]);
   assert.deepEqual(await ids('jual'), [lm, ph, lama].sort());
+
+  const kunci = newApiKey();
+  await q(`INSERT INTO api_keys (name, prefix, key_hash, created_by) VALUES ('uji',$1,$2,'uji')`, [kunci.prefix, kunci.hash]);
+  // CRM API: transaction_type stays jual, transaction_subtype and ?subtype= tell them apart
+  const crm = async (qs: string) => {
+    const r = await app.inject({ url: `/api/crm/v1/visits?branch=BL-${x}&${qs}`, headers: { authorization: `Bearer ${kunci.key}` } });
+    return { status: r.statusCode, body: r.json() };
+  };
+  const visits = (await crm('type=jual')).body.data;
+  const sub = (id: string) => visits.find((v: any) => v.id === id);
+  assert.deepEqual([sub(lm).transaction_type, sub(lm).transaction_subtype, sub(lm).transaction_type_label], ['jual', 'buyback_lm', 'Buyback LM']);
+  assert.deepEqual([sub(ph).transaction_subtype, sub(lama).transaction_subtype], ['jual_perhiasan', null]);
+  assert.deepEqual((await crm('subtype=buyback_lm')).body.data.map((v: any) => v.id), [lm]);
+  assert.deepEqual((await crm('subtype=jual_perhiasan')).body.data.map((v: any) => v.id), [ph]);
+  assert.equal((await crm('subtype=emas')).status, 400);
 
   // switching: refused while jewellery is on the transaction; leaving jual clears it
   assert.equal((await call('POST', `/api/tx/${ph}/items`, { jenis: 'Perhiasan' })).status, 200);

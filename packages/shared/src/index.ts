@@ -96,6 +96,11 @@ export const TX_PILIHAN: readonly { key: string; jenis: TxJenis; buybackLm: bool
 /** Label of a transaction's type; a jual from before the split (buybackLm null) keeps "Jual (buyback)". */
 export const labelJenisTx = (jenis: TxJenis, buybackLm: boolean | null | undefined): string =>
   jenis === 'jual' && buybackLm != null ? (buybackLm ? BUYBACK_LM_LABEL : JUAL_PERHIASAN_LABEL) : (JENIS_TX_LABEL[jenis] ?? jenis);
+/** The two kinds of jual as the CRM and queue APIs name them; null = other types, or a jual that does not say. */
+export type SubtipeJual = 'jual_perhiasan' | 'buyback_lm';
+export const SUBTIPE_JUAL: readonly SubtipeJual[] = ['jual_perhiasan', 'buyback_lm'];
+export const subtipeJual = (jenis: string | null | undefined, buybackLm: boolean | null | undefined): SubtipeJual | null =>
+  jenis !== 'jual' || buybackLm == null ? null : buybackLm ? 'buyback_lm' : 'jual_perhiasan';
 
 /**
  * Alasan pelanggan tidak jadi bertransaksi. `kode` disimpan di database dan dikirim ke CRM: jangan diganti artinya.

@@ -8,7 +8,6 @@ import {
   labelSkalaSurvei,
   GOOGLE_REVIEW_LABEL,
   JENIS_OPTIONS,
-  JENIS_TX_LABEL,
   TX_PILIHAN,
   labelJenisTx,
   barangDitolak,
@@ -269,7 +268,7 @@ export default function Console() {
             <h1>{pageTitle(tx)}</h1>
           </div>
         )}
-        {counterId && (!txJalan || (!adaTiket && !fokusAktif) || antrianDipanggil) && <AntrianBar call={live.antrianCall} counterId={counterId} counterName={counter?.nama ?? ''} txId={tx?.id ?? null} nama={tx?.customer.nama} jenis={tx?.jenis} run={run} />}
+        {counterId && (!txJalan || (!adaTiket && !fokusAktif) || antrianDipanggil) && <AntrianBar call={live.antrianCall} counterId={counterId} counterName={counter?.nama ?? ''} txId={tx?.id ?? null} nama={tx?.customer.nama} jenis={tx?.jenis} buybackLm={tx?.buybackLm} run={run} />}
         {me.staff.role === 'cs' && <RevisiCs />}
         {!txJalan && <nav className="cs-aksi" aria-label="Alat loket">
           {tx?.jenis !== 'cek' && (
@@ -475,6 +474,7 @@ function AntrianBar({
   txId,
   nama,
   jenis,
+  buybackLm,
   run,
 }: {
   call: AntrianCall | null;
@@ -484,6 +484,7 @@ function AntrianBar({
   /** Customer of the open transaction, shown in the banner beside the ticket. */
   nama?: string;
   jenis?: TxJenis;
+  buybackLm?: boolean | null;
   run: (fn: () => Promise<unknown>, ok?: string) => void;
 }) {
   const [now, setNow] = useState(Date.now());
@@ -552,11 +553,11 @@ function AntrianBar({
           {dilayani ? (
             <span>
               Nomor antrian <b>{dilayani.ticket}</b>
-              {jenis ? ` · ${JENIS_SINGKAT[jenis]}` : ''}
+              {jenis ? ` · ${jenisSingkat(jenis, buybackLm)}` : ''}
               {nama ? ` · ${nama}` : ''}
             </span>
           ) : (
-            <span>{nama ? `${jenis ? `${JENIS_SINGKAT[jenis]} · ` : ''}${nama} · tanpa nomor antrian` : 'Belum ada panggilan antrian ke counter ini.'}</span>
+            <span>{nama ? `${jenis ? `${jenisSingkat(jenis, buybackLm)} · ` : ''}${nama} · tanpa nomor antrian` : 'Belum ada panggilan antrian ke counter ini.'}</span>
           )}
         </span>
       )}
@@ -598,7 +599,7 @@ function TungguMulai({ call }: { call: AntrianCall }) {
           <h2>Antrian {call.ticket} sedang dipanggil</h2>
           <p>
             Setelah pelanggan duduk di depan counter, tekan <b>Mulai layanan</b> di aplikasi Antrian. Formulir KTP dan data pelanggan terbuka otomatis
-            {call.jenis ? <> dengan jenis transaksi <b>{JENIS_TX_LABEL[call.jenis]}</b></> : null}.
+            {call.jenis ? <> dengan jenis transaksi <b>{labelJenisTx(call.jenis, call.buybackLm)}</b></> : null}.
           </p>
           <p className="muted">Pelanggan tidak datang? Lewati nomornya di aplikasi Antrian, atau tekan Abaikan di atas.</p>
         </div>
@@ -718,6 +719,7 @@ function HargaDialog({ me, onClose, onSaved, run }: { me: Me; onClose: () => voi
 
 /** Transaction kind as in the queue banner ("Nomor antrian 024 · Jual emas · Siti Rahayu"). */
 const JENIS_SINGKAT: Record<TxJenis, string> = { jual: 'Jual emas', cek: 'Cek emas', beli: 'Beli emas', tukar: 'Tukar tambah' };
+const jenisSingkat = (jenis: TxJenis, buybackLm?: boolean | null) => (jenis === 'jual' && buybackLm != null ? labelJenisTx(jenis, buybackLm) : JENIS_SINGKAT[jenis]);
 
 /** CS step bar (Figma CS monitoring): the tablet's numbered bar, with Penawaran and Surat kepemilikan as one step. */
 const LANGKAH_CS_JUAL = ['Pemeriksaan', 'Penawaran', 'Validasi', 'Surat persetujuan', 'Pembayaran', 'Selesai'] as const;
@@ -836,11 +838,11 @@ function NewTx({
   const tiket = live.antrianCall?.status === 'dipanggil' ? live.antrianCall : null;
   const [jenis, setJenis] = useState<TxJenis>(tiket?.jenis ?? 'jual');
   // Jual only: Buyback LM (logam mulia) or Jual Perhiasan
-  const [buybackLm, setBuybackLm] = useState(false);
+  const [buybackLm, setBuybackLm] = useState(tiket?.buybackLm === true);
   useEffect(() => {
-    setBuybackLm(false); // the next ticket is another customer
+    setBuybackLm(tiket?.buybackLm === true); // the next ticket is another customer
     if (tiket?.jenis) setJenis(tiket.jenis);
-  }, [tiket?.id, tiket?.jenis]);
+  }, [tiket?.id, tiket?.jenis, tiket?.buybackLm]);
   const [ktp, setKtp] = useState<{ ref: string; preview: string } | null>(null);
   const [busy, setBusy] = useState(false);
   // "Mulai transaksi" is being sent: a second click (or Enter) must not start a second transaction for the same ticket
@@ -1224,7 +1226,7 @@ function NewTx({
             {tiket?.jenis && (
               <small className="muted">
                 {' '}
-                · {tiket.jenis === jenis ? `sesuai tiket antrian ${tiket.ticket}` : `tiket antrian ${tiket.ticket}: ${JENIS_TX_LABEL[tiket.jenis]}`}
+                · {tiket.jenis === jenis && (tiket.jenis !== 'jual' || tiket.buybackLm == null || tiket.buybackLm === buybackLm) ? `sesuai tiket antrian ${tiket.ticket}` : `tiket antrian ${tiket.ticket}: ${labelJenisTx(tiket.jenis, tiket.buybackLm)}`}
               </small>
             )}
           </label>
@@ -1515,7 +1517,7 @@ function ActiveTx({
       <div className="cs-pelanggan">
         <span className="cs-pelanggan-chip">
           <i aria-hidden>{inisial}</i>
-          <b>{tx.customer.nama}</b> · {tx.jenis === 'jual' && tx.buybackLm != null ? labelJenisTx(tx.jenis, tx.buybackLm) : JENIS_SINGKAT[tx.jenis]}
+          <b>{tx.customer.nama}</b> · {jenisSingkat(tx.jenis, tx.buybackLm)}
         </span>
         <span className="cs-pelanggan-detail">
           {tx.no} · {identitas(tx.customer).label} {identitas(tx.customer).nomor}

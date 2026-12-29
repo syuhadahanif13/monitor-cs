@@ -3,7 +3,7 @@
 Sistem transaksi emas di counter **Raja Emas Indonesia** yang memperlihatkan seluruh proses kepada
 pelanggan secara langsung:
 
-- **Jual (buyback)** — penimbangan, uji kadar XRF dan/atau timbangan air, perhitungan harga,
+- **Jual Perhiasan** dan **Buyback LM** (khusus logam mulia) — penimbangan, uji kadar XRF dan/atau timbangan air, perhitungan harga,
   persetujuan, tanda tangan BAST, pembayaran (transfer oleh Finance pusat atau tunai), sampai nota dan
   laporan uji kadar yang bisa diverifikasi.
 - **Beli Emas** — pelanggan membeli emas batangan: LM Raja Emas dan produk lain di daftar harga jual, atau
@@ -19,6 +19,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 
 | Fitur | Ringkas | Bagian |
 |---|---|---|
+| Jual Perhiasan & Buyback LM | Jual dipisah menjadi dua jenis transaksi: **Jual Perhiasan** (tanpa logam mulia) dan **Buyback LM** (hanya logam mulia), dengan label dan filter sendiri di konsol, Riwayat, Checker, dan surat persetujuan. Tiket antrian, API CRM, dan API antrian ikut membedakannya. Migrasi `0042_buyback_lm.sql`, `0043_antrian_buyback_lm.sql` | [5.5b](#55b-jual-logam-mulia-merek-kondisi-dan-cek-kode-lm) |
 | CPU, RAM, suhu edge | Edge Linux 1.8.2 mengirim `edge_sumber_daya` tiap 60 detik (load, CPU % total dan per core, RAM, swap, suhu CPU/SoC, uptime, RSS proses edge) dibaca dari `/proc` dan `/sys/class/thermal`; server mencatat satu baris log per heartbeat (`[edge] sumber_daya {…}`) dan mengekspos `monitor_cs_edge_cpu_persen`, `monitor_cs_edge_load1`, `monitor_cs_edge_ram_pakai_persen`, `monitor_cs_edge_suhu_celsius` per `edge_id` di `/metrics` | [16.2](#162-video-h265h264-webrtc) |
 | PO (pre-order) beli LM | LM yang belum ada di store dipesan dan **dibayar lunas** sekarang (harga dikunci, tanpa DP, tidak bisa dibatalkan setelah dibayar). Tunai cukup divalidasi Head Store; ada transfer → Finance memverifikasi. Head Store menandai **Barang tiba** di menu **PO** (`/po`), pelanggan dikabari WhatsApp, lalu CS memulai pengambilan dengan **Ambil PO** di konsol (store yang sama), mengisi nomor seri, pelanggan TTD serah terima. Migrasi `0036_po_beli.sql` | [6a](#6a-alur-beli-emas) |
 | Biaya admin transfer selain BCA | Jual di bawah Rp20.000.000 yang ditransfer ke rekening selain BCA dipotong biaya admin bank Rp6.500, ke blu dan BCA Syariah Rp2.500 (tunai, BCA, dan Rp20 juta ke atas tidak); tablet menampilkannya saat bank dipilih, nota menulisnya di *Biaya Adm Bank & Materai*, Finance membayar total setelah potongan. Migrasi `0037_biaya_transfer.sql` | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
@@ -496,8 +497,21 @@ yang disimpan sesudahnya menggantikan skip.
 
 ### 5.5b Jual logam mulia: merek, kondisi, dan cek kode LM
 
+CS memilih jenis transaksi **Jual Perhiasan** atau **Buyback LM** saat memulai. Keduanya `transactions.jenis = 'jual'`
+(harga, biaya, Finance, dan rekonsiliasi sama), dibedakan oleh `transactions.buyback_lm`:
+
+| Jenis | `buyback_lm` | Barang yang diterima |
+|---|---|---|
+| Buyback LM | `true` | Hanya *Logam mulia* |
+| Jual Perhiasan | `false` | Semua kecuali *Logam mulia* |
+| Jual (buyback), transaksi sebelum pemisahan | kosong | Semua |
+
+Server menolak barang yang tidak cocok saat item ditambah atau jenisnya diubah, dan saat jenis transaksi diganti
+(`barangDitolak`). Pelanggan yang membawa perhiasan dan logam mulia memakai dua transaksi. Tiket antrian dengan
+`service_type` `buyback_lm` atau `jual_perhiasan` langsung memilih jenisnya di konsol; tiket `jual` biasa memilih Jual Perhiasan.
+
 Mengikuti *Pengecekan Logam Mulia* di cheatsheet pelatihan REI. Untuk setiap item **Logam mulia** di transaksi
-**Jual** (juga tukar lama), tahap pertama di konsol adalah **Merek & kondisi LM**: CS memilih merek (**LM Raja Emas**,
+**Buyback LM** (juga jual dan tukar lama), tahap pertama di konsol adalah **Merek & kondisi LM**: CS memilih merek (**LM Raja Emas**,
 **LM ANTAM**, **LM brand lain**) dan kondisi (**Bagus** / **Rusak**) lewat `POST /api/items/:id/lm-info {merek: rei|antam|lain,
 kondisi: bagus|rusak, serial}` (`items.lm_merek`, `lm_kondisi`, `lm_serial`, migrasi 0039; audit `item.lm_info`). Pindah ke
 persetujuan ditolak selama merek dan kondisi belum dipilih.
@@ -1139,8 +1153,8 @@ sama dengan Jual (KTP + Dukcapil, atau SIM/paspor); nomor WhatsApp **wajib** kar
   tidak bisa muncul di tablet, halaman hasil, laporan, atau WhatsApp.
 - Status akhir `dicek` (bukan `lunas`): tidak ada nota, dan tidak masuk Head Store, Finance, Checker, atau hitungan deal.
 - Halaman hasil publik `/hasil/<id>.<tanda HMAC>` memuat semua item dan tautan laporan XRF-nya, tanpa NIK/HP/alamat.
-- Pelanggan jadi menjual? Sebelum *Selesai*, ganti jenis ke **Jual**: hasil pemeriksaan dipakai terus dan harga
-  saat itu dibekukan. Sebaliknya juga bisa selama masih di tahap 1–2.
+- Pelanggan jadi menjual? Sebelum *Selesai*, ganti jenis ke **Jual Perhiasan** atau **Buyback LM**: hasil pemeriksaan dipakai terus dan harga
+  saat itu dibekukan. Cek yang berisi perhiasan dan logam mulia harus dipisah dulu (hapus salah satu, buat transaksi kedua). Sebaliknya juga bisa selama masih di tahap 1–2.
 
 ## 6c. Alasan tidak jadi
 
@@ -1592,8 +1606,8 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | GET | `/api/headstore/penugasan` | Head Store: counter cabang `{id, nama, melayani, tugas: {staffId, nama, oleh, at}, tablet}` dan CS aktif `{id, nama, username, demo, counterId, tablet}` |
 | PUT | `/api/headstore/penugasan` | Head Store: `{staffId, counterId}` menugaskan CS (aturan sama seperti di atas); `{staffId, counterId: null}` melepas |
 | GET | `/api/transactions` | 100 transaksi terakhir cabang |
-| POST | `/api/counters/:cid/transactions` | Mulai transaksi `{customer:{nama,nik,hp,tglLahir}, ktpRef, idvRef?, jenis}` (`jenis`: `jual`/`beli`; *tukar tambah* tidak lagi tersedia; akun demo tanpa `ktpRef`) |
-| POST | `/api/tx/:id/jenis` | `{jenis}` ubah jenis (dari/ke `beli` hanya di tahap sambutan tanpa item) |
+| POST | `/api/counters/:cid/transactions` | Mulai transaksi `{customer:{nama,nik,hp,tglLahir}, ktpRef, idvRef?, jenis, buybackLm?}` (`jenis`: `jual`/`cek`/`beli`; `buybackLm` untuk `jual`: `true` = Buyback LM, `false` = Jual Perhiasan; *tukar tambah* tidak lagi tersedia; akun demo tanpa `ktpRef`) |
+| POST | `/api/tx/:id/jenis` | `{jenis, buybackLm?}` ubah jenis; barang yang ada harus cocok dengan jenis barunya (dari/ke `beli` hanya di tahap sambutan tanpa item) |
 | POST | `/api/tx/:id/beli` | Beli: `{sku, jumlah}` tambah keping (harga dari daftar yang dibekukan), atau brand lain `{jenis, berat, harga, jumlah, tanpaSerial?}` |
 | PATCH | `/api/beli/:id` | Beli: `{serial}` nomor seri keping (ditolak bila sudah terjual); PO: hanya saat pengambilan (tahap serah terima) |
 | POST | `/api/tx/:id/po` | Beli, sebelum persetujuan: `{po, estimasi?}` jadikan / batalkan PO, perkiraan tiba `YYYY-MM-DD` (hari ini s.d. 1 tahun) |
@@ -1610,7 +1624,7 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | POST | `/api/tx/:id/step` | `{step}` pindah tahap (dengan pemeriksaan syarat) |
 | POST | `/api/tx/:id/cancel` | `{alasanKode, catatan?}` tidak jadi / batalkan |
 | POST | `/api/tx/:id/split` | Jual di tahap Tinjau: `{jumlah1, pihak2?}` bagi dana ke dua rekening (rekening 1 = `jumlah1`, rekening 2 = sisa, masing-masing ≥ Rp10.000); `pihak2: {ktpRef, nik, nama, hubungan}` bila rekening 2 atas nama orang lain (`ktpRef` dari `POST /api/counters/:cid/ktp`), `'tetap'` untuk memakai KTP kedua yang sudah tersimpan; `{jumlah1: null}` kembali ke satu rekening |
-| POST | `/api/tx/:id/items` | Tambah item `{jenis, nama}` |
+| POST | `/api/tx/:id/items` | Tambah item `{jenis, nama}`; Buyback LM hanya *Logam mulia*, Jual Perhiasan selain itu |
 | PATCH | `/api/items/:id` | Ubah `jenis`, `nama`, `kondisi`, `awalNonEmas`, `validasiNonEmas` |
 | DELETE | `/api/items/:id` | Hapus item (hanya sebelum persetujuan) |
 | POST | `/api/items/:id/weight` | `{phase, value, source}` tetapkan berat + simpan foto timbangan |
@@ -1929,6 +1943,7 @@ Migrasi sesudah baseline:
 | `0040_tahap_tablet.sql` | `transactions.tahap_tablet` (tahap cek yang dibuka CS: item, fase, tahap; diikuti tablet pelanggan) |
 | `0041_pengaturan.sql` | Tabel `pengaturan` (sakelar yang diubah admin pusat di aplikasi: `emeterai_aktif`) |
 | `0042_buyback_lm.sql` | `transactions.buyback_lm` (pembeda Jual: `true` = Buyback LM, hanya item logam mulia; `false` = Jual Perhiasan, tanpa logam mulia; kosong = jenis lain dan transaksi jual lama). `jenis` keduanya tetap `jual` |
+| `0043_antrian_buyback_lm.sql` | `antrian_panggilan.buyback_lm` (tiket antrian: Buyback LM atau Jual Perhiasan) |
 
 Status transaksi jual: `aktif` → `menunggu_validasi` (Head Store) → `menunggu_pembayaran` → `lunas`, atau `batal`.
 Revisi mengembalikan `menunggu_pembayaran` ke `menunggu_validasi` selama belum dibayar.
