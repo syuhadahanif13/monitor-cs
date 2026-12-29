@@ -9,6 +9,8 @@ import { onPanggilan, panggilanCounter } from './antrian.ts';
 import {
   ambilAirFoto,
   ambilSnapshot,
+  ambilSnapshotSegar,
+  aturPemegang,
   backplaneEnabled,
   berhentiFrame,
   frameStat,
@@ -1213,17 +1215,23 @@ export function latestFrame(counterId: string, cam: CamRole, maxAgeMs = 10_000):
   return f && Date.now() - f.at < maxAgeMs ? f.buf : null;
 }
 
+/** The counter's edge (or a device camera) is connected to this process. */
+function pegangEdge(counterId: string): boolean {
+  const r = rooms.get(counterId);
+  return !!r && (!!r.agent || r.deviceCams.size > 0);
+}
+aturPemegang(pegangEdge);
+
 /**
- * Newest picture of a camera wherever the edge is connected: this process's own, else the snapshot in Redis
- * (written by the process holding the edge, at most once a second). For photo proof and the AI reading.
+ * Newest picture of a camera wherever the edge is connected: this process's own, else the one the process holding
+ * the edge writes to Redis on request (ambilSnapshotSegar). For photo proof and the AI reading.
  */
 export async function latestFrameInfo(counterId: string, cam: CamRole, maxAgeMs = 10_000): Promise<{ at: number; buf: Buffer } | null> {
   const f = room(counterId).frames.get(cam);
   const own = f && Date.now() - f.at < maxAgeMs ? { at: f.at, buf: f.buf } : null;
   // own picture is current when this process holds the edge or listens to the counter's frames
-  if (own || !backplaneEnabled()) return own;
-  const s = await ambilSnapshot(counterId, cam);
-  return s && Date.now() - s.at < maxAgeMs ? s : null;
+  if (own || !backplaneEnabled() || pegangEdge(counterId)) return own;
+  return ambilSnapshotSegar(counterId, cam, maxAgeMs);
 }
 export async function frameTerbaru(counterId: string, cam: CamRole, maxAgeMs = 10_000): Promise<Buffer | null> {
   return (await latestFrameInfo(counterId, cam, maxAgeMs))?.buf ?? null;

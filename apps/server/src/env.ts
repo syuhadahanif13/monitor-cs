@@ -47,6 +47,9 @@ export function idvMockAllowed(appEnv: string | undefined, flag: string | undefi
 }
 
 const daftar = (v: string | undefined) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
+/** Seconds from the environment; unlike angka, 0 is a value of its own. */
+const detik = (v: string | undefined, bawaan: number, min: number, max: number) =>
+  (v ?? '').trim() !== '' && Number.isFinite(Number(v)) ? Math.min(max, Math.max(min, Math.round(Number(v)))) : bawaan;
 const angka = (v: string | undefined, bawaan: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(Number(v)) || bawaan));
 function rentang(v: string | undefined): [number, number] | null {
   const m = /^(\d+)-(\d+)$/.exec((v || '').trim());
@@ -87,6 +90,12 @@ export const env = {
    * Live pictures as WebP instead of JPEG, encoded on edges without H.264: off (default) | pilot (counter ids or branch
    * codes in FRAME_WEBP_PILOT) | on. Photo proof and readings stay JPEG (one a second). See video.ts.
    */
+  // Snapshots of camera pictures in Redis for photo proof / AI on other processes: 'permintaan' (default) writes one only when
+  // a process asks for it; 'berkala' writes the newest picture of every camera about once a second, as before 2026-12.
+  frameSnapshot: ((process.env.FRAME_SNAPSHOT || '').trim() === 'berkala' ? 'berkala' : 'permintaan') as 'berkala' | 'permintaan',
+  // After a process starts it also writes them once a second for this long, so servers of the previous version that are
+  // still running during a rolling deploy (they only read the key) keep their photo proof.
+  frameSnapshotPeralihanMs: detik(process.env.FRAME_SNAPSHOT_PERALIHAN_DETIK, 600, 0, 86_400) * 1000,
   frameWebp: (['pilot', 'on'].includes((process.env.FRAME_WEBP || '').trim()) ? (process.env.FRAME_WEBP || '').trim() : 'off') as 'off' | 'pilot' | 'on',
   frameWebpPilot: daftar(process.env.FRAME_WEBP_PILOT).map((s) => s.toLowerCase()),
   frameWebpQuality: angka(process.env.FRAME_WEBP_QUALITY, 60, 20, 95),

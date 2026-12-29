@@ -18,6 +18,9 @@ const METRICS: [keyof FrameStat, string, string][] = [
   ['webp', 'mcs_frame_webp_total', 'Gambar WebP yang diterima dari edge'],
   ['webpBytes', 'mcs_frame_webp_bytes_total', 'Byte gambar WebP yang diterima dari edge'],
   ['snapshotBytes', 'mcs_frame_snapshot_bytes_total', 'Byte gambar terakhir (snapshot) yang ditulis ke Redis'],
+  ['snapshotMinta', 'mcs_frame_snapshot_requests_total', 'Snapshot yang diminta proses ini dari proses pemegang edge'],
+  ['snapshotJawab', 'mcs_frame_snapshot_answered_total', 'Snapshot yang diminta proses lain dan ditulis proses ini (pemegang edge)'],
+  ['snapshotGagal', 'mcs_frame_snapshot_timeouts_total', 'Snapshot yang diminta tetapi tidak dijawab dalam 1,5 detik'],
 ];
 
 export function metricsText(): string {

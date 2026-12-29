@@ -37,7 +37,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 | Beli LM tanpa batas tunai | Tunai berapa pun untuk Beli (juga bagian tunai di split / tunai + transfer); batas tunai Rp10 juta tetap untuk Jual | [6a](#6a-alur-beli-emas) |
 | Update jarak jauh edge Linux (OTA) | Server mengirim perintah update (versi target, alamat paket, SHA-256) ke edge Linux lewat koneksinya sendiri saat loket idle; edge mengecek lagi, pemasang root mengunduh hanya dari rilis edge, mencocokkan checksum, memasang, dan kembali ke versi lama sendiri bila versi baru tidak jalan atau tidak tersambung dalam 150 detik (juga setelah listrik mati di tengah update). Hasil tercatat di `edge_updates`, tampil di panel `/edge`, dan dibaca watcher DevOps lewat `/api/ops/edge-versions`. `EDGE_OTA` bawaan mati. Butuh edge Linux 1.7.8 yang dipasang manual sekali | [Update jarak jauh](#update-jarak-jauh-edge-linux-ota) |
 | Index trigram pencarian | Migrasi `0032_pg_trgm.sql` memasang `pg_trgm` dan 5 index GIN untuk pencarian `ILIKE '%kata%'` (nomor dan nama pelanggan transaksi, kode dan nama barang, keterangan mutasi bank). Di staging dan produksi index ini sudah dipasang DevOps pada 27 Des 2026, jadi migrasinya tidak mengubah apa pun di sana; database baru atau hasil restore ikut mendapatnya | [14](#14-database) |
-| Frame kamera hemat server | Gambar kamera hanya ke proses yang memegang layar counter itu (channel Redis per counter, binary), tidak disiarkan bila tidak ada yang menonton, paling banyak 5 gambar/detik per kamera dan lebar 1280 px; foto bukti dan AI memakai snapshot di Redis; `/metrics` untuk DevOps dan skrip uji beban. Butuh edge Linux 1.7.7 untuk upload binary | [16.1](#161-frame-kamera-di-antara-proses-server-redis) |
+| Frame kamera hemat server | Gambar kamera hanya ke proses yang memegang layar counter itu (channel Redis per counter, binary), tidak disiarkan bila tidak ada yang menonton, paling banyak 5 gambar/detik per kamera dan lebar 1280 px; foto bukti dan AI meminta snapshot ke proses pemegang edge hanya saat dibutuhkan (`FRAME_SNAPSHOT`); `/metrics` untuk DevOps dan skrip uji beban. Butuh edge Linux 1.7.7 untuk upload binary | [16.1](#161-frame-kamera-di-antara-proses-server-redis) |
 | Penugasan counter & antrian sinkron | Head Store menugaskan CS ke counter (*Head Store → Counter*); CS juga bisa memilih counter sendiri di konsol atau dengan memasang tablet, dan pilihannya menimpa penugasan Head Store. Satu counter satu CS. `GET /counters` di API antrian mengikuti penugasan ini (`staff.assigned_by`), jadi CS di layar antrian sama dengan Monitoring CS | [Tablet pelanggan](#tablet-pelanggan) · [12](#12-referensi-api) · [panduan antrian](docs/ANTRIAN-API.md#52-get-counters) |
 | Split pembayaran ke dua rekening | CS membagi dana Jual ke dua rekening di tahap Surat persetujuan; rekening 2 boleh atas nama orang lain (suami/istri, anak, …) dengan KTP kedua dan pernyataan hubungan dari penjual; tablet meminta dan mengecek kedua rekening; Finance wajib mengunggah bukti untuk tiap transfer | [5.6](#56-persetujuan-validasi-bast) · [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | Finance v2 & tampilan HP | Tab Proses / Selesai / Semua, saringan grup · cabang · petugas · periode di panel *Filter*, tombol *Revisi* / *Konfirmasi*; di HP daftar saja, detail layar penuh dengan tombol tetap di bawah, *Pesan* di menu bawah | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
@@ -1508,6 +1508,8 @@ File `apps/server/.env` (tidak ikut git). Contoh di `apps/server/.env.example`.
 | `DB_POOL_MIN` | `1` | Koneksi yang tetap dibuka per proses (database jauh: membuka koneksi baru butuh beberapa round trip) |
 | `CLUSTER_WORKERS` | `1` | Jumlah proses server dalam satu pod/container (berbagi port; satu pemimpin menjalankan loop latar) |
 | `REDIS_URL` | – | Redis pub/sub untuk beberapa proses/pod (state counter, broadcast, frame kamera per counter, snapshot gambar). Kosong = satu proses, semua lokal |
+| `FRAME_SNAPSHOT` | `permintaan` | `permintaan`: gambar kamera ditulis ke Redis hanya saat proses lain memintanya (foto bukti, AI). `berkala`: setiap gambar, paling sering sekali per detik per kamera (cara lama) |
+| `FRAME_SNAPSHOT_PERALIHAN_DETIK` | `600` | Setelah proses mulai, snapshot berkala tetap ditulis selama ini agar server versi lama saat rolling deploy tetap mendapat foto bukti; `0` = langsung hanya saat diminta |
 | `FRAME_MAX_FPS` | `5` | Gambar kamera per detik per kamera yang diambil server untuk pratinjau; kelebihannya dibuang. Lihat [16.1](#161-frame-kamera-di-antara-proses-server-redis) |
 | `METRICS_TOKEN` | – | Token Bearer untuk `GET /metrics` (Prometheus, lalu lintas frame per counter). Kosong = `/metrics` mati |
 | `EDGE_OTA` | `off` | Update jarak jauh edge Linux: `off`, `pilot` (hanya `EDGE_OTA_PILOT`), `on` (semua) |
@@ -1987,11 +1989,24 @@ bisa di proses lain. Sejak 27 Des 2026:
   saat ada layar baru).
 - **Binary.** Edge Linux 1.7.7+ mengirim gambar sebagai pesan binary (bukan base64 di JSON) setelah server
   memberi tanda `frameBiner` di `edge_assign`; antar-proses dan ke layar juga binary.
-- **Foto bukti & AI dari proses mana pun.** Proses yang memegang edge menyimpan gambar terbaru tiap kamera
-  di Redis (`mcs:snap:<counterId>:<kamera>`, paling sering sekali per detik, berlaku 20 detik). Foto
-  baki/timbangan/timbangan air, foto KTP dari kamera, area layar timbangan, dan pembacaan AI memakai gambar
-  proses itu sendiri bila ada, kalau tidak dari snapshot. Foto timbangan air saat hasil alat masuk disimpan
-  di `mcs:airfoto:<counterId>` (6 jam).
+- **Foto bukti & AI dari proses mana pun: snapshot hanya saat diminta.** Proses yang memegang edge menyimpan
+  gambar terbaru tiap kamera di memori saja. Proses lain yang butuh gambar (foto baki/timbangan/timbangan air,
+  foto KTP dari kamera, area layar timbangan, pembacaan AI) memakai gambarnya sendiri bila ada; kalau tidak, ia
+  mengirim `snap_req` di channel `mcs:room`, lalu pemegang edge menulis **satu** gambar terbaru kamera itu ke Redis
+  (`mcs:snap:<counterId>:<kamera>`, berlaku 20 detik) dan menjawab `snap_ok`. Tunggu paling lama 1,5 detik;
+  snapshot yang umurnya ≤ 1,5 detik dipakai langsung tanpa meminta lagi, dan beberapa permintaan untuk kamera yang
+  sama sekaligus memakai satu permintaan. Tidak ada gambar ≤ batas umur (edge mati/kamera tidak mengirim):
+  pesan error yang sama seperti sebelumnya, dan CS mengunggah foto. Gambar yang diminta lalu disimpan ke storage dan
+  dicatat di database persis seperti sebelumnya. Foto timbangan air saat hasil alat masuk tetap disimpan di
+  `mcs:airfoto:<counterId>` (6 jam), sekali per pengukuran.
+  - Sebelum 29 Des 2026 setiap gambar setiap kamera ditulis ke Redis sekitar sekali per detik walaupun tidak ada yang
+    memakainya: ±75% atau lebih trafik masuk Redis per counter aktif di mode H.264.
+  - `FRAME_SNAPSHOT=berkala` mengembalikan cara lama. Setelah proses mulai, snapshot berkala tetap ditulis selama
+    `FRAME_SNAPSHOT_PERALIHAN_DETIK` (bawaan 600), agar server versi lama yang masih berjalan saat rolling deploy (hanya
+    membaca kunci, tidak meminta) tetap mendapat foto bukti. Server baru juga membaca snapshot berkala server lama.
+  - Metrik: `mcs_frame_snapshot_requests_total` (diminta proses ini), `mcs_frame_snapshot_answered_total` (ditulis
+    proses ini sebagai pemegang edge), `mcs_frame_snapshot_timeouts_total` (tidak dijawab dalam 1,5 detik),
+    `mcs_frame_snapshot_bytes_total` (byte yang ditulis).
 - Saat rolling deploy, server lama dan baru sempat berjalan bersama: gambar dari edge di server lama tetap
   tampil di layar server baru, tetapi gambar dari edge di server baru tidak sampai ke layar di server lama
   sampai semua pod baru.
@@ -2011,7 +2026,8 @@ Hasil ukur lokal (3 proses server + Redis, 3 counter × 4 kamera, edge 10 gambar
 `Authorization: Bearer <METRICS_TOKEN>`. Per proses (label `proses`) dan per counter (label `counter`):
 `mcs_frame_published_total`, `mcs_frame_published_bytes_total`, `mcs_frame_received_total`,
 `mcs_frame_received_bytes_total`, `mcs_frame_skipped_no_viewer_total`, `mcs_frame_skipped_fps_total`,
-`mcs_frame_snapshot_bytes_total`, `mcs_frame_subscribed`. Satu scrape mengenai satu worker; jumlahkan per pod.
+`mcs_frame_snapshot_bytes_total`, `mcs_frame_snapshot_requests_total`, `mcs_frame_snapshot_answered_total`,
+`mcs_frame_snapshot_timeouts_total`, `mcs_frame_subscribed`. Satu scrape mengenai satu worker; jumlahkan per pod.
 Di Redis: `PUBSUB NUMSUB mcs:frame:<counterId>` dan `PUBSUB CHANNELS 'mcs:frame:*'`.
 
 **Dua shard frame.** `FRAME_REDIS_URLS=redis://frame-0:6379,redis://frame-1:6379` memindahkan `mcs:frame:*`, `mcs:snap:*`,
