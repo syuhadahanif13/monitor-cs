@@ -22,6 +22,7 @@ import {
 } from './backplane.ts';
 import { env } from './env.ts';
 import { isLeader } from './leader.ts';
+import { denyutVideo, iceServers, idLayar, ingatCabang, kabariJpeg, kameraVideo, kemampuanEdge, layarTutup, mulaiVideo, sinyalLayar, terimaH264, terimaKemampuan, type KemampuanEdge } from './video.ts';
 
 /** Device XRF readings not yet attached to an item, for this counter (or un-stamped). */
 /**
@@ -94,19 +95,30 @@ interface Client {
   ws: WebSocket;
   kind: Kind;
   /** Cameras whose picture is still on its way to this screen → a newer one arrived meanwhile. */
-  sending: Map<CamRole, boolean>;
+  sending: Map<string, boolean>;
   /** Cameras this screen shows now (the customer tablet tells, see ClientOpts); null = every camera. */
   cams: Set<CamRole> | null;
   /** Pictures as binary messages instead of base64 inside JSON (see frameBin). */
   biner: boolean;
+  /** It can show WebP pictures (sent beside the JPEG ones, see sendWebp). */
+  webp: boolean;
   /** Staff screen of a CS account: that CS sees only its own active transaction (see untukPenonton). */
   csId: string | null;
+  /** Address of this screen for WebRTC signalling. */
+  id: string;
+  /** Cameras this screen plays as WebRTC now: no JPEG for them (staff: one a second, see wants). */
+  video: Set<CamRole>;
+  /** When a JPEG of the camera was last sent to it. */
+  jpegAt: Map<CamRole, number>;
+  /** It has asked for WebRTC (there may be a connection to close). */
+  sinyal?: boolean;
 }
 
 /** What a screen asks for when it connects (query of /ws/display) and later in a {type: "lihat"} message. */
 export interface ClientOpts {
   cams?: CamRole[] | null;
   biner?: boolean;
+  webp?: boolean;
   /** Who opened this staff screen: a CS account sees only its own active transaction. */
   staff?: { sid: string; role: string };
 }
@@ -193,6 +205,8 @@ interface Room {
   deviceCams: Set<WebSocket>;
   remoteDeviceCamsUntil: number;
   frames: Map<CamRole, Frame>;
+  /** Newest WebP pictures, ready to send: only for the screens, never for photo proof or readings. */
+  webp: Map<CamRole, { at: number; pesan: Buffer }>;
   scale: ScaleReading | null;
   weighing: boolean;
   /** When the current weighing started (0 = not weighing): a weighing left open stops holding a shared scale. */
@@ -202,6 +216,8 @@ interface Room {
   /** Last status reported by the edge app (Linux edge ≥ 1.1), for the /edge panel. */
   edgeStatus: Record<string, unknown> | null;
   edgeAt: number;
+  /** H.264 support of the counter's edge, wherever it is connected (null = JPEG only or no edge). */
+  edgeVideo: KemampuanEdge | null;
   /** Last weight from the edge (Linux edge): the scale's RS232 cable, or the edge's own reading of the
    *  scale LCD in the camera (no AI). Preferred over the server's AI camera reading. */
   deviceScale: { value: number | null; stable: boolean; note: string | null; at: number; source: 'rs232' | 'kamera' } | null;
@@ -226,7 +242,7 @@ const rooms = new Map<string, Room>();
 export function room(counterId: string): Room {
   let r = rooms.get(counterId);
   if (!r) {
-    r = { clients: new Set(), agent: null, agentConnId: null, agentDetach: null, activeOn: false, remoteAgentUntil: 0, remoteAgentConnId: null, remoteEdgeKey: null, deviceCams: new Set(), remoteDeviceCamsUntil: 0, frames: new Map(), scale: null, weighing: false, weighingAt: 0, previewUntil: 0, edgeStatus: null, edgeAt: 0, deviceScale: null, deviceAir: null, deviceAirFoto: null, airCam: null, xrfRun: null, xrfRunOrigin: null, airRun: null, airRunOrigin: null };
+    r = { clients: new Set(), agent: null, agentConnId: null, agentDetach: null, activeOn: false, remoteAgentUntil: 0, remoteAgentConnId: null, remoteEdgeKey: null, deviceCams: new Set(), remoteDeviceCamsUntil: 0, frames: new Map(), webp: new Map(), scale: null, weighing: false, weighingAt: 0, previewUntil: 0, edgeStatus: null, edgeAt: 0, edgeVideo: null, deviceScale: null, deviceAir: null, deviceAirFoto: null, airCam: null, xrfRun: null, xrfRunOrigin: null, airRun: null, airRunOrigin: null };
     rooms.set(counterId, r);
   }
   return r;
@@ -332,6 +348,7 @@ setInterval(() => {
   for (const [counterId, r] of rooms) {
     if (r.agent) publish({ t: 'agent_presence', counterId, connId: r.agentConnId, edgeKey: edgeKeyOfWs(r.agent) });
     if (r.deviceCams.size) publish({ t: 'devicecam_presence', counterId });
+    if (r.agent || r.clients.size) denyutVideo(counterId);
   }
 }, 10_000).unref?.();
 
@@ -381,6 +398,7 @@ onBackplane((ev) => {
         r.remoteEdgeKey = null;
         r.edgeStatus = null;
         lastSource.delete(counterId);
+        setEdgeVideo(counterId, null);
       }
       break;
     case 'devicecam_presence':
@@ -428,6 +446,7 @@ function applyRemoteState(counterId: string, r: Room, key: string, value: any) {
     case 'edge':
       r.edgeStatus = value.status;
       r.edgeAt = value.at;
+      setEdgeVideo(counterId, value.video ?? null);
       lastSource.set(counterId, JSON.stringify(scaleSource(counterId)));
       break;
     case 'previewUntil':
@@ -501,25 +520,47 @@ export async function joinClient(counterId: string, ws: WebSocket, kind: Kind, o
     sending: new Map(),
     cams: opts.cams ? new Set(opts.cams) : null,
     biner: !!opts.biner,
+    webp: !!opts.webp,
     csId: kind === 'staff' && opts.staff?.role === 'cs' ? opts.staff.sid : null,
+    id: idLayar(),
+    video: new Set(),
+    jpegAt: new Map(),
   };
   r.clients.add(entry);
+  layar.set(entry.id, entry);
   perbaruiLangganan(counterId);
+  kabariJpeg(counterId);
   ws.on('close', () => {
     r.clients.delete(entry);
+    layar.delete(entry.id);
     perbaruiLangganan(counterId);
+    kabariJpeg(counterId);
+    if (entry.sinyal) layarTutup(counterId, entry.id);
   });
   // The customer tablet says which cameras it shows now: only those pictures are sent (a camera just added gets
   // its newest picture right away).
   ws.on('message', (raw) => {
     const m = parse(raw);
+    if (m?.type === 'webrtc') {
+      entry.sinyal = true;
+      return sinyalLayar(counterId, entry.id, m);
+    }
+    // cameras that really play as WebRTC on this screen now; one that stopped gets JPEG again at once
+    if (m?.type === 'video_main') {
+      const lama = entry.video;
+      entry.video = new Set(parseCams(m.cams) ?? []);
+      for (const cam of lama) if (!entry.video.has(cam)) sendFrame(r, entry, cam);
+      return kabariJpeg(counterId);
+    }
     if (m?.type !== 'lihat') return;
     const cams = parseCams(m.cams);
     const before = entry.cams;
     entry.cams = cams ? new Set(cams) : null;
     for (const cam of r.frames.keys()) if (wants(entry, cam) && !(before ? before.has(cam) : true)) sendFrame(r, entry, cam);
+    kabariJpeg(counterId);
   });
   send(ws, { type: 'agent', online: camsOnline(r) });
+  send(ws, videoMsg(counterId));
   send(ws, { type: 'scale', reading: r.scale, weighing: r.weighing });
   send(ws, { type: 'scale_live', reading: deviceScaleReading(r) });
   send(ws, { type: 'scale_source', source: scaleSource(counterId) });
@@ -535,9 +576,52 @@ export async function joinClient(counterId: string, ws: WebSocket, kind: Kind, o
     startXrfWatch();
   }
   await publishTx(counterId); // transaction first, camera frames after
+  void muatCabang(counterId).catch(() => {});
   // The edge is on another process and this one just started listening: show its newest pictures at once.
   if (backplaneEnabled() && !r.agent && !r.deviceCams.size) await isiDariSnapshot(counterId);
   for (const cam of r.frames.keys()) sendFrame(r, entry, cam);
+}
+
+// ---------- H.264 / WebRTC (video.ts) ----------
+/** Screens on this process by their signalling address. */
+const layar = new Map<string, Client>();
+mulaiVideo({
+  agent: (id) => rooms.get(id)?.agent ?? null,
+  counters: (ws) => sharedRooms(ws),
+  keLayar: (id, msg) => {
+    const c = layar.get(id);
+    if (c) send(c.ws, msg);
+    return !!c;
+  },
+  butuhJpeg: (id) => {
+    const clients = rooms.get(id)?.clients;
+    const perlu = (webp: boolean) => (clients?.size ? CAMS.filter((cam) => [...clients].some((c) => c.webp === webp && wants(c, cam) && !c.video.has(cam))) : []);
+    return { jpeg: perlu(false), webp: perlu(true) };
+  },
+});
+/** Cameras a screen may open as WebRTC, and through which STUN/TURN servers. */
+function videoMsg(counterId: string) {
+  const cams = kameraVideo(counterId, room(counterId).edgeVideo);
+  return { type: 'video_jalur', cams, iceServers: cams.length ? iceServers() : [] };
+}
+const videoTerkirim = new Map<string, string>();
+function setEdgeVideo(counterId: string, v: KemampuanEdge | null) {
+  const r = room(counterId);
+  r.edgeVideo = v;
+  const key = kameraVideo(counterId, v).join();
+  if ((videoTerkirim.get(counterId) ?? '') === key) return;
+  videoTerkirim.set(counterId, key);
+  localBroadcast(counterId, JSON.stringify(videoMsg(counterId)));
+}
+/** State 'edge' as the other processes keep it. */
+const publishEdge = (counterId: string, r: Room) => publish({ t: 'state', counterId, key: 'edge', value: { status: r.edgeStatus, at: r.edgeAt, video: r.edgeVideo } });
+/** Branch code per counter, for H264_PILOT; read once per edge or screen that joins. */
+async function muatCabang(counterId: string) {
+  if (env.h264Stream !== 'pilot' && env.frameWebp !== 'pilot') return;
+  const c = await one<{ kode: string }>('SELECT b.kode FROM counters c JOIN branches b ON b.id = c.branch_id WHERE c.id = $1', [counterId]);
+  if (c) ingatCabang(counterId, c.kode);
+  setEdgeVideo(counterId, room(counterId).edgeVideo);
+  kabariJpeg(counterId);
 }
 
 /** Newest picture of each camera from Redis, when this process has none (or only older ones). */
@@ -568,7 +652,7 @@ function perbaruiLangganan(counterId: string) {
     if (r.clients.size) return;
     berhentiFrame(counterId);
     // pictures from another process are not kept once nobody here shows them
-    if (!r.agent && !r.deviceCams.size) r.frames.clear();
+    if (!r.agent && !r.deviceCams.size) r.frames.clear(), r.webp.clear();
   }, 5000);
   t.unref?.();
   lepasTimer.set(counterId, t);
@@ -576,6 +660,8 @@ function perbaruiLangganan(counterId: string) {
 
 // Frames another process published for a counter whose screen is here.
 onFrameBackplane((counterId, h, jpeg) => {
+  // its own camera name: a server from before WebP skips it
+  if (h.cam.startsWith('webp:')) return terimaWebp(counterId, h.cam.slice(5) as CamRole, h.at, jpeg);
   if (!CAMS.includes(h.cam as CamRole)) return;
   const cam = h.cam as CamRole;
   const r = room(counterId);
@@ -766,9 +852,13 @@ export function joinAgent(counterId: string, ws: WebSocket, shared = false): boo
 
   r.edgeStatus = null;
   publish({ t: 'state', counterId, key: 'edge', value: { status: null, at: 0 } });
+  setEdgeVideo(counterId, kemampuanEdge(ws)); // a shared edge that moved here has told it before
+  void muatCabang(counterId).catch(() => {});
+  kabariJpeg(counterId);
   const onMessage = (raw: unknown, isBinary?: boolean) => {
     // a picture as a binary message (Linux edge 1.7.7+): no JSON, no base64
     if (isBinary) {
+      if (terimaH264Sekali(ws, counterId, raw) || terimaWebpSekali(ws, counterId, raw)) return;
       if (sharedAgents.has(ws)) {
         const ids = sharedRooms(ws);
         if (ids[0] === counterId) onFrameMessage(ids, raw, true);
@@ -779,10 +869,17 @@ export function joinAgent(counterId: string, ws: WebSocket, shared = false): boo
     if (msg?.type === 'edge_status' && msg.status && typeof msg.status === 'object' && String(raw).length < 50_000) {
       r.edgeStatus = msg.status;
       r.edgeAt = Date.now();
-      publish({ t: 'state', counterId, key: 'edge', value: { status: r.edgeStatus, at: r.edgeAt } });
+      publishEdge(counterId, r);
       publishScaleSource(counterId);
       for (const fn of edgeStatusHooks) fn(counterId, msg.status);
       return;
+    }
+    if (msg?.type === 'edge_capabilities') {
+      // once per socket: a shared edge has a handler per counter it serves
+      if (sharedRooms(ws)[0] === counterId) terimaKemampuan(ws, msg);
+      setEdgeVideo(counterId, kemampuanEdge(ws));
+      kabariJpeg(counterId);
+      return publishEdge(counterId, r);
     }
     for (const fn of edgeMessageHooks) if (fn(counterId, msg)) return;
     if (msg?.type === 'air_device' && msg.reading && typeof msg.reading === 'object') {
@@ -853,6 +950,7 @@ export function joinAgent(counterId: string, ws: WebSocket, shared = false): boo
       r.agentDetach = null;
       r.activeOn = false;
       r.edgeStatus = null;
+      setEdgeVideo(counterId, null);
       publish({ t: 'agent_leave', counterId, connId });
       publishScaleSource(counterId);
       broadcast(counterId, { type: 'agent', online: camsOnline(r) });
@@ -869,6 +967,35 @@ export function joinAgent(counterId: string, ws: WebSocket, shared = false): boo
   };
   return true;
 }
+
+/** A picture as H.264: taken by the first counter of the socket, consumed (never read as JPEG) by all. */
+function terimaH264Sekali(ws: WebSocket, counterId: string, raw: unknown): boolean {
+  const b = raw as Buffer;
+  if (!Buffer.isBuffer(b) || b[0] < 6 || b.toString('latin1', 1, 6) !== 'h264:') return false;
+  if (sharedRooms(ws)[0] === counterId) terimaH264(ws, b);
+  return true;
+}
+
+/** A picture as WebP: ["webp:" + camera][WebP]. Taken by the first counter of the socket for all of them. */
+function terimaWebpSekali(ws: WebSocket, counterId: string, raw: unknown): boolean {
+  const b = raw as Buffer;
+  if (!Buffer.isBuffer(b) || b[0] < 6 || b.toString('latin1', 1, 6) !== 'webp:') return false;
+  const ids = sharedRooms(ws);
+  const cam = b.toString('latin1', 6, 1 + b[0]) as CamRole;
+  const gambar = b.subarray(1 + b[0]);
+  if (ids[0] !== counterId || !CAMS.includes(cam) || !webpBytes(gambar)) return true;
+  if (!bolehAmbil(`${counterId}:webp:${cam}`, counterId)) return true;
+  const st = frameStat(counterId);
+  st.webp++;
+  st.webpBytes += gambar.length;
+  const at = Date.now();
+  for (const id of ids) {
+    terimaWebp(id, cam, at, gambar);
+    if (backplaneEnabled()) publishFrame(id, `webp:${cam}`, at, () => gambar);
+  }
+  return true;
+}
+const webpBytes = (b: Buffer) => b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP';
 
 /** A shared edge leaves one counter (it keeps serving the others); nothing when it does not serve that counter. */
 export const servesCounter = (counterId: string, ws: WebSocket) => room(counterId).agent === ws;
@@ -968,14 +1095,8 @@ function onFrameMessage(counterIds: string[], raw: unknown, isBinary = false) {
   if (!got) return;
   const { cam } = got;
   // Preview at the counter: at most FRAME_MAX_FPS pictures a second per camera, whatever the edge is set to.
-  const key = `${counterIds[0]}:${cam}`;
-  const now = Date.now();
-  if (now - (lastTaken.get(key) ?? 0) < 1000 / env.frameMaxFps - 15) {
-    frameStat(counterIds[0]).skippedFps++;
-    return;
-  }
-  lastTaken.set(key, now);
-  const f = got.make(now);
+  if (!bolehAmbil(`${counterIds[0]}:${cam}`, counterIds[0])) return;
+  const f = got.make(Date.now());
   let text: string | undefined;
   for (const id of counterIds) {
     const r = room(id);
@@ -992,6 +1113,39 @@ function onFrameMessage(counterIds: string[], raw: unknown, isBinary = false) {
   }
 }
 const lastTaken = new Map<string, number>();
+function bolehAmbil(key: string, counterId: string): boolean {
+  const now = Date.now();
+  if (now - (lastTaken.get(key) ?? 0) < 1000 / env.frameMaxFps - 15) {
+    frameStat(counterId).skippedFps++;
+    return false;
+  }
+  lastTaken.set(key, now);
+  return true;
+}
+
+/** A WebP picture for the screens of this counter on this process. */
+function terimaWebp(counterId: string, cam: CamRole, at: number, gambar: Buffer) {
+  if (!CAMS.includes(cam)) return;
+  const r = room(counterId);
+  if ((r.webp.get(cam)?.at ?? 0) > at) return;
+  const tag = Buffer.from(`webp:${cam}`, 'ascii');
+  r.webp.set(cam, { at, pesan: Buffer.concat([Buffer.from([tag.length]), tag, gambar]) });
+  for (const c of r.clients) sendWebp(r, c, cam);
+}
+/** As sendFrame: one picture on its way per camera, then the newest. */
+function sendWebp(r: Room, c: Client, cam: CamRole) {
+  if (!c.webp || c.ws.readyState !== c.ws.OPEN || !wants(c, cam) || c.video.has(cam)) return;
+  const key = `webp:${cam}`;
+  if (c.sending.has(key)) return void c.sending.set(key, true);
+  const g = r.webp.get(cam);
+  if (!g) return;
+  c.sending.set(key, false);
+  c.ws.send(g.pesan, { binary: true }, () => {
+    const newer = c.sending.get(key);
+    c.sending.delete(key);
+    if (newer) sendWebp(r, c, cam);
+  });
+}
 
 /** {type:"frame", cam, data: base64} — Android edge, browser camera, Linux edge before 1.7.7. */
 function jsonFrame(raw: unknown): { cam: CamRole; make: (at: number) => Frame } | null {
@@ -1020,12 +1174,19 @@ const wants = (c: Client, cam: CamRole) => !c.cams || c.cams.has(cam);
 
 function sendFrame(r: Room, c: Client, cam: CamRole, text?: string) {
   if (c.ws.readyState !== c.ws.OPEN || !wants(c, cam)) return;
+  if (c.video.has(cam)) {
+    // WebRTC plays: a tablet needs no picture beside it, the console one a second (photo to save, display area editor)
+    if (c.kind === 'display' || Date.now() - (c.jpegAt.get(cam) ?? 0) < 900) return;
+  }
+  // a tablet that gets WebP pictures needs a JPEG only now and then (its page shows a camera after the first one)
+  if (c.webp && c.kind === 'display' && Date.now() - (r.webp.get(cam)?.at ?? 0) < 3000 && Date.now() - (c.jpegAt.get(cam) ?? 0) < 10_000) return;
   if (c.sending.has(cam)) {
     c.sending.set(cam, true);
     return;
   }
   const f = r.frames.get(cam);
   if (!f) return;
+  c.jpegAt.set(cam, Date.now());
   c.sending.set(cam, false);
   c.ws.send(c.biner ? f.bin(cam) : (text ?? frameText(cam, f)), () => {
     const newer = c.sending.get(cam);

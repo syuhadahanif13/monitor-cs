@@ -17,11 +17,11 @@ export async function websocketRoutes(app: FastifyInstance) {
   });
 
   app.get('/ws/display', { websocket: true }, async (ws, req) => {
-    const { token, lihat, biner } = req.query as { token: string; lihat?: string; biner?: string };
+    const { token, lihat, biner, webp } = req.query as { token: string; lihat?: string; biner?: string; webp?: string };
     const c = await counterForDisplay(String(token ?? ''));
     if (!c) return ws.close(4001, 'unauthorized');
-    // lihat: the cameras the tablet shows (none = no pictures until it says so); biner=1: pictures as binary
-    await joinClient(c.id, ws, 'display', { cams: parseCams(lihat), biner: biner === '1' });
+    // lihat: the cameras the tablet shows (none = no pictures until it says so); biner=1: pictures as binary; webp=1: it can show WebP
+    await joinClient(c.id, ws, 'display', { cams: parseCams(lihat), biner: biner === '1', webp: webp === '1' });
   });
 
   // Browser device camera (laptop/tablet webcam) as frame source; staff login required.

@@ -2,6 +2,7 @@
 # Raja Emas Edge (paket .deb)
 #   rajaemas-edge status | logs | gui [--kiosk]
 #   sudo rajaemas-edge setup '<link>' | restart | stop | start
+#   sudo rajaemas-edge cek-h264 [/dev/video0]   encoder H.264 papan ini, bitrate dan CPU
 #   sudo rajaemas-edge autostart on|off     buka aplikasi (jendela biasa) saat login (bawaan: on)
 set -e
 NODE=/opt/rajaemas-edge/bin/node
@@ -22,6 +23,8 @@ case "${1:-status}" in
       off) sed -i 's/^Hidden=false/Hidden=true/' "$AUTO" && echo "Aplikasi tidak lagi terbuka saat login (tetap ada di menu)." ;;
       *)   grep -q '^Hidden=true' "$AUTO" && echo off || echo on ;;
     esac ;;
+  cek-h264) # encoder H.264 papan ini: rajaemas-edge cek-h264 [/dev/video0] [lebar] [fps] [kbps]
+    shift; exec "$NODE" /opt/rajaemas-edge/src/cekh264.js "$@" ;;
   version) dpkg-query -W -f='${Version}\n' raja-emas-edge 2>/dev/null || echo "?" ;;
-  *) echo "rajaemas-edge setup '<link>' | status | logs | gui [--kiosk] | restart | stop | start | autostart on|off | version"; exit 1 ;;
+  *) echo "rajaemas-edge setup '<link>' | status | logs | gui [--kiosk] | restart | stop | start | autostart on|off | cek-h264 [/dev/video0] | version"; exit 1 ;;
 esac

@@ -46,20 +46,60 @@ export function idvMockAllowed(appEnv: string | undefined, flag: string | undefi
   return parseAppEnv(appEnv) !== 'production' && ['1', 'true'].includes((flag || '').trim().toLowerCase());
 }
 
+const daftar = (v: string | undefined) => (v || '').split(',').map((s) => s.trim()).filter(Boolean);
+const angka = (v: string | undefined, bawaan: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(Number(v)) || bawaan));
+function rentang(v: string | undefined): [number, number] | null {
+  const m = /^(\d+)-(\d+)$/.exec((v || '').trim());
+  return m && +m[1] >= 1024 && +m[2] <= 65535 && +m[1] < +m[2] ? [+m[1], +m[2]] : null;
+}
+
 export const env = {
   port: Number(process.env.PORT ?? 8787),
   // Multi-process resilience (Fase 2): Redis pub/sub backplane between processes, and how many
   // cluster workers this pod forks. Both default to the old single-process behaviour.
   redisUrl: (process.env.REDIS_URL || '').trim(),
+  /**
+   * Redis servers for the camera frames and snapshots only, comma-separated (production: 2 shards). Empty = frames go
+   * through REDIS_URL as before. Every process must have the same list in the same order: it decides a counter's shard.
+   */
+  frameRedisUrls: (process.env.REDIS_URL || '').trim() ? (process.env.FRAME_REDIS_URLS || '').split(',').map((s) => s.trim()).filter(Boolean) : [],
   /** Camera pictures a second the server takes per camera (preview at the counter); more is dropped. */
   frameMaxFps: Math.min(20, Math.max(0.5, Number(process.env.FRAME_MAX_FPS || 5) || 5)),
+  /**
+   * H.264 video from the edge to the browsers (WebRTC, video.ts): off (default: JPEG as before) | pilot (counter ids or
+   * branch codes in H264_PILOT) | on. Only edges that report H.264; the rest stay JPEG.
+   */
+  h264Stream: (['pilot', 'on'].includes((process.env.H264_STREAM || '').trim()) ? (process.env.H264_STREAM || '').trim() : 'off') as 'off' | 'pilot' | 'on',
+  h264Pilot: daftar(process.env.H264_PILOT).map((s) => s.toLowerCase()),
+  /** What the edge encodes; sent with every h264_start. */
+  h264Width: angka(process.env.H264_WIDTH, 960, 320, 1920),
+  h264Fps: angka(process.env.H264_FPS, 15, 1, 30),
+  h264Bitrate: angka(process.env.H264_KBPS, 800, 100, 8000) * 1000,
+  h264Gop: angka(process.env.H264_GOP, 25, 1, 300),
+  /**
+   * Live pictures as WebP instead of JPEG, encoded on edges without H.264: off (default) | pilot (counter ids or branch
+   * codes in FRAME_WEBP_PILOT) | on. Photo proof and readings stay JPEG (one a second). See video.ts.
+   */
+  frameWebp: (['pilot', 'on'].includes((process.env.FRAME_WEBP || '').trim()) ? (process.env.FRAME_WEBP || '').trim() : 'off') as 'off' | 'pilot' | 'on',
+  frameWebpPilot: daftar(process.env.FRAME_WEBP_PILOT).map((s) => s.toLowerCase()),
+  frameWebpQuality: angka(process.env.FRAME_WEBP_QUALITY, 60, 20, 95),
+  /** UDP ports for WebRTC, "40000-40399"; must be open to the browsers. Empty = any free port. */
+  webrtcPorts: rentang(process.env.WEBRTC_UDP_PORTS),
+  /** Address(es) the browsers reach this pod at, when it is not the pod's own address (NAT, host port). */
+  webrtcPublicIps: daftar(process.env.WEBRTC_PUBLIC_IP),
+  webrtcStun: daftar(process.env.WEBRTC_STUN_URLS),
+  webrtcTurn: daftar(process.env.WEBRTC_TURN_URLS),
+  webrtcTurnSecret: (process.env.WEBRTC_TURN_SECRET || '').trim(),
+  webrtcTurnUser: (process.env.WEBRTC_TURN_USER || '').trim(),
+  webrtcTurnPassword: (process.env.WEBRTC_TURN_PASSWORD || '').trim(),
+  webrtcMaxPenonton: angka(process.env.WEBRTC_MAX_VIEWERS, 10, 1, 100),
   /** Bearer token for GET /metrics (Prometheus); empty = /metrics off. */
   metricsToken: (process.env.METRICS_TOKEN || '').trim(),
   /**
    * Remote update (OTA) of the Linux edge: off (default) | pilot (only the counters / branch codes in EDGE_OTA_PILOT)
-   * | on (every edge). Runs only when the counter is idle; see edgeota.ts.
+   * | on (every edge) | perintah (only when asked through /api/ops/edge-update, e.g. by the n8n workflow). Runs only when the counter is idle; see edgeota.ts.
    */
-  edgeOta: (['off', 'pilot', 'on'].includes((process.env.EDGE_OTA || '').trim()) ? (process.env.EDGE_OTA || '').trim() : 'off') as 'off' | 'pilot' | 'on',
+  edgeOta: (['off', 'pilot', 'on', 'perintah'].includes((process.env.EDGE_OTA || '').trim()) ? (process.env.EDGE_OTA || '').trim() : 'off') as 'off' | 'pilot' | 'on' | 'perintah',
   edgeOtaPilot: (process.env.EDGE_OTA_PILOT || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
   /** Target version (e.g. 1.7.8); empty = the newest edge-v* release on GitHub. */
   edgeOtaVersion: (process.env.EDGE_OTA_VERSION || '').trim().replace(/^v/, ''),

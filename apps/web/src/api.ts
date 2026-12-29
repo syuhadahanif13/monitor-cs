@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ScaleReading, ScaleSource, Transaction } from '@rajaemas/shared';
+import { JalurVideo } from './video';
 
 export const getToken = () => localStorage.getItem('re_token');
 export const setToken = (t: string | null) => {
@@ -86,9 +87,30 @@ export interface UnassignedXrf {
  * console or tablet for each one would be far too heavy. <LiveImg> draws straight from here.
  */
 export class FrameFeed {
+  /** Newest picture to show (JPEG or WebP). */
   latest: Record<string, string> = {};
+  /** Newest JPEG: the one to save as photo proof. */
+  foto: Record<string, string> = {};
+  private webpAt: Record<string, number> = {};
   private subs = new Map<string, Set<(src: string) => void>>();
-  push(cam: string, src: string) {
+  /** The same cameras as WebRTC video, when the counter's edge can encode H.264 (see video.ts). */
+  readonly video = new JalurVideo(this);
+  /** Staff screens show which path a camera uses now (WebRTC or JPEG). */
+  tandai = false;
+  /** WebP pictures are playing: the JPEG that comes beside them once a second is not drawn. */
+  webp = (cam: string) => Date.now() - (this.webpAt[cam] ?? 0) < 2000;
+  kosongkan() {
+    this.latest = {};
+    this.foto = {};
+    this.webpAt = {};
+  }
+  push(cam: string, src: string, webp = false) {
+    this.video.jpeg(cam);
+    if (webp) this.webpAt[cam] = Date.now();
+    else {
+      this.foto[cam] = src;
+      if (this.webp(cam)) return;
+    }
     this.latest[cam] = src;
     this.subs.get(cam)?.forEach((fn) => fn(src));
   }
@@ -98,6 +120,14 @@ export class FrameFeed {
     return () => void set.delete(fn);
   }
 }
+
+/** Can this browser show WebP? (Every current one; asked once, with a 1×1 picture.) */
+const bisaWebp = new Promise<boolean>((resolve) => {
+  const img = new Image();
+  img.onload = () => resolve(img.width === 1);
+  img.onerror = () => resolve(false);
+  img.src = 'data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA';
+});
 
 /** A queue ticket called to this counter (queue machine API, or typed by CS). */
 export interface AntrianCall {
@@ -188,6 +218,7 @@ export function useCounterLive(path: string | null, opts: { kamera?: boolean } =
     airRun: null,
   });
   const kamera = !!opts.kamera;
+  feed.tandai = !kamera;
 
   useEffect(() => {
     if (!path) return;
@@ -214,14 +245,32 @@ export function useCounterLive(path: string | null, opts: { kamera?: boolean } =
       lepas(lamaState, cam);
       setS((p) => ({ ...p, frames: { ...p.frames, [cam]: src } }));
     };
-    const open = () => {
-      const q = kamera ? `${path!.includes('?') ? '&' : '?'}biner=1&lihat=${dilihat.current.join(',')}` : '';
+    // shown only by LiveImg: photo proof and React state keep the JPEG
+    const urlWebp: Record<string, string> = {};
+    const gambarWebp = (cam: string, src: string) => {
+      const lama = urlWebp[cam];
+      urlWebp[cam] = src;
+      if (lama) setTimeout(() => URL.revokeObjectURL(lama), 3000);
+      feed.push(cam, src, true);
+    };
+    const open = async () => {
+      const webp = await bisaWebp;
+      if (stop) return;
+      const q = `${path!.includes('?') ? '&' : '?'}webp=${webp ? 1 : 0}${kamera ? `&biner=1&lihat=${dilihat.current.join(',')}` : ''}`;
       const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}${q}`);
       ws.binaryType = 'arraybuffer';
       ref.current = ws;
       let sapa = kamera; // the first message means the server has joined us: tell it the cameras again (may have changed meanwhile)
-      ws.onopen = () => setS((p) => ({ ...p, connected: true }));
+      ws.onopen = () => {
+        feed.video.pasang((msg) => {
+          if (ws.readyState !== WebSocket.OPEN) return false;
+          ws.send(JSON.stringify(msg));
+          return true;
+        });
+        setS((p) => ({ ...p, connected: true }));
+      };
       ws.onclose = () => {
+        if (ref.current === ws) feed.video.pasang(null);
         setS((p) => ({ ...p, connected: false }));
         if (!stop) timer = window.setTimeout(open, 2000);
       };
@@ -231,13 +280,16 @@ export function useCounterLive(path: string | null, opts: { kamera?: boolean } =
           ws.send(JSON.stringify({ type: 'lihat', cams: dilihat.current }));
         }
         if (e.data instanceof ArrayBuffer) {
-          // [length of the camera name][camera name][JPEG]
+          // [length of the camera name][camera name][JPEG], or "webp:" + camera name and a WebP picture
           const b = new Uint8Array(e.data);
           const cam = String.fromCharCode(...b.subarray(1, 1 + b[0]));
+          if (cam.startsWith('webp:')) return gambarWebp(cam.slice(5), URL.createObjectURL(new Blob([b.subarray(1 + b[0])], { type: 'image/webp' })));
           gambar(cam, URL.createObjectURL(new Blob([b.subarray(1 + b[0])], { type: 'image/jpeg' })));
           return;
         }
         const m = JSON.parse(e.data);
+        if (m.type === 'video_jalur') return feed.video.aturJalur(m.cams ?? [], m.iceServers ?? []);
+        if (m.type === 'webrtc') return feed.video.pesan(m);
         if (m.type === 'scale_live') {
           clearTimeout(liveTimer);
           if (m.reading) liveTimer = window.setTimeout(() => setS((p) => ({ ...p, scaleLive: null })), 3500);
@@ -248,7 +300,7 @@ export function useCounterLive(path: string | null, opts: { kamera?: boolean } =
         }
         if (m.type === 'agent' && !m.online) {
           shownAt = {};
-          feed.latest = {};
+          feed.kosongkan();
         }
         setS((p) => {
           switch (m.type) {
@@ -287,6 +339,7 @@ export function useCounterLive(path: string | null, opts: { kamera?: boolean } =
       stop = true;
       clearTimeout(timer);
       clearTimeout(liveTimer);
+      feed.video.pasang(null);
       ref.current?.close();
       for (const url of new Set([...Object.values(urlTerbaru), ...Object.values(urlState)])) if (url.startsWith('blob:')) URL.revokeObjectURL(url);
     };

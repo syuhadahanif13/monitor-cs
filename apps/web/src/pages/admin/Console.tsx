@@ -2256,7 +2256,7 @@ function GoldPhoto({
       </div>
       <div className="row" style={{ marginTop: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         {source === 'baki' && (
-          <button className="btn sm" disabled={!live.frames.baki || menyimpan} onClick={() => save(undefined, false, live.feed.latest.baki ?? live.frames.baki)}>
+          <button className="btn sm" disabled={!live.frames.baki || menyimpan} onClick={() => save(undefined, false, live.feed.foto.baki ?? live.frames.baki)}>
             📷 {hasil ? 'Foto ulang' : 'Ambil foto'}
           </button>
         )}
