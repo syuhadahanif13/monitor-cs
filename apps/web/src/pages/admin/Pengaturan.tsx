@@ -88,7 +88,7 @@ const edgeSetupLink = (server: string, token: string, cams: EdgeCams, xrfDevice:
   const q = new URLSearchParams({ server, token });
   // Only cameras the admin filled in; the tablet keeps its own setting for the rest.
   for (const { key } of EDGE_CAMS) if (cams[key].trim()) q.set(key, cams[key].trim());
-  // TrueX XRF analyzer: "usb", "wifi:IP:5555" or "off"; empty = keep the edge's own setting.
+  // XRF analyzer: TrueX "usb" or "wifi:IP:5555", "niton" (Niton XL2, edge Linux 1.8.4+) or "off"; empty = keep the edge's own setting.
   if (xrfDevice.trim()) q.set('xrfdevice', xrfDevice.trim());
   return `rajaemas-edge://setup?${q.toString()}`;
 };
@@ -1456,8 +1456,9 @@ export default function Pengaturan() {
                             />
                           ))}
                           <select className="in" style={{ padding: '6px 8px', fontSize: 12 }} value={edgeXrf.startsWith('wifi') ? 'wifi' : edgeXrf} onChange={(e) => setEdgeXrf(e.target.value === 'wifi' ? 'wifi:' : e.target.value)}>
-                            <option value="usb">Alat XRF: kabel USB</option>
-                            <option value="wifi">Alat XRF: Wi-Fi ADB</option>
+                            <option value="usb">Alat XRF TrueX: kabel USB</option>
+                            <option value="wifi">Alat XRF TrueX: Wi-Fi ADB</option>
+                            <option value="niton">Alat XRF Niton XL2: kabel USB (edge Linux)</option>
                             <option value="off">Alat XRF: tidak dipakai</option>
                             <option value="">Alat XRF: biarkan pengaturan edge</option>
                           </select>

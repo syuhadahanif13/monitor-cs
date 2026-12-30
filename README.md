@@ -643,6 +643,25 @@ tidak ada skrip di laptop/server yang menyentuh alat. Upload PDF PEDX tetap ada 
    dengan `screencap` di awal sesi dan tiap 5 detik selama aliran sepi. Sesi tersambung ulang sendiri dan tidak
    meninggalkan proses atau forward di alat.
 
+#### Niton XL2 (edge Linux 1.8.4+)
+
+Pilih **Alat XRF → Niton XL2 · kabel USB** di aplikasi edge atau panel `/edge`. Alat harus menyala dan sudah login.
+Kode: `apps/agent/src/niton.js` (protokol, pembaca) dan `nitonport.js` (mengenali port dari ID USB).
+
+- **Hanya mendengarkan.** Edge memberi tahu alat bahwa PC tersambung (`0xA8`, diulang sebagai keep-alive); alat mengirim
+  sendiri tiap hasil saat uji selesai (`0x94`), seperti "Live Download" di NDTr. Edge **tidak** meminta daftar atau
+  mengunduh hasil: buku petunjuk XL2 melarang mengukur selama pengunduhan karena data di alat bisa rusak. Akibatnya,
+  hasil yang diuji saat kabel lepas tidak ikut terkirim.
+- **Keamanan.** Perintah lain di protokol ini bisa menyalakan X-ray (`0xB4`) atau menulis memori alat. `pesan()` menolak
+  semua perintah selain `0xA8`; jangan menambah perintah tanpa memastikan artinya.
+- **Port timbangan.** Niton juga perangkat serial, jadi port-nya dikeluarkan dari daftar port timbangan (juga dari port
+  otomatis), dan aturan udev melarang ModemManager menyentuhnya.
+- **Format yang tidak dikenal ditolak** (jenis selain logam dalam %, jumlah unsur > 101%, nilai cacat), bukan ditebak.
+- `measured_at` = jam edge saat hasil diterima; jam alat disimpan di `device_time`. Hasil yang belum terkirim disimpan di
+  `state.json` sampai server menerimanya. Bila nomor pembacaan mulai lagi dari awal (data alat dihapus), nomor seri
+  diberi akhiran `(2)`, `(3)`, … supaya tidak dianggap pembacaan lama.
+- Foto titik uji belum ada untuk Niton.
+
 ### 5.6 Persetujuan, validasi, BAST
 
 1. **Persetujuan**: tablet menampilkan estimasi per item dan total; pelanggan menekan

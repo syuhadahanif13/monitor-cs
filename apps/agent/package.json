@@ -1,9 +1,9 @@
 {
   "name": "@rajaemas/agent",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "private": true,
   "type": "module",
-  "description": "Raja Emas edge for Linux (Orange Pi / mini PC / laptop): counter cameras + TrueX XRF analyzer to the server",
+  "description": "Raja Emas edge for Linux (Orange Pi / mini PC / laptop): counter cameras + TrueX / Niton XRF analyzer to the server",
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",

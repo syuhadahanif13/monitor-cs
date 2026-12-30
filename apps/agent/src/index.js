@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { Camera, ffmpegPath } from './camera.js';
+import { NitonPuller } from './niton.js';
 import { XrfPuller, DEFAULT_XRF_PATH, alasanFetch } from './xrf.js';
 import { SCREEN_URL, XrfScreen } from './xrfscreen.js';
 import { BAUDS, DEFAULT_SCALE, ScaleReader, listSerialPorts } from './scale.js';
@@ -26,7 +27,7 @@ import { cariEncoder, periksaPerangkat, pesanVideo } from './h264.js';
 import { PenjagaCpu, cekWebp, pesanWebp } from './webp.js';
 import { INTERVAL_SUMBER_DAYA, bacaSumberDaya } from './sumberdaya.js';
 
-const VERSION = '1.8.3';
+const VERSION = '1.8.4';
 // cameras: tray, scale, XRF device, water scale (density meter)
 const ROLES = ['baki', 'timbangan', 'xrf', 'air'];
 const argi = process.argv.indexOf('--config');
@@ -81,7 +82,7 @@ function configFromLink(link, old) {
     fps: clampFps(q('fps') ?? old.fps),
     width: clampWidth(Number(q('width')) || old.width || 960),
     xrf: xd
-      ? { mode: xd.startsWith('wifi') ? 'wifi' : xd === 'usb' ? 'usb' : 'off', host: xd.startsWith('wifi:') ? xd.slice(5) : '', path: q('xrfpath') || DEFAULT_XRF_PATH }
+      ? { mode: xd.startsWith('wifi') ? 'wifi' : ['usb', 'niton'].includes(xd) ? xd : 'off', host: xd.startsWith('wifi:') ? xd.slice(5) : '', path: q('xrfpath') || DEFAULT_XRF_PATH }
       : (old.xrf ?? { mode: 'off', host: '', path: DEFAULT_XRF_PATH }),
     scale: old.scale ?? DEFAULT_SCALE,
     airScale: old.airScale ?? DEFAULT_AIR_SCALE,
@@ -132,7 +133,7 @@ function configFromForm(b, old) {
     if (v && !CAM_RE.test(v)) throw new Error(`Sumber kamera ${r} tidak dikenal: pakai rtsp://…, v4l2:/dev/videoN, atau ${SCREEN_URL} (layar alat XRF)`);
     cameras[r] = v;
   }
-  const mode = ['usb', 'wifi', 'off'].includes(b.xrf?.mode) ? b.xrf.mode : 'off';
+  const mode = ['usb', 'wifi', 'niton', 'off'].includes(b.xrf?.mode) ? b.xrf.mode : 'off';
   const host = String(b.xrf?.host ?? '').trim();
   if (mode === 'wifi' && !host) throw new Error('Isi alamat IP alat XRF untuk mode Wi-Fi, mis. 192.168.1.50:5555');
   const scale = b.scale ? cleanScale(b.scale, old.scale) : (old.scale ?? DEFAULT_SCALE);
@@ -542,7 +543,9 @@ function disconnect() {
   sock?.terminate();
 }
 
-let xrf = new XrfPuller(cfg, { log, statePath });
+// TrueX (Android, over ADB) or Niton XL2 (USB serial)
+const newXrf = () => new (cfg.xrf?.mode === 'niton' ? NitonPuller : XrfPuller)(cfg, { log, statePath });
+let xrf = newXrf();
 
 // Scale weights go to the server, which prefers them over its AI camera reading.
 let lastScaleSent = { key: '', at: 0 };
@@ -689,7 +692,7 @@ function applyConfig() {
   // XRF: a pull already under way finishes first, so a reading is not sent twice.
   if (first || paired !== wasPaired || !same('xrf', old.xrf, cfg.xrf)) {
     const prev = xrf;
-    const nx = new XrfPuller(cfg, { log, statePath });
+    const nx = newXrf();
     xrf = nx;
     prev.stop().then(() => paired && xrf === nx && nx.start());
     if (!first) changed.push('alat XRF');

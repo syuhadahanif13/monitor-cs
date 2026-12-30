@@ -301,7 +301,7 @@ function EdgeCard({ c, run, target }: { c: EdgeCounter; run: (fn: () => Promise<
               ) : (
                 <span className={e.xrf.ok ? 'ok' : 'bad'}>
                   {e.xrf.ok ? 'terhubung' : e.xrf.state}
-                  {e.xrf.lastReading != null ? ` · pembacaan terakhir #${e.xrf.lastReading}` : ''} ({e.xrf.mode === 'usb' ? 'kabel USB' : `Wi-Fi ${e.config.xrf.host}`})
+                  {e.xrf.lastReading != null ? ` · pembacaan terakhir #${e.xrf.lastReading}` : ''} ({e.xrf.mode === 'niton' ? 'Niton, kabel USB' : e.xrf.mode === 'usb' ? 'kabel USB' : `Wi-Fi ${e.config.xrf.host}`})
                 </span>
               )}
             </div>
@@ -492,6 +492,8 @@ function EdgeConfig({ c, e, run, done }: { c: EdgeCounter; e: EdgeStatus; run: (
   const [, , patch = 0] = e.version.split('.').map(Number);
   // edge Linux ≥ 1.7.9 can show the TrueX analyzer's own screen (over ADB) as the XRF camera
   const layarXrf = !e.tabletCamera && (major > 1 || (major === 1 && (minor > 7 || (minor === 7 && patch >= 9))));
+  // edge Linux ≥ 1.8.4 reads the Niton XL2 over its USB cable
+  const niton = !e.tabletCamera && (major > 1 || (major === 1 && (minor > 8 || (minor === 8 && patch >= 4))));
   // Edge Linux: webcam USB yang terdeteksi; tablet edge Android: kamera belakang tablet.
   const devices = e.tabletCamera ? [] : e.videoDevices.length ? e.videoDevices : ['/dev/video0'];
 
@@ -550,10 +552,11 @@ function EdgeConfig({ c, e, run, done }: { c: EdgeCounter; e: EdgeStatus; run: (
           <input className="in" type="number" min={320} max={1280} step={10} value={width} onChange={(ev) => setWidth(Number(ev.target.value))} />
         </label>
         <label className="grow">
-          <span className="f">Alat XRF TrueX</span>
+          <span className="f">Alat XRF</span>
           <select className="in" value={xrfMode} onChange={(ev) => setXrfMode(ev.target.value)}>
-            <option value="usb">Kabel USB</option>
-            <option value="wifi">Wi-Fi ADB</option>
+            <option value="usb">TrueX · kabel USB</option>
+            <option value="wifi">TrueX · Wi-Fi ADB</option>
+            {(niton || xrfMode === 'niton') && <option value="niton">Niton XL2 · kabel USB</option>}
             <option value="off">Tidak dipakai</option>
           </select>
         </label>

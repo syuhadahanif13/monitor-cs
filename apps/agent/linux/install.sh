@@ -57,6 +57,9 @@ cat > /etc/udev/rules.d/51-rajaemas-edge-adb.rules <<'RULES'
 # Raja Emas Edge: the TrueX XRF analyzer is an Android device reached over ADB.
 # Dedicated edge box: let the plugdev group open USB devices (ADB needs raw USB access).
 SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", MODE="0664", GROUP="plugdev"
+# Niton XL2 XRF analyzer is a USB serial device: ModemManager must not probe it with modem commands.
+SUBSYSTEM=="usb", ATTR{idVendor}=="04d6", ATTR{idProduct}=="4002", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0ebb", ENV{ID_MM_DEVICE_IGNORE}="1"
 RULES
 udevadm control --reload-rules && udevadm trigger || true
 
