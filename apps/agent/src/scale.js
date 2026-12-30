@@ -18,15 +18,17 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { promisify } from 'node:util';
+import { nitonPorts } from './nitonport.js';
 
 const run = promisify(execFile);
 export const BAUDS = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
 export const DEFAULT_SCALE = { mode: 'off', port: 'auto', baud: 9600, parity: 'none', poll: '' };
 
-/** Serial ports on this machine: USB-serial adapters first. */
+/** Serial ports on this machine: USB-serial adapters first. Never the Niton XRF analyzer, which is a serial device too. */
 export function listSerialPorts() {
   try {
-    const all = fs.readdirSync('/dev').filter((d) => /^tty(USB|ACM)\d+$/.test(d) || /^ttyS\d$/.test(d) || /^ttyAMA\d$/.test(d));
+    const niton = nitonPorts();
+    const all = fs.readdirSync('/dev').filter((d) => (/^tty(USB|ACM)\d+$/.test(d) || /^ttyS\d$/.test(d) || /^ttyAMA\d$/.test(d)) && !niton.includes(`/dev/${d}`));
     const rank = (d) => (d.startsWith('ttyUSB') ? 0 : d.startsWith('ttyACM') ? 1 : 2);
     return all.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, 'en', { numeric: true })).map((d) => `/dev/${d}`);
   } catch {
@@ -143,6 +145,8 @@ export class ScaleReader {
 
   async open() {
     const port = this.cfg.port === 'auto' || !this.cfg.port ? listSerialPorts()[this.autoIndex] : this.cfg.port;
+    // a port chosen by hand can become the analyzer's after re-plugging; scale commands must never go to it
+    if (port && nitonPorts().includes(port)) return this.retry(`${port} adalah alat XRF Niton, bukan timbangan — pilih port lain`);
     if (!port || !fs.existsSync(port)) return this.retry(port ? `port ${port} tidak ada — cek kabel/adaptor USB-serial` : 'adaptor USB-serial belum tercolok');
     const baud = BAUDS.includes(Number(this.cfg.baud)) ? Number(this.cfg.baud) : 9600;
     const parity = this.cfg.parity === 'even' ? ['parenb', '-parodd'] : this.cfg.parity === 'odd' ? ['parenb', 'parodd'] : ['-parenb'];

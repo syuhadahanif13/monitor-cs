@@ -99,7 +99,7 @@ textarea{min-height:76px;resize:vertical;font-family:ui-monospace,Menlo,monospac
       <div class="muted" id="lcdNote"></div>
     </div>
     <div class="panel" id="xrfPanel" hidden>
-      <h3>Alat XRF TrueX</h3>
+      <h3>Alat XRF</h3>
       <div class="muted" id="xrfText"></div>
     </div>
     <div class="panel" id="idleNote">
@@ -191,11 +191,12 @@ textarea{min-height:76px;resize:vertical;font-family:ui-monospace,Menlo,monospac
         <div class="muted" id="airCamHint" style="margin-top:6px" hidden>Pilih juga kamera <b>Timbangan air</b> di atas dan arahkan ke layar angka alat. Angka yang terbaca tampil di konsol; CS memilih apakah itu berat di udara, berat di air, atau kadar %. Area layar bisa diatur dari Console bila pencarian otomatis keliru.</div>
         <div class="muted" id="airHint" style="margin-top:6px">Pakai adaptor USB-serial kedua (terpisah dari timbangan digital). Port otomatis = adaptor kedua yang terdeteksi. Hasil tiap pengukuran dikirim ke konsol; data mentah tampil di layar utama → Uji timbangan air.</div>
 
-        <label for="xrfMode">Alat XRF TrueX</label>
+        <label for="xrfMode">Alat XRF</label>
         <div class="row">
           <select id="xrfMode">
-            <option value="usb">Kabel USB</option>
-            <option value="wifi">Wi-Fi ADB</option>
+            <option value="usb">TrueX · kabel USB</option>
+            <option value="wifi">TrueX · Wi-Fi ADB</option>
+            <option value="niton">Niton XL2 · kabel USB</option>
             <option value="off">Tidak dipakai</option>
           </select>
           <input id="xrfHost" placeholder="IP alat XRF, mis. 192.168.1.50:5555">

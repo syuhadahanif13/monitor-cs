@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { audit, one, q, urutCounter } from '../db.ts';
 import { edgeOnline, room, sendToAgent, setPreview } from '../realtime.ts';
 import { HttpError, adminOf, bad, isAdmin, reconnectEdges, staffOf } from './bersama.ts';
-import { targetEdge, updateTerakhir } from '../edgeota.ts';
+import { targetEdge, updateTerakhir, versiLebihBaru } from '../edgeota.ts';
 import { env } from '../env.ts';
 
 export async function edgeRoutes(app: FastifyInstance) {
@@ -109,7 +109,7 @@ export async function edgeRoutes(app: FastifyInstance) {
       if (t && t !== 'tablet' && t !== 'adb:layar' && !/^(rtsp:\/\/|v4l2:)/i.test(t)) throw bad('Sumber kamera: rtsp://…, v4l2:/dev/videoN, layar alat XRF, atau kamera tablet');
       return t.slice(0, 500);
     };
-    const mode = ['usb', 'wifi', 'off'].includes(b.xrf?.mode) ? b.xrf.mode : 'off';
+    const mode = ['usb', 'wifi', 'niton', 'off'].includes(b.xrf?.mode) ? b.xrf.mode : 'off';
     const config = {
       cameras: { baki: cam(b.cameras?.baki), timbangan: cam(b.cameras?.timbangan), xrf: cam(b.cameras?.xrf), air: cam(b.cameras?.air) },
       // Preview at the counter: at most 5 pictures a second (the server drops more, see FRAME_MAX_FPS) and 1280 px
@@ -118,6 +118,8 @@ export async function edgeRoutes(app: FastifyInstance) {
       width: Math.min(1280, Math.max(320, Math.round(Number(b.width) || 960))),
       xrf: { mode, host: String(b.xrf?.host ?? '').trim().slice(0, 100) },
     };
+    if (mode === 'niton' && versiLebihBaru('1.8.4', String(room(c.id).edgeStatus?.version ?? '0')))
+      throw bad('Alat XRF Niton perlu aplikasi edge Linux 1.8.4 atau lebih baru — perbarui edge dulu');
     if (mode === 'wifi' && !config.xrf.host) throw bad('Isi IP alat XRF untuk mode Wi-Fi');
     // Timbangan RS232 (edge Linux): port, kecepatan, paritas, perintah minta-berat.
     const serial = (sc: any) =>
