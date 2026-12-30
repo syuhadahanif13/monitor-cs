@@ -64,15 +64,29 @@ export function posisiLangkah(tx: Transaction, menandatangani: boolean): number 
   return 0;
 }
 
-export function StepBar({ labels, idx }: { labels: readonly string[]; idx: number }) {
+/** Numbered step bar. With onPilih (CS console), an earlier step that bisa() allows is a button back to it. */
+export function StepBar({ labels, idx, bisa, onPilih }: { labels: readonly string[]; idx: number; bisa?: (i: number) => boolean; onPilih?: (i: number) => void }) {
   return (
     <ol className="tb-langkah" aria-label={`Langkah ${idx + 1} dari ${labels.length}: ${labels[idx]}`}>
-      {labels.map((l, i) => (
-        <li key={l} className={i < idx ? 'done' : i === idx ? 'now' : ''}>
-          <span className="tl-no">{i < idx ? <span className="ms" aria-hidden>check</span> : i + 1}</span>
-          <span className="tl-label">{l}</span>
-        </li>
-      ))}
+      {labels.map((l, i) => {
+        const isi = (
+          <>
+            <span className="tl-no">{i < idx ? <span className="ms" aria-hidden>check</span> : i + 1}</span>
+            <span className="tl-label">{l}</span>
+          </>
+        );
+        return (
+          <li key={l} className={i < idx ? 'done' : i === idx ? 'now' : ''}>
+            {onPilih && i < idx && bisa?.(i) ? (
+              <button type="button" className="tl-kembali" title={`Kembali ke ${l}`} onClick={() => onPilih(i)}>
+                {isi}
+              </button>
+            ) : (
+              isi
+            )}
+          </li>
+        );
+      })}
     </ol>
   );
 }

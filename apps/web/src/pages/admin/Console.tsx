@@ -274,7 +274,15 @@ export default function Console() {
         }
       />
       <div className="page cs-halaman">
-        {tx && tx.status !== 'batal' && !fokusAktif && <LangkahCs tx={tx} />}
+        {tx && tx.status !== 'batal' && !fokusAktif && (
+          <LangkahCs
+            tx={tx}
+            onKembali={(step, label) => {
+              if (!confirm(`Kembali ke ${label}? Tablet pelanggan ikut kembali.`)) return;
+              api(`/api/tx/${tx.id}/step`, { body: { step } }).catch((e) => showToast(e.message));
+            }}
+          />
+        )}
         {!fokusAktif && (
           <div className="page-title">
             <h1>{pageTitle(tx)}</h1>
@@ -735,11 +743,32 @@ const jenisSingkat = (jenis: TxJenis, buybackLm?: boolean | null) => (jenis === 
 
 /** CS step bar (Figma CS monitoring): the tablet's numbered bar, with Penawaran and Surat kepemilikan as one step. */
 const LANGKAH_CS_JUAL = ['Pemeriksaan', 'Penawaran', 'Validasi', 'Surat persetujuan', 'Pembayaran', 'Selesai'] as const;
-function LangkahCs({ tx }: { tx: Transaction }) {
+/** The step each bar position goes back to; positions past these (signed by the customer) cannot be reopened by CS. */
+const KEMBALI_KE: Record<TxJenis, readonly StepKey[]> = {
+  jual: ['cek', 'persetujuan', 'validasi', 'tinjau'],
+  tukar: ['cek', 'persetujuan', 'validasi', 'tinjau'],
+  cek: ['cek'],
+  beli: ['produk', 'persetujuan'],
+};
+/**
+ * CS can jump back to any earlier step of a running transaction from the bar (MOM 29-12-2026): e.g. at Validasi
+ * straight back to Pemeriksaan to correct an item. The customer's tablet follows. After the customer signed the
+ * BAST (Head Store, payment) the transaction is no longer the CS's to reopen.
+ */
+function LangkahCs({ tx, onKembali }: { tx: Transaction; onKembali: (step: StepKey, label: string) => void }) {
   const p = posisiLangkah(tx, false);
   if (p == null) return null;
-  if (tx.jenis === 'cek' || tx.jenis === 'beli') return <LangkahBar labels={LANGKAH[tx.jenis]} idx={p} />;
-  return <LangkahBar labels={LANGKAH_CS_JUAL} idx={p <= 1 ? p : p - 1} />;
+  const labels = tx.jenis === 'cek' || tx.jenis === 'beli' ? LANGKAH[tx.jenis] : LANGKAH_CS_JUAL;
+  const idx = tx.jenis === 'cek' || tx.jenis === 'beli' ? p : p <= 1 ? p : p - 1;
+  const tujuan = KEMBALI_KE[tx.jenis] ?? [];
+  return (
+    <LangkahBar
+      labels={labels}
+      idx={idx}
+      bisa={(i) => tx.status === 'aktif' && i < tujuan.length && tujuan[i] !== tx.step}
+      onPilih={(i) => onKembali(tujuan[i], labels[i])}
+    />
+  );
 }
 
 type KtpSource = 'baki' | 'device' | 'file';
@@ -1912,7 +1941,11 @@ function ActiveTx({
             )}
           />
         </div>
-        <div className="cs-navigasi cs-navigasi-kanan">
+        <div className="cs-navigasi">
+          {/* back to Penawaran; the step bar above goes straight back to Pemeriksaan */}
+          <button className="btn ghost" onClick={() => goto('persetujuan')}>
+            Kembali
+          </button>
           <button className="btn" onClick={() => goto('tinjau')}>
             Selanjutnya
           </button>

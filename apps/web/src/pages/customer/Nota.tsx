@@ -43,13 +43,13 @@ function TidakBerlaku({ tx }: { tx: Transaction }) {
 }
 
 /** One signature box at the foot of the nota: title, signature (or empty), name under the line. */
-function KotakTtd({ judul, ttd, nama, peran, kosong = 'belum ditandatangani' }: { judul: string; ttd?: string | null; nama?: string | null; /** omitted: no role line under the name */ peran?: string; kosong?: string }) {
+function KotakTtd({ judul, ttd, nama, peran, tanpaNama = false, kosong = 'belum ditandatangani' }: { judul: string; ttd?: string | null; nama?: string | null; /** omitted: no role line under the name */ peran?: string; /** staff boxes print no name (MOM 29-12-2026 poin 9) */ tanpaNama?: boolean; kosong?: string }) {
   return (
     <div className="nota-ttd-kotak">
       <div className="nota-ttd-judul">{judul}</div>
       <div className="nota-ttd-img">{ttd ? <img src={ttd} alt={`Tanda tangan ${peran ?? judul}`} /> : <span className="muted">{kosong}</span>}</div>
       <div className="nota-ttd-nama">
-        <b>{nama || '…………………'}</b>
+        {tanpaNama ? <b>&nbsp;</b> : <b>{nama || '…………………'}</b>}
         {peran && <small>{peran}</small>}
       </div>
     </div>
@@ -59,7 +59,7 @@ function KotakTtd({ judul, ttd, nama, peran, kosong = 'belum ditandatangani' }: 
 /**
  * Nota pembelian (we buy the customer's gold), laid out like the branch's paper nota: letterhead, customer and
  * nota number, items, totals and payment, the notes the seller agrees to, and three signatures in order:
- * customer (Disetujui) → CS (Dibayar) → Head Store (Penanggung Jawab, without a role line). Kept to one page when printed.
+ * customer (Disetujui) → CS (Dibayar, role only) → Head Store (Penanggung Jawab, no name or role): staff names are not printed. Kept to one page when printed.
  */
 function NotaJual({ tx }: { tx: NotaTx }) {
   const total = totalTx(tx, 'final');
@@ -266,9 +266,9 @@ function NotaJual({ tx }: { tx: NotaTx }) {
         </div>
 
         <div className="nota-ttd">
-          <KotakTtd judul="Dibayar Oleh" ttd={tx.ttdCs?.url} nama={tx.ttdCs?.nama ?? tx.staff.nama} peran="Customer Service" />
+          <KotakTtd judul="Dibayar Oleh" ttd={tx.ttdCs?.url} tanpaNama peran="Customer Service" />
           <KotakTtd judul="Disetujui Oleh" ttd={tx.signatureUrl} nama={tx.customer.nama} peran="Penjual" />
-          <KotakTtd judul="Penanggung Jawab" ttd={tx.headStore?.ttdUrl} nama={tx.headStore?.by} />
+          <KotakTtd judul="Penanggung Jawab" ttd={tx.headStore?.ttdUrl} tanpaNama />
         </div>
         {tx.documents.length > 0 && (
           <div className="nota-dokumen">
