@@ -31,6 +31,7 @@ import {
   xrfSebelumBongkar,
   xrfSetelahBongkar,
   kadarXrf1,
+  jenisAlur,
 } from '@rajaemas/shared';
 
 /** Branch as in the CS / tablet header ("Jakarta Pusat – Petojo"): without the "RAJA EMAS - " prefix. */
@@ -267,7 +268,7 @@ export function ItemTable({
               <th className="num">XRF 1</th>
               <th className="num">XRF 2</th>
               <th className="num">{cek ? 'Kadar' : 'Kadar harga'}</th>
-              <th>{cek ? 'Karat' : 'Kelas'}</th>
+              <th>Karat</th>
               {!cek && <th className="num">Harga/gr</th>}
               {!cek && <th className="num">Estimasi</th>}
               {aksi && <th aria-label="Aksi" />}
@@ -279,7 +280,7 @@ export function ItemTable({
               <th>Status</th>
               <th className="num">Berat bersih · awal → validasi</th>
               <th className="num">{cek ? 'Kadar' : 'Kadar harga'} · awal → validasi</th>
-              <th>{cek ? 'Karat' : 'Kelas'}</th>
+              <th>Karat</th>
               {!cek && <th className="num">Harga/gr</th>}
               {!cek && <th className="num">Estimasi</th>}
               {aksi && <th aria-label="Aksi" />}
@@ -308,7 +309,7 @@ export function ItemTable({
                     <b>{it.nama}</b>
                     <small>{it.jenis}</small>
                   </td>
-                  <td data-label="Status">{status(p, phase, terkunci, it.jenis)}</td>
+                  <td data-label="Status">{status(p, phase, terkunci, jenisAlur(it) ?? undefined)}</td>
                   <td className="num" data-label="Berat">{gram(p.berat)}</td>
                   <td className="num" data-label="Non-emas">{renderNonEmas ? renderNonEmas(it) : gram(p.nonEmas)}</td>
                   <td className="num" data-label="Berat bersih">
@@ -319,7 +320,7 @@ export function ItemTable({
                   <td className="num" data-label={cek ? 'Kadar' : 'Kadar harga'}>
                     <b title={p.xrf.length || p.airs?.length ? labelAcuan(p) : `XRF 0/${XRF_POINTS.awal} titik`}>{k != null ? persen(k) : '–'}</b>
                   </td>
-                  <td data-label={cek ? 'Karat' : 'Kelas'}>{k != null ? <span className="karat">{hargaItem(tx, it, p).kelas ?? '–'}</span> : '–'}</td>
+                  <td data-label="Karat">{k != null ? <span className="karat">{hargaItem(tx, it, p).kelas ?? '–'}</span> : '–'}</td>
                   {!cek && (
                     <>
                       <td className="num" data-label="Harga/gr">{k != null ? rupiah(hargaItem(tx, it, p).perGram) : '–'}</td>
@@ -340,7 +341,7 @@ export function ItemTable({
                   <td data-label="Barang" className="m-title">
                     <b>{it.nama}</b>
                   </td>
-                  <td data-label="Status">{pakaiAwal ? status(it.awal, 'awal', true, it.jenis) : status(p, phase, terkunci, it.jenis)}</td>
+                  <td data-label="Status">{pakaiAwal ? status(it.awal, 'awal', true, jenisAlur(it) ?? undefined) : status(p, phase, terkunci, jenisAlur(it) ?? undefined)}</td>
                   <td className="num" data-label="Berat bersih">
                     <span className="arrow">{gram(beratBersih(it.awal))} → </span>
                     <b>{gram(beratBersih(p))}</b>
@@ -352,7 +353,7 @@ export function ItemTable({
                     <b>{k != null ? persen(k) : `XRF ${p.xrf.length}/${XRF_POINTS.validasi}`}</b>
                     <Delta a={kadarAcuan(it.awal)} b={k} unit="%" />
                   </td>
-                  <td data-label="Kelas harga">{k != null && <span className="karat">{hargaItem(tx, it, p).kelas ?? '–'}</span>}</td>
+                  <td data-label="Karat">{k != null && <span className="karat">{hargaItem(tx, it, p).kelas ?? '–'}</span>}</td>
                   {!cek && <td className="num" data-label="Harga/gr">{k != null ? rupiah(hargaItem(tx, it, p).perGram) : '–'}</td>}
                   {!cek && (
                     <td className="num" data-label="Estimasi">

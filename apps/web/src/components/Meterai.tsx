@@ -42,6 +42,8 @@ export default function MeteraiInfo({ tx, run, pilih = false }: { tx: Transactio
         {perlu && <span className="pill wait">{tx.meteraiSendiri ? 'Materai milik pribadi di kertas' : 'Meterai tempel di kertas'}</span>}
       </>
     );
+  // below Rp5 juta the letter needs no meterai: nothing about it shows (a letter already stamped stays as it is)
+  if (!perlu && m?.status !== 'selesai' && m?.status !== 'proses') return pilihan || null;
   if (!m) return pilihan || null;
   if (m.status === 'selesai') return <span className="pill ok">✓ {LABEL.selesai}</span>;
   // the stamped letter carries the CS signature from the nota: stamping starts once the nota is signed

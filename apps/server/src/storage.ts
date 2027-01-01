@@ -226,7 +226,7 @@ export async function fileRoutes(app: FastifyInstance) {
       // The logo may be replaced under the same name: cached one hour, then checked again.
       return reply.type(typeOf(rel)).header('cache-control', 'public, max-age=3600').send(buf);
     }
-    if (!REL.test(rel) || /^(ktp|meterai|mentah|tablet|berkas-wajib)\//.test(rel)) return reply.code(404).send({ error: 'Not found' });
+    if (!REL.test(rel) || /^(ktp|meterai|mentah|tablet|berkas-wajib|kuasa)\//.test(rel)) return reply.code(404).send({ error: 'Not found' });
     try {
       // Names are unique and files never change.
       const lokal = await kirimLokal(reply, rel, 'private, max-age=86400, immutable');

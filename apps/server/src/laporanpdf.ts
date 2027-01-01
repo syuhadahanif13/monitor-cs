@@ -5,7 +5,7 @@
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import sharp from 'sharp';
-import { beratBersih, gram, karatRange, persen, subNo, type Item, type PhaseData, type TahapXrf, type XrfPoint } from '@rajaemas/shared';
+import { NAMA_UNSUR, beratBersih, gram, karatRange, persen, subNo, type Item, type PhaseData, type TahapXrf, type XrfPoint } from '@rajaemas/shared';
 import { readStored } from './storage.ts';
 
 const require = createRequire(import.meta.url);
@@ -27,7 +27,7 @@ const DI_GELAP = '#D7D4FC';
 const EMAS_LEMBUT = '#FBF7EC';
 const EMAS_TEKS = '#966E0E';
 
-const ELEMEN: Record<string, string> = { Au: 'Emas', Ag: 'Perak', Cu: 'Tembaga', Zn: 'Seng', Ni: 'Nikel', Pd: 'Paladium', Pt: 'Platina', Cd: 'Kadmium', Fe: 'Besi' };
+const ELEMEN: Record<string, string> = NAMA_UNSUR;
 const WARNA: Record<string, string> = { Au: '#D4AF37', Ag: '#A9B1BB', Cu: '#C46A3A', Zn: '#7F8FA6' };
 
 export const ALAT_XRF = { alat: 'LANscientific XRF', software: 'PEDX' };

@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react';
 import {
   BERKAS_LABEL,
+  LM_RUSAK_KONFIRMASI,
   MAKS_BERKAS,
   USIA_JUAL,
   hargaItem,
@@ -10,6 +11,7 @@ import {
   lmKonfirmasiKini,
   lmPerluKonfirmasi,
   perluIzinOrtu,
+  perluSuratKuasa,
   rupiah,
   tglLahirKurang,
   umur,
@@ -116,7 +118,7 @@ function TglLahir({ tx, run }: { tx: Transaction; run: Run }) {
 export function SyaratJual({ tx, run }: { tx: Transaction; run: Run }) {
   if (tx.jenis !== 'jual' || tx.status !== 'aktif') return null;
   const ortu = perluIzinOrtu(tx);
-  const kuasa = tx.milikPribadi === false;
+  const kuasa = tx.milikPribadi === false || (tx.milikPribadi === true && perluSuratKuasa(tx));
   // the welcome survey already said so: the letter can be asked for while the gold is being tested
   const kuasaAwal = tx.milikPribadi == null && !tx.approvedAt && !!tx.survey?.kepemilikan && tx.survey.kepemilikan !== 'Milik sendiri';
   const fase = tx.step === 'validasi' ? 'validasi' : 'awal';
@@ -142,7 +144,7 @@ export function SyaratJual({ tx, run }: { tx: Transaction; run: Run }) {
         <section className="card syarat">
           <h3>Emas bukan milik pribadi</h3>
           <p>
-            {kuasaAwal ? 'Dari survei pelanggan. Siapkan Surat Kuasa bermeterai dan KTP pemilik.' : 'Pelanggan baru bisa menandatangani surat setelah keduanya diunggah.'} Tidak ada? Batalkan transaksi dengan alasan “Tidak ada
+            {kuasaAwal ? 'Dari survei pelanggan. Unggah Surat Kuasa bermeterai dan KTP pemilik sebelum tahap Persetujuan.' : 'Pelanggan baru bisa menandatangani surat setelah keduanya diunggah.'} Tidak ada? Batalkan transaksi dengan alasan “Tidak ada
             Surat Kuasa”.
           </p>
           <BarisBerkas tx={tx} jenis="surat_kuasa" run={run} />
@@ -152,7 +154,7 @@ export function SyaratJual({ tx, run }: { tx: Transaction; run: Run }) {
       {lm.length > 0 && (
         <section className="card syarat">
           <h3>Konfirmasi harga LM rusak</h3>
-          <p>Harga K24* dan K23 untuk LM rusak dikonfirmasi Head Store. Mengukur ulang membatalkan konfirmasi sebelumnya.</p>
+          <p>LM rusak kelas {LM_RUSAK_KONFIRMASI.join(', ')} dikonfirmasi Head Store. Mengukur ulang membatalkan konfirmasi sebelumnya.</p>
           {lm.map((it) => {
             const k = lmKonfirmasiKini(tx, it, it[fase]);
             const h = hargaItem(tx, it, it[fase]);

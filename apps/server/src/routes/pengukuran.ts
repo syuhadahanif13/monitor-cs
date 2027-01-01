@@ -6,7 +6,6 @@ import {
   airDilewati,
   airDiwajibkan,
   airTahap,
-  bolehLewatiAir,
   type AirLewat,
   type AcuanPilihan,
   densitasDariBerat,
@@ -30,6 +29,10 @@ import {
   lmKonfirmasiKini,
   lmPerluKonfirmasi,
   sidikLm,
+  jenisAlur,
+  LM_XRF_BAGUS,
+  perluFotoBongkar,
+  tindakanLmRusak,
 } from '@rajaemas/shared';
 import { audit, one, q } from '../db.ts';
 import { loadTx } from '../txview.ts';
@@ -96,7 +99,7 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     }
     if (list.length >= 10) throw bad('Maksimal 10 hasil timbangan air per item');
     // Jewellery: the water scale comes after the piece was taken apart (customer agreed on the tablet, XRF 2 done)
-    const bongkar = perluBongkar(it.jenis, phase);
+    const bongkar = perluBongkar(jenisAlur({ jenis: it.jenis, lmKondisi: it.lm_kondisi }), phase);
     if (bongkar && it.awal_bongkar?.status !== 'setuju') throw bad('Timbangan air perhiasan dilakukan setelah dibongkar: tunggu persetujuan bongkar dari pelanggan di tablet');
     const num = (v: unknown, a: number, z: number) => {
       if (v == null || v === '') return null;
@@ -152,7 +155,8 @@ export async function pengukuranRoutes(app: FastifyInstance) {
       ...(foto ? { foto } : {}),
       ...(bongkar ? { setelahBongkar: true } : {}),
     };
-    // Jewellery: a kadar chosen right after XRF 2 was chosen without the water scale; its first reading asks CS again
+    // Jewellery: a kadar chosen right after XRF 2 was chosen without the water scale; its first reading puts it back to
+    // the default, the XRF 2 average (CS may choose again)
     const pilihLagi = bongkar && !list.length;
     // Reading and audit entry in one statement (one round trip to the remote database)
     await q(
@@ -168,8 +172,8 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     return { ok: true, air };
   });
 
-  // Skip the water-scale test of an item (e.g. the device is broken), with a reason: the item is done on its XRF
-  // result. `batal: true` undoes the skip, possible while the phase is still being measured.
+  // Skipping the water-scale test was removed: it is required. `batal: true` still undoes a skip recorded before,
+  // while the phase is being measured.
   app.post('/api/items/:id/air-lewat', async (req) => {
     const s = staffOf(req);
     const { id } = req.params as { id: string };
@@ -185,22 +189,8 @@ export async function pengukuranRoutes(app: FastifyInstance) {
       await publishTx(it.counter_id);
       return { ok: true };
     }
-    const alasan = typeof b.alasan === 'string' ? b.alasan.trim().slice(0, 120) : '';
-    if (!alasan) throw bad('Isi alasan melewati timbangan air');
-    const tx = (await loadTx(it.tx_id))!;
-    const item = tx.items.find((x) => x.id === id)!;
-    const p = item[phase];
-    if (airDilewati(p)) throw bad('Timbangan air item ini sudah dilewati');
-    if (!airDiwajibkan(item.jenis, phase)) throw bad('Timbangan air item ini tidak wajib — cukup lanjutkan tanpa timbangan air');
-    if (airTahap(p, phase, item.jenis).length) throw bad('Sudah ada hasil timbangan air — hapus dulu bila ingin melewatinya');
-    if (!bolehLewatiAir(p, phase, item.jenis))
-      throw bad(perluBongkar(item.jenis, phase) && p.bongkar?.status !== 'setuju' ? 'Timbangan air perhiasan baru bisa dilewati setelah pelanggan menyetujui bongkar' : 'Uji XRF dulu: kadar memakai hasil XRF bila timbangan air dilewati');
-    const lewat: AirLewat = { at: new Date().toISOString(), oleh: s.nama, alasan };
-    await q(`UPDATE items SET ${col}_air_lewat = $1 WHERE id = $2`, [JSON.stringify(lewat), id]);
-    await audit(it.tx_id, s.nama, 'item.air_lewat', { itemId: id, phase, alasan });
-    endAirRun(it.counter_id, id);
-    await publishTx(it.counter_id);
-    return { ok: true, lewat };
+    // The water scale is required and is never skipped any more (2026-12-29): only an older skip can be undone.
+    throw bad('Timbangan air wajib dan tidak bisa dilewati');
   });
 
   // CS opens a check stage on the console: the customer tablet shows that stage, and stays on it when its measurement
@@ -280,7 +270,8 @@ export async function pengukuranRoutes(app: FastifyInstance) {
       if (b.serial && !serial) throw bad('Nomor seri LM: 3–40 huruf/angka');
     }
     const baru = { ...item, lmMerek: merek as LmMerek | null, lmKondisi: kondisi as LmKondisi | null };
-    const hapusKode = kodeLmItem(item) && !lmPakaiKode(tx.jenis, baru);
+    // a code recorded before the bar had to be tested goes once its brand or condition changes
+    const hapusKode = kodeLmItem(item) && !lmPakaiKode(tx.jenis, baru) && (baru.lmMerek !== item.lmMerek || baru.lmKondisi !== item.lmKondisi);
     await q(
       `UPDATE items SET lm_merek = $2, lm_kondisi = $3, lm_serial = $4
          ${hapusKode ? ", awal_acuan = NULL, awal_berat = NULL, awal_berat_src = NULL" : ''}
@@ -292,7 +283,7 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  // Damaged LM priced K24* or K23: CS asks the branch's Head Store to confirm the price of these measurements.
+  // Damaged LM of a high karat class (LM_RUSAK_KONFIRMASI): CS asks the branch's Head Store to confirm the price of these measurements.
   app.post('/api/items/:id/lm-konfirmasi', async (req) => {
     const s = staffOf(req);
     const { id } = req.params as { id: string };
@@ -320,9 +311,11 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     const tx = (await loadTx(it.tx_id))!;
     const item = tx.items.find((x) => x.id === id)!;
     if (!lmJual(tx.jenis, item)) throw bad('Kode LM hanya untuk logam mulia di transaksi jual');
-    if (!lmPakaiKode(tx.jenis, item))
-      throw bad(item.lmMerek ? 'LM Raja Emas dan LM rusak diuji XRF dan timbangan air, bukan dengan kode LM' : 'Pilih merek dan kondisi logam mulia dulu');
     const b = (req.body ?? {}) as { serial?: unknown; berat?: unknown; image?: string; hapus?: boolean };
+    // Since 29 Dec 2026 every bar is tested (good: XRF 3 titik; damaged: like jewellery). A code recorded before may
+    // still be taken back.
+    if (!lmPakaiKode(tx.jenis, item) && !(b.hapus && kodeLmItem(item)))
+      throw bad(item.lmMerek ? `LM diuji dengan XRF (kondisi bagus ${LM_XRF_BAGUS} titik; rusak seperti perhiasan), bukan dengan kode LM` : 'Pilih merek dan kondisi logam mulia dulu');
     const lama = item.awal.acuan?.sumber === 'lm' ? (await one('SELECT awal_acuan FROM items WHERE id = $1', [id])).awal_acuan : null;
     if (b.hapus) {
       if (!lama) throw bad('Kode LM item ini belum dicatat');
@@ -349,6 +342,35 @@ export async function pengukuranRoutes(app: FastifyInstance) {
       [JSON.stringify(acuan), berat, foto, id],
     );
     await audit(it.tx_id, s.nama, 'item.kode_lm', { itemId: id, serial, berat, foto });
+    await publishTx(it.counter_id);
+    return { ok: true };
+  });
+
+  // Damaged logam mulia, after the customer agreed on the tablet: CS takes the bar out of its packaging (an unknown
+  // brand is split open too) and photographs it before XRF 2. Stored in items.awal_bongkar.foto; {hapus: true} removes
+  // it (only while no XRF 2 point exists).
+  app.post('/api/items/:id/bongkar-foto', { bodyLimit: 20 * 1024 * 1024 }, async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const it = await itemForStaff(s, id);
+    if (!phaseOpen(it.step, 'awal')) throw bad('Foto hanya bisa diubah saat cek emas');
+    if (!perluFotoBongkar(jenisAlur({ jenis: it.jenis, lmKondisi: it.lm_kondisi }))) throw bad('Foto setelah dibuka hanya untuk logam mulia rusak');
+    if (it.awal_bongkar?.status !== 'setuju') throw bad('Tunggu persetujuan pelanggan di tablet dulu');
+    const b = (req.body ?? {}) as { image?: string; hapus?: boolean };
+    if (b.hapus) {
+      const xrf2 = await one(`SELECT 1 FROM xrf_measurements WHERE item_id = $1 AND phase = 'awal' AND setelah_bongkar AND NOT excluded LIMIT 1`, [id]);
+      if (xrf2) throw bad('Sudah ada hasil XRF 2: foto tidak bisa dihapus');
+      await q(`UPDATE items SET awal_bongkar = awal_bongkar - 'foto' - 'fotoAt' - 'fotoOleh' WHERE id = $1`, [id]);
+      await audit(it.tx_id, s.nama, 'item.bongkar_foto_hapus', { itemId: id });
+      await publishTx(it.counter_id);
+      return { ok: true };
+    }
+    if (!b.image) throw bad('Foto logam mulia dulu');
+    const img = decodeUpload(b.image, false);
+    const foto = await saveFile('bongkar', img.buf, img.ext);
+    const at = new Date().toISOString();
+    await q(`UPDATE items SET awal_bongkar = awal_bongkar || $1::jsonb WHERE id = $2`, [JSON.stringify({ foto, fotoAt: at, fotoOleh: s.nama }), id]);
+    await audit(it.tx_id, s.nama, 'item.bongkar_foto', { itemId: id, foto, tindakan: tindakanLmRusak(it.lm_merek) });
     await publishTx(it.counter_id);
     return { ok: true };
   });
@@ -443,6 +465,9 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     const body = (req.body ?? {}) as { phase?: Phase; on?: boolean };
     const phase = parsePhase(body.phase);
     const on = body.on !== false;
+    // damaged logam mulia: XRF 2 only after CS photographed the bar out of its packaging (unknown brand: split open)
+    if (on && phase === 'awal' && it.awal_bongkar?.status === 'setuju' && !it.awal_bongkar.foto && perluFotoBongkar(jenisAlur({ jenis: it.jenis, lmKondisi: it.lm_kondisi })))
+      throw bad(`Foto logam mulia setelah ${tindakanLmRusak(it.lm_merek)} dulu, baru uji XRF 2`);
     if (on) {
       // One analyzer per branch: another counter's test must finish first.
       const c = await one<{ branch_id: string; nama: string }>('SELECT branch_id, nama FROM counters WHERE id = $1', [it.counter_id]);
@@ -464,7 +489,7 @@ export async function pengukuranRoutes(app: FastifyInstance) {
     const phase = parsePhase(body.phase);
     const on = body.on !== false;
     if (on && !phaseOpen(it.step, phase)) throw bad(phase === 'awal' ? 'Hasil cek awal terkunci setelah tahap persetujuan' : 'Timbangan air validasi hanya di tahap validasi');
-    if (on && perluBongkar(it.jenis, phase) && it.awal_bongkar?.status !== 'setuju')
+    if (on && perluBongkar(jenisAlur({ jenis: it.jenis, lmKondisi: it.lm_kondisi }), phase) && it.awal_bongkar?.status !== 'setuju')
       throw bad('Timbangan air perhiasan dilakukan setelah dibongkar: tunggu persetujuan bongkar dari pelanggan di tablet');
     setAirRun(it.counter_id, on ? { itemId: id, phase } : null);
     await audit(it.tx_id, s.nama, on ? 'air.start' : 'air.stop', { itemId: id, phase });

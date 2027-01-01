@@ -31,6 +31,8 @@ interface Doc {
     petugas: string;
     pihak: { nama: string; nik: string; id_label?: string; id_nomor?: string; kewarganegaraan?: string | null; tgl_lahir: string | null; umur?: number | null; agama?: string | null; alamat?: string | null; hp: string | null };
     kepemilikan?: { status: string; pemilik?: string; hubungan?: string; asal: string };
+    surat_pembelian?: string | null;
+    surat_kuasa?: string | null;
     items: {
       no: number;
       jenis: string;
@@ -228,6 +230,18 @@ export default function Dokumen({ slug: slugProp }: { slug?: string }) {
               </dd>
               <dt>Asal perolehan</dt>
               <dd>{c.kepemilikan.asal}</dd>
+              {c.surat_pembelian && (
+                <>
+                  <dt>Surat pembelian</dt>
+                  <dd>{c.surat_pembelian}</dd>
+                </>
+              )}
+              {c.surat_kuasa && (
+                <>
+                  <dt>Surat kuasa pemilik</dt>
+                  <dd>{c.surat_kuasa}</dd>
+                </>
+              )}
             </>
           )}
         </dl>

@@ -33,6 +33,7 @@ const Edge = lazy(() => import('./pages/admin/Edge'));
 const Finance = lazy(() => import('./pages/admin/Finance'));
 const Rekonsiliasi = lazy(() => import('./pages/admin/Rekonsiliasi'));
 const UangMasuk = lazy(() => import('./pages/admin/UangMasuk'));
+const KonfirmasiHarga = lazy(() => import('./pages/admin/KonfirmasiHarga'));
 const Checker = lazy(() => import('./pages/admin/Checker'));
 const HeadStore = lazy(() => import('./pages/admin/HeadStore'));
 const PenugasanCounter = lazy(() => import('./pages/admin/PenugasanCounter'));
@@ -73,6 +74,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/finance" element={<Finance />} />
           <Route path="/finance/rekonsiliasi" element={<Rekonsiliasi />} />
           <Route path="/finance/masuk" element={<UangMasuk />} />
+          <Route path="/finance/harga" element={<KonfirmasiHarga />} />
           <Route path="/checker" element={<Checker />} />
           <Route path="/headstore" element={<HeadStore />} />
           <Route path="/headstore/counter" element={<PenugasanCounter />} />

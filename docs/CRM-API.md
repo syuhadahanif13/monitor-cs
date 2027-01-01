@@ -970,12 +970,11 @@ Selain nama produk, `price_class` logam mulia pada transaksi jual bisa berisi:
 | `price_class` | Kapan | `price_per_gram` |
 |---|---|---|
 | `K24* + Rp10.000 (LM brand lain)` | Brand selain Raja Emas dan ANTAM, kondisi bagus | harga `K24*` + Rp10.000 |
-| `LM rusak: K24* + Rp10.000` | ANTAM / brand lain rusak; XRF dan timbangan air ≥ 99,99% | harga `K24*` + Rp10.000 |
-| `LM rusak: K24*` | ANTAM / brand lain rusak; XRF > 99,90% dan timbangan air > 99,50% | harga `K24*` |
-| `LM rusak: K23` | ANTAM / brand lain rusak; hasil di bawah itu | harga `K23` |
+| `K24* + Rp10.000 (LM tidak dikenal)` | Merek tidak dikenal, kondisi bagus | harga `K24*` + Rp10.000 |
+| `K24*`, `K24 (99.5%)`, `K23`, dst. | LM rusak, semua merek: kelas karat seperti perhiasan | harga kelas itu |
 | `Pilih produk LM` | Masih diperiksa, produk belum dipilih petugas | `null` |
 
-Bila timbangan air dilewati, XRF saja yang menentukan. Sejak 1.16.0, `LM rusak: K24*` dan `LM rusak: K23` harus dikonfirmasi Head Store sebelum transaksi bisa lanjut. Status konfirmasinya tidak dikirim lewat API: selama menunggu, kunjungan tetap `in_progress` di `step` `cek` atau `validasi`.
+Kelas `K5 (diterima hanya setelah dibongkar & uji XRF 2)` dengan harga `null` bisa muncul pada item yang belum selesai diperiksa. Sejak 1.16.0, LM rusak kelas `K24*`, `K24 (99.5%)`, dan `K23` harus dikonfirmasi Head Store sebelum transaksi bisa lanjut. Status konfirmasinya tidak dikirim lewat API: selama menunggu, kunjungan tetap `in_progress` di `step` `cek` atau `validasi`.
 
 Total kunjungan:
 - `estimate_value`: jumlah `value` tahap awal, yaitu estimasi yang disetujui pelanggan.
@@ -1023,7 +1022,7 @@ Setiap transaksi jual menghasilkan dua dokumen yang ditandatangani pelanggan di 
 | `identity_check.result` | `verified` = cocok dengan data kependudukan. `override` = tidak dicocokkan, alasannya di `override_reason`: pelanggan memakai SIM atau paspor, layanan verifikasi sedang tidak tersedia, atau akun demo. |
 | `identity_check.reused_from_previous_visit` | `true` = pelanggan sudah terverifikasi di kunjungan sebelumnya, sehingga tidak diverifikasi ulang |
 | `payout` | Bank tujuan transfer. Nomor rekening **hanya 4 digit terakhir** (`account_last4`), untuk keamanan. `null` bila penjual dibayar tunai. |
-| `payment.method` | `transfer` atau `tunai` (jual: cara penjual menerima uang; beli: cara pelanggan membayar); beli juga `campuran` = dibayar lewat beberapa pembayaran, lihat `payment.parts`. Jual: sejak 1.16.0 `tunai` hanya untuk jumlah sampai Rp10.000.000 |
+| `payment.method` | `transfer` atau `tunai` (jual: cara penjual menerima uang; beli: cara pelanggan membayar); beli juga `campuran` = dibayar lewat beberapa pembayaran, lihat `payment.parts`. Jual sejak 1.16.0: di bawah Rp10.000.000 selalu `tunai`, di atasnya selalu `transfer`, tepat Rp10.000.000 bisa keduanya |
 | `payment.cash_received` | Beli tunai / campuran: uang tunai yang diterima (untuk kembalian), bila dicatat |
 | `payment.cash_amount` | Beli `campuran`: bagian total yang dibayar tunai. `null` untuk metode lain |
 | `payment.transfer_amount` | Beli `campuran`: bagian total yang dibayar transfer (`cash_amount + transfer_amount` = total). `null` untuk metode lain |
@@ -1204,7 +1203,7 @@ Belum ada. Tarik berkala dengan `updated_since`. Bila dibutuhkan, hubungi tim Ra
 
 | Versi | Tanggal | Perubahan |
 |---|---|---|
-| 1.16.0 | 2027-01-01 | Kepemilikan: nilai baru `Bukan milik pribadi` di `ownership.status` dan `survey.ownership` (menggantikan `Milik keluarga` untuk transaksi baru); alasan batal baru `tanpa_surat_kuasa`; `stamp_duty` 0 bila pelanggan membawa materai sendiri; jual tunai maksimal Rp10.000.000. Tidak ada field baru. Dokumentasi dilengkapi untuk hal yang sudah dikirim sebelumnya: `payment.parts`, alasan `tolak_bongkar`, kelas harga logam mulia, dan teks `purity_source` |
+| 1.16.0 | 2027-01-01 | Kepemilikan: nilai baru `Bukan milik pribadi` di `ownership.status` dan `survey.ownership` (menggantikan `Milik keluarga` untuk transaksi baru); alasan batal baru `tanpa_surat_kuasa`; `stamp_duty` 0 bila pelanggan membawa materai sendiri; jual di bawah Rp10.000.000 dibayar tunai dan di atasnya lewat transfer; LM rusak dihargai menurut kelas karat. Tidak ada field baru. Dokumentasi dilengkapi untuk hal yang sudah dikirim sebelumnya: `payment.parts`, alasan `tolak_bongkar`, kelas harga logam mulia, dan teks `purity_source` |
 | 1.15.0 | 2026-12-29 | Jual dipisah menjadi Jual Perhiasan dan Buyback LM: `transaction_subtype` dan filter `subtype` di `/visits`, `service_subtype` dan `visit.subtype` di `/queue-calls`. `transaction_type` tetap `jual`; **isi berubah:** `transaction_type_label` kini `Jual Perhiasan` / `Buyback LM`, jadi pakai `transaction_type`, bukan teks labelnya, untuk logika |
 | 1.14.0 | 2026-12-28 | Jual: biaya admin bank Rp6.500 untuk transfer ke rekening selain BCA di bawah Rp20.000.000 — `totals.bank_fee` |
 | 1.13.0 | 2026-12-22 | Jual: biaya e-meterai Rp12.000 dipotong dari total nota — `totals.stamp_duty`; `final_value` dan `estimate_value` tetap nilai emas sebelum potongan |

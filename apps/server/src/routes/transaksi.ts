@@ -51,6 +51,7 @@ import { batalPanggil, catatLayanan, layaniPanggilan, panggil, rapikanTiket, tik
 import { labelDariJawaban, simpanLatih } from '../airlatih.ts';
 import { keepAirRead, readAirFrame } from '../airvision.ts';
 import { docUrl } from '../documents.ts';
+import { putuskanKedaluwarsa } from './konfirmasiharga.ts';
 import { hargaJualCabang } from '../hargajual.ts';
 import { cariPelangganIonbit } from '../ionbitpelanggan.ts';
 import {
@@ -59,6 +60,7 @@ import {
   autoWhatsApp,
   bad,
   batalkan,
+  kirimHasilPeriksa,
   cakupanFinance,
   cleanAlasan,
   counterForStaff,
@@ -879,6 +881,8 @@ export async function transaksiRoutes(app: FastifyInstance) {
   app.post('/api/tx/:id/step', async (req) => {
     const s = staffOf(req);
     const { id } = req.params as { id: string };
+    // a price-change request past its 30 minutes is settled first (latest price)
+    await putuskanKedaluwarsa(id);
     // One read instead of two (remote database): the branch check uses the loaded transaction.
     const tx = await loadTx(id);
     if (!tx || tx.branch.id !== s.branchId) throw new HttpError(404, 'Transaksi tidak ditemukan');
@@ -907,6 +911,9 @@ export async function transaksiRoutes(app: FastifyInstance) {
     // the screens move to the new step right away; the full state (timeline) follows one round trip later
     sendTx(t.counter_id, { ...tx, step, ...(tx.jenis === 'beli' ? { pembayaran: null } : {}) });
     await publishTx(t.counter_id);
+    // Jual: the check is finished (moving past "cek" the first time): the gold content goes to the customer
+    if (tx.jenis === 'jual' && keys.indexOf(step) > keys.indexOf('cek') && keys.indexOf(tx.step) <= keys.indexOf('cek'))
+      void kirimHasilPeriksa(id).catch((e) => req.log.error(e, 'WhatsApp hasil pemeriksaan'));
     return { ok: true };
   });
 
@@ -919,10 +926,13 @@ export async function transaksiRoutes(app: FastifyInstance) {
     if (t.status !== 'aktif' && !belumBayar) throw bad('Transaksi tidak aktif');
     // The payment was recorded and Finance is checking it: money may already be on the account, so Finance decides first.
     if (belumBayar && t.masuk_diajukan_at) throw bad('Pembayaran sedang diverifikasi Head Store / Finance — minta pembayaran dikembalikan ke CS dulu bila pembeli tidak jadi');
-    const b = await batalkan(t, cleanAlasan(t.jenis, req.body, true), 'petugas', s.nama);
+    const alasanBatal = cleanAlasan(t.jenis, req.body, true);
+    const b = await batalkan(t, alasanBatal, 'petugas', s.nama);
     await audit(id, s.nama, 'tx.cancel', { ...b, alasan: teksPembatalan(b), status: t.status });
     stopWeighing(t.counter_id);
     await publishTx(t.counter_id);
+    // the outlet does not accept the gold (anomalous content): the customer still gets the check result
+    if (t.jenis === 'jual' && alasanBatal.kode === 'emas_tidak_memenuhi') void kirimHasilPeriksa(id).catch((e) => req.log.error(e, 'WhatsApp hasil pemeriksaan'));
     return { ok: true };
   });
 

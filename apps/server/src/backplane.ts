@@ -6,8 +6,8 @@
 // Camera frames do NOT go over the shared room channel: each counter has its own binary channel
 // (mcs:frame:<counterId>), subscribed only by the processes that hold a screen of that counter, and the
 // process holding the edge stops publishing while nobody else listens. Server code that needs a picture
-// without a screen (photo proof, AI scale reading) reads the latest one from a Redis key (snapshot), kept
-// at most once a second per camera. With FRAME_REDIS_URLS the frame channels and snapshots live on their own Redis
+// without a screen (photo proof, AI scale reading) asks the process holding the edge for the current picture, which
+// writes it to a Redis key (snapshot) once (FRAME_SNAPSHOT=berkala: every picture, at most once a second). With FRAME_REDIS_URLS the frame channels and snapshots live on their own Redis
 // servers (shards): a counter always uses the shard its id hashes to, and the room channel stays on REDIS_URL. Before, every frame went to every process (±14× fan-out in production).
 import { createHash, randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
@@ -25,9 +25,13 @@ const ROOM = 'mcs:room';
 const FRAME = 'mcs:frame:';
 /** No other process listens to a counter's frames: stop publishing for this long (a new listener says so at once). */
 const SEPI_MS = 10_000;
-/** Snapshot of the newest picture per camera in Redis: written at most this often, kept this long. */
+/** Snapshot of the newest picture per camera in Redis: written at most this often (FRAME_SNAPSHOT=berkala), kept this long. */
 const SNAP_EVERY_MS = 900; // below 1 s, so an edge that sends one picture a second refreshes it every time
 const SNAP_TTL_MS = 20_000;
+/** A snapshot at most this old is used as it is; an older one, the process holding the edge is asked for the current picture. */
+const SNAP_SEGAR_MS = 1500;
+/** How long a process waits for the process holding the edge to write the snapshot it asked for. */
+const SNAP_TUNGGU_MS = 1500;
 
 export const backplaneEnabled = () => !!env.redisUrl;
 
@@ -92,11 +96,15 @@ export interface FrameStat {
   webp: number;
   webpBytes: number;
   snapshotBytes: number;
+  /** Snapshots this process asked another process for, asked of this process and written, and not answered in time. */
+  snapshotMinta: number;
+  snapshotJawab: number;
+  snapshotGagal: number;
 }
 const stats = new Map<string, FrameStat>();
 export function frameStat(counterId: string): FrameStat {
   let s = stats.get(counterId);
-  if (!s) stats.set(counterId, (s = { published: 0, publishedBytes: 0, received: 0, receivedBytes: 0, skippedSepi: 0, skippedFps: 0, webp: 0, webpBytes: 0, snapshotBytes: 0 }));
+  if (!s) stats.set(counterId, (s = { published: 0, publishedBytes: 0, received: 0, receivedBytes: 0, skippedSepi: 0, skippedFps: 0, webp: 0, webpBytes: 0, snapshotBytes: 0, snapshotMinta: 0, snapshotJawab: 0, snapshotGagal: 0 }));
   return s;
 }
 export const frameStats = () => stats;
@@ -150,6 +158,9 @@ function onRoomMessage(raw: Buffer) {
     if (ev.o === originId) return;
     // Someone started listening to a counter's frames: publish them again right away.
     if (ev.t === 'frame_watch') sepiSampai.delete(String(ev.counterId));
+    // snapshot asked for / written: between the processes concerned only
+    if (ev.t === 'snap_req') return jawabSnapshot(ev);
+    if (ev.t === 'snap_ok') return void menunggu.get(String(ev.id))?.();
     for (const fn of handlers) fn(ev);
   } catch {
     /* event rusak diabaikan */
@@ -260,21 +271,111 @@ export function publishFrame(counterId: string, cam: string, at: number, jpeg: (
 }
 
 // ---------- Snapshots: the newest picture of a camera for any process ----------
-const snapAt = new Map<string, number>();
+// The process holding the edge keeps the newest picture of each camera in memory. A process that needs one it does not
+// have (photo proof, AI reading) publishes snap_req; the holder writes that one picture to Redis and answers snap_ok. Before,
+// every picture of every camera went to Redis about once a second whether anybody needed it or not.
 const snapKey = (counterId: string, cam: string) => `mcs:snap:${counterId}:${cam}`;
+const mulaiProses = Date.now();
+/** Newest picture per camera that came straight from the edge (or device camera) connected to this process. */
+const lokal = new Map<string, { at: number; jpeg: () => Buffer }>();
+/** Picture time last written per snapshot key, by the periodic writer and on request. */
+const berkalaAt = new Map<string, number>();
+const ditulisAt = new Map<string, number>();
+/** Does this process hold the counter's edge now? (realtime.ts sets it; an edge that moved to another process stops answering here.) */
+let pemegang: (counterId: string) => boolean = () => true;
+export const aturPemegang = (fn: (counterId: string) => boolean) => void (pemegang = fn);
 
-/** Keep the newest picture in Redis (at most once a second per camera) for photo proof / AI on other processes. */
+const snapshotBerkala = () => env.frameSnapshot === 'berkala' || Date.now() - mulaiProses < env.frameSnapshotPeralihanMs;
+
+/** A picture from the edge connected here: remembered for requests, and (FRAME_SNAPSHOT=berkala or right after start) written at most once a second. */
 export function simpanSnapshot(counterId: string, cam: string, at: number, jpeg: () => Buffer) {
-  const sh = shard(counterId);
-  if (!sh) return;
+  if (!shard(counterId)) return;
   const k = snapKey(counterId, cam);
-  if (at - (snapAt.get(k) ?? 0) < SNAP_EVERY_MS) return;
-  snapAt.set(k, at);
+  lokal.set(k, { at, jpeg });
+  if (!snapshotBerkala() || at - (berkalaAt.get(k) ?? 0) < SNAP_EVERY_MS) return;
+  berkalaAt.set(k, at);
+  void tulisSnapshot(counterId, cam, at, jpeg);
+}
+
+async function tulisSnapshot(counterId: string, cam: string, at: number, jpeg: () => Buffer): Promise<boolean> {
+  const sh = shard(counterId);
+  if (!sh) return false;
+  const k = snapKey(counterId, cam);
   const head = Buffer.alloc(8);
   head.writeDoubleBE(at);
   const v = Buffer.concat([head, jpeg()]);
   frameStat(counterId).snapshotBytes += v.length;
-  sh.pub.set(k, v, 'PX', SNAP_TTL_MS).catch(gagalKirim);
+  try {
+    await sh.pub.set(k, v, 'PX', SNAP_TTL_MS);
+    ditulisAt.set(k, at);
+    return true;
+  } catch (e) {
+    gagalKirim(e);
+    return false;
+  }
+}
+
+/** Another process asked for a camera's picture: the process holding the edge writes its newest one and says so. */
+function jawabSnapshot(ev: any) {
+  const counterId = String(ev.counterId ?? '');
+  const cam = String(ev.cam ?? '');
+  const k = snapKey(counterId, cam);
+  const f = lokal.get(k);
+  const maxAgeMs = Math.min(60_000, Math.max(1000, Number(ev.maxAgeMs) || 10_000));
+  if (!f || Date.now() - f.at > maxAgeMs || !pemegang(counterId)) return;
+  frameStat(counterId).snapshotJawab++;
+  void (async () => {
+    // the same picture is already in Redis (asked twice in a row): no second write
+    const ok = ditulisAt.get(k) === f.at || (await tulisSnapshot(counterId, cam, f.at, f.jpeg));
+    if (ok) publish({ t: 'snap_ok', id: ev.id, counterId, cam, at: f.at });
+  })();
+}
+
+/** Requests waiting for snap_ok, by request id. */
+const menunggu = new Map<string, () => void>();
+/** One request per camera at a time; callers at the same moment share it. */
+const berjalan = new Map<string, Promise<void>>();
+
+function mintaSnapshot(counterId: string, cam: string, maxAgeMs: number): Promise<void> {
+  const k = snapKey(counterId, cam);
+  let p = berjalan.get(k);
+  if (p) return p;
+  const id = randomUUID();
+  const s = frameStat(counterId);
+  s.snapshotMinta++;
+  p = new Promise<void>((selesai) => {
+    const t = setTimeout(() => {
+      s.snapshotGagal++;
+      selesai();
+    }, SNAP_TUNGGU_MS);
+    menunggu.set(id, () => {
+      clearTimeout(t);
+      selesai();
+    });
+    publish({ t: 'snap_req', id, counterId, cam, maxAgeMs });
+  }).finally(() => {
+    menunggu.delete(id);
+    berjalan.delete(k);
+  });
+  berjalan.set(k, p);
+  return p;
+}
+
+/**
+ * The current picture of a camera whose edge is on another process: the snapshot in Redis when it is at most 1.5 s
+ * old (FRAME_SNAPSHOT=berkala, a server of the previous version, or asked for a moment ago), else the process holding
+ * the edge is asked to write it (up to 1.5 s). Null when there is no picture at most maxAgeMs old.
+ */
+export async function ambilSnapshotSegar(counterId: string, cam: string, maxAgeMs = 10_000): Promise<{ at: number; buf: Buffer } | null> {
+  const muda = (s: { at: number } | null, batas: number) => !!s && Date.now() - s.at <= batas;
+  const ada = await ambilSnapshot(counterId, cam);
+  if (muda(ada, Math.min(maxAgeMs, SNAP_SEGAR_MS))) return ada;
+  if (!pub || pub.status !== 'ready') return muda(ada, maxAgeMs) ? ada : null;
+  await mintaSnapshot(counterId, cam, maxAgeMs);
+  // answered, or not in time (the holder may be a server of the previous version that writes every second): read it again
+  const baru = await ambilSnapshot(counterId, cam);
+  const pilih = baru && (!ada || baru.at >= ada.at) ? baru : ada;
+  return muda(pilih, maxAgeMs) ? pilih : null;
 }
 
 /**

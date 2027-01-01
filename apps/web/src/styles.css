@@ -502,6 +502,15 @@ html, body { max-width: 100%; overflow-x: clip; }
 .devxrf-grade.muted-grade { background: rgba(255,255,255,.12); color: rgba(255,255,255,.6); }
 .devxrf-wait-note { display: flex; gap: 8px; align-items: center; color: rgba(255,255,255,.7); font-size: 13px; margin-top: 10px; line-height: 1.4; }
 .devxrf-wait-note .dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--gold-2); animation: pulse 1.2s infinite; }
+.estimasi-xrf1 { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: #faf6ee; border: 1px solid var(--line); }
+.estimasi-xrf1-judul { font-weight: 800; font-size: 13px; margin-bottom: 8px; }
+.estimasi-xrf1-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.estimasi-xrf1-grid > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.estimasi-xrf1-grid .muted { font-size: 12px; }
+.estimasi-xrf1-grid b { font-size: 16px; }
+.estimasi-xrf1-nilai { color: var(--gold-dark, #8a6a1f); }
+.estimasi-xrf1-catatan { font-size: 12px; margin-top: 8px; }
+@media (max-width: 560px) { .estimasi-xrf1-grid { grid-template-columns: 1fr; } }
 .xrf-pdf-opt { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; font-size: 12px; }
 
 /* =====================================================================
@@ -2786,6 +2795,11 @@ html body .page h1.tb-judul, .tb-judul { margin: 0; font-size: 24px; line-height
 .tl-label { font-size: 13px; line-height: 18px; color: var(--fg-text-2); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .tb-langkah li.done .tl-label { color: var(--fg-title); }
 .tb-langkah li.now .tl-label { color: var(--fg-text); font-weight: 600; }
+/* CS console: an earlier step is a button back to it */
+.tb-langkah .tl-kembali { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; border-radius: 8px; }
+.tb-langkah .tl-kembali .tl-label { text-decoration: underline dotted; text-underline-offset: 3px; }
+.tb-langkah .tl-kembali:hover .tl-label, .tb-langkah .tl-kembali:focus-visible .tl-label { text-decoration: underline solid; }
+.tb-langkah .tl-kembali:hover .tl-no { box-shadow: 0 0 0 4px var(--primary-100); }
 @media (max-width: 760px) { .tb-langkah { padding: 16px 12px 4px; } .tl-label { font-size: 11px; white-space: normal; } }
 
 /* tata letak dua kolom */
@@ -3955,10 +3969,19 @@ html body.hs-nav-atas .hs-akun::before { content: ''; width: 1px; height: 20px; 
 .hs-nama { font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text-primary); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .hs-keluar { width: 40px; height: 40px; border-radius: 20px; border: 1px solid #D4D4D4; background: #fff; display: grid; place-items: center; cursor: pointer; padding: 0; flex: none; }
 .hs-keluar:hover { background: var(--error-50); border-color: #FECACA; }
-/* lebar: menu tepat di tengah header, satu baris */
+/* lebar: menu di tengah header, satu baris. Grid, bukan posisi absolut: menu yang panjang (Finance: 6 item) tidak
+   lagi menimpa lokasi/judul di kanannya; judul itu menyusut dengan elipsis di sisa ruang. */
 @media (min-width: 1100px) {
-  html body.hs-nav-atas .topbar.topbar .topnav-slot { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
-  html body.hs-nav-atas .topbar.topbar .where { max-width: calc(50% - 215px - 260px); }
+  html body.hs-nav-atas .topbar.topbar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr) auto; grid-auto-flow: column; }
+  html body.hs-nav-atas .topbar.topbar > * { grid-row: 1; }
+  html body.hs-nav-atas .topbar.topbar .brand { grid-column: 1; }
+  html body.hs-nav-atas .topbar.topbar .topnav-slot { grid-column: 3; }
+  html body.hs-nav-atas .topbar.topbar .where { grid-column: 4; justify-self: end; max-width: 100%; margin-left: 16px; }
+  html body.hs-nav-atas .topbar.topbar .who { grid-column: 5; }
+}
+/* 1100–1439 px: no room left for the location/title next to a long menu (the page heading already says it) */
+@media (min-width: 1100px) and (max-width: 1439px) {
+  html body.hs-nav-atas .topbar.topbar:has(.hs-topnav-item:nth-child(6)) .where { display: none; }
 }
 /* sempit: logo + akun di baris atas, menu pil di baris kedua */
 @media (max-width: 1099px) {

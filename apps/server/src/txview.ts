@@ -20,7 +20,8 @@ function phase(row: any, prefix: 'awal' | 'val', xrf: XrfPoint[]): PhaseData {
     // logam mulia checked by its code: the photo's storage path becomes its URL
     acuan: ((a) => (a?.sumber === 'lm' ? { ...a, foto: fileUrl(a.foto) } : (a ?? null)))(row[`${prefix}_acuan`]),
     airLewat: row[`${prefix}_air_lewat`] ?? null,
-    ...(prefix === 'awal' ? { bongkar: row.awal_bongkar ?? null } : {}),
+    // damaged logam mulia: the photo after opening it becomes its URL
+    ...(prefix === 'awal' ? { bongkar: ((b) => (b?.foto ? { ...b, foto: fileUrl(b.foto) } : (b ?? null)))(row.awal_bongkar) } : {}),
   };
 }
 
@@ -171,6 +172,14 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     staff: { id: t.staff_id, nama: t.s_nama, foto: fileUrl(t.s_foto) },
     customer: t.customer,
     survey: t.survey,
+    // the request without the stored price lists (only their K24* goes to the screens)
+    konfirmasiHarga: t.konfirmasi_harga
+      ? {
+          ...t.konfirmasi_harga,
+          lama: { hargaMurni: Number(t.konfirmasi_harga.lama?.hargaMurni) },
+          baru: { hargaMurni: Number(t.konfirmasi_harga.baru?.hargaMurni) },
+        }
+      : null,
     hargaMurni: t.harga_murni,
     biayaMeterai: Number(t.biaya_meterai ?? 0),
     biayaTransfer: Number(t.biaya_transfer ?? 0),
@@ -444,6 +453,8 @@ function buildTimeline(logs: any[], items: Item[], jenis: Transaction['jenis']):
               ? 'Permintaan ulasan Google dikirim ke WhatsApp Anda'
               : d.kind === 'hasil_cek'
                 ? 'Hasil Cek Emas dikirim ke WhatsApp Anda'
+                : d.kind === 'hasil_periksa'
+                  ? 'Hasil pemeriksaan kandungan emas dikirim ke WhatsApp Anda'
                 : d.kind === 'po_dibuat'
                   ? 'Bukti pemesanan (PO) dikirim ke WhatsApp Anda'
                   : d.kind === 'po_tiba'

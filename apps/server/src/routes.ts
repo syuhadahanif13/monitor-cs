@@ -9,6 +9,7 @@ import { transaksiRoutes } from './routes/transaksi.ts';
 import { financeRoutes } from './routes/finance.ts';
 import { rekonsiliasiRoutes } from './routes/rekonsiliasi.ts';
 import { uangMasukRoutes } from './routes/uangmasuk.ts';
+import { konfirmasiHargaRoutes } from './routes/konfirmasiharga.ts';
 import { headStoreRoutes } from './routes/headstore.ts';
 import { revisiRoutes } from './routes/revisi.ts';
 import { chatRoutes } from './routes/chat.ts';
@@ -37,6 +38,7 @@ export async function routes(app: FastifyInstance) {
   await financeRoutes(app);
   await rekonsiliasiRoutes(app);
   await uangMasukRoutes(app);
+  await konfirmasiHargaRoutes(app);
   await headStoreRoutes(app);
   await revisiRoutes(app);
   await chatRoutes(app);

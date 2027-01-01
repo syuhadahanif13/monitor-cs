@@ -21,24 +21,32 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 |---|---|---|
 | Jual Perhiasan & Buyback LM | Jual dipisah menjadi dua jenis transaksi: **Jual Perhiasan** (tanpa logam mulia) dan **Buyback LM** (hanya logam mulia), dengan label dan filter sendiri di konsol, Riwayat, Checker, dan surat persetujuan. Tiket antrian, API CRM, dan API antrian ikut membedakannya. Migrasi `0042_buyback_lm.sql`, `0043_antrian_buyback_lm.sql` | [5.5b](#55b-jual-logam-mulia-merek-kondisi-dan-cek-kode-lm) |
 | CPU, RAM, suhu edge | Edge Linux 1.8.2 mengirim `edge_sumber_daya` tiap 60 detik (load, CPU % total dan per core, RAM, swap, suhu CPU/SoC, uptime, RSS proses edge) dibaca dari `/proc` dan `/sys/class/thermal`; server mencatat satu baris log per heartbeat (`[edge] sumber_daya {…}`) dan mengekspos `monitor_cs_edge_cpu_persen`, `monitor_cs_edge_load1`, `monitor_cs_edge_ram_pakai_persen`, `monitor_cs_edge_suhu_celsius` per `edge_id` di `/metrics` | [16.2](#162-video-h265h264-webrtc) |
+| Jual di bawah Rp10 juta tunai | Jual dengan total di bawah Rp10.000.000 (`BATAS_TUNAI`, `jualHanyaTunai`) hanya dibayar tunai: tablet tidak menampilkan pilihan transfer saat TTD BAST, server menolak `metode: transfer` | [5.6](#56-persetujuan-validasi-bast) |
+| Di bawah Rp5 juta tanpa catatan materai | Nota tidak menampilkan baris materai bila tidak ada potongan; Head Store tidak melihat label e-meterai; antrean e-meterai untuk transaksi di bawah Rp5.000.000 dibuang, tidak dikirim | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
+| Timbangan air wajib | Tombol *Skip* dihapus; `POST /api/items/:id/air-lewat` hanya menerima `{phase, batal: true}` untuk membatalkan skip lama, selain itu ditolak "Timbangan air wajib dan tidak bisa dilewati" | [5.4b](#54b-timbangan-air-alfa-mirage--matsuhaku-tws-153) |
+| Karat dan Penanggung Jawab | Kolom *Kelas* di tampilan pelanggan menjadi **Karat**; kotak tanda tangan nota *Diperiksa Oleh* menjadi **Penanggung Jawab** tanpa baris peran | [7](#7-aturan-bisnis-berat-kadar-karat-harga) |
+| Semua unsur hasil uji | Laporan hasil pelanggan (`/laporan/:slug`) dan tablet menampilkan semua unsur XRF tiap barang (`komposisi`, `NAMA_UNSUR`), bukan hanya Au/Ag/Cu; laporan juga memuat tabel *Semua barang yang diperiksa* | [5.5](#55-uji-kadar-xrf-pedx--pdf--server) |
+| Hasil pemeriksaan ke WhatsApp | Jual: begitu pemeriksaan pertama selesai (lewat tahap *cek*), atau transaksi dibatalkan karena emas tidak memenuhi, pelanggan otomatis menerima kandungan emas tiap barang dan tautan laporan (`hasil_periksa`, sekali per transaksi) | [5.11](#511-template-whatsapp) |
+| Surat pembelian dan surat kuasa | Tablet menanyakan *Apakah ada surat pembelian emas ini?* (Ada / Tidak ada), tercatat di transaksi dan surat kepemilikan. Emas **bukan milik sendiri** (Jual/Tukar): CS wajib mengunggah **Surat Kuasa dan KTP** pemilik (foto/PDF, privat) sebelum pindah ke Persetujuan dan sebelum pelanggan menandatangani. Migrasi `0044_surat_kuasa.sql`, disatukan ke `berkas_wajib` oleh `0046_berkas_wajib.sql` | [5.6](#56-persetujuan-validasi-bast) |
+| Konfirmasi harga oleh Finance | Harga cabang berubah saat Jual berjalan (belum TTD BAST): konsol CS menampilkannya, CS menekan *Minta konfirmasi Finance*, Finance memilih **harga awal** atau **harga terbaru** di menu **Harga** (`/finance/harga`). Tidak dijawab dalam 30 menit → harga terbaru otomatis. Selama menunggu pelanggan tidak bisa TTD. Migrasi `0045_konfirmasi_harga.sql` | [7](#7-aturan-bisnis-berat-kadar-karat-harga) |
 | PO (pre-order) beli LM | LM yang belum ada di store dipesan dan **dibayar lunas** sekarang (harga dikunci, tanpa DP, tidak bisa dibatalkan setelah dibayar). Tunai cukup divalidasi Head Store; ada transfer → Finance memverifikasi. Head Store menandai **Barang tiba** di menu **PO** (`/po`), pelanggan dikabari WhatsApp, lalu CS memulai pengambilan dengan **Ambil PO** di konsol (store yang sama), mengisi nomor seri, pelanggan TTD serah terima. Migrasi `0036_po_beli.sql` | [6a](#6a-alur-beli-emas) |
 | Biaya admin transfer selain BCA | Jual di bawah Rp20.000.000 yang ditransfer ke rekening selain BCA dipotong biaya admin bank Rp6.500, ke blu dan BCA Syariah Rp2.500 (tunai, BCA, dan Rp20 juta ke atas tidak); tablet menampilkannya saat bank dipilih, nota menulisnya di *Biaya Adm Bank & Materai*, Finance membayar total setelah potongan. Migrasi `0037_biaya_transfer.sql` | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | E-meterai atau TTD kertas | **E-meterai dinyalakan/dimatikan admin pusat di Pengaturan; selama mati semua surat TTD kertas dan Jual tidak dipotong biaya materai.** Bila menyala: CS memilih surat kepemilikan dibubuhi e-meterai (bawaan) atau ditandatangani di kertas dengan meterai tempel, sampai CS menandatangani nota. Migrasi `0038_meterai_kertas.sql` | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
 | Edge akun CS bergantian | Edge yang login dengan akun CS dipakai semua CS cabang, satu transaksi bergantian: tetap di counter yang transaksinya berjalan, pindah ke transaksi yang paling lama menunggu begitu selesai, kembali ke counter tablet akun bila tidak ada transaksi. Hanya di server, edge tidak perlu diperbarui | [8](#edge-linux-orange-pi--mini-pc--laptop) |
 | Harga per store oleh CS / Head Store | Menu **Harga** (`/harga`): CS, Head Store, dan admin cabang mengubah harga Jual (Harga per Karat, Harga Kami Beli LM) dan harga jual LM untuk Beli khusus store-nya, 0,5×–2× harga pusat, berlaku sampai harga pusat produk itu berubah; tercatat di audit. Migrasi `0034_harga_manual.sql` | [7](#7-aturan-bisnis-berat-kadar-karat-harga) |
-| Skip timbangan air | CS bisa melewati timbangan air yang wajib (⏭ *Skip* + alasan); item selesai dengan hasil XRF, tablet menampilkan *Dilewati*, bisa dibatalkan selama fase masih terbuka. Migrasi `0035_air_lewat.sql` | [5.4b](#54b-timbangan-air-alfa-mirage--matsuhaku-tws-153) |
+| Skip timbangan air (dihapus) | Dulu: CS bisa melewati timbangan air yang wajib (⏭ *Skip* + alasan); item selesai dengan hasil XRF, tablet menampilkan *Dilewati*, bisa dibatalkan selama fase masih terbuka. Migrasi `0035_air_lewat.sql` | [5.4b](#54b-timbangan-air-alfa-mirage--matsuhaku-tws-153) |
 | Hasil XRF per titik langsung di tablet | Kadar Au tiap titik tampil di tablet pelanggan begitu CS menautkannya (bersamaan dengan konsol), rata-rata begitu semua titik masuk | [5.5a](#55a-alat-xrf-truex-lanscientific--tablet-edge--xrf_device_readings) |
 | Layar alat XRF live | Sumber kamera `adb:layar` (edge Linux 1.7.9): layar alat TrueX tampil live di konsol, tablet, dan `/edge` lewat sambungan ADB yang sama dengan pengambilan hasil XRF | [5.5a](#55a-alat-xrf-truex-lanscientific--tablet-edge--xrf_device_readings) |
 | Lampiran di dokumen gabungan | `/berkas/<slug>` menambah halaman *Lampiran* (foto identitas, foto uang tunai) khusus petugas yang masuk dan berhak; link pelanggan tetap tanpa lampiran | [5.9](#59-dokumen-dan-arsip) |
 | Foto uang tunai di Riwayat | Kolom Total di Riwayat menampilkan thumbnail foto uang tunai (Beli tunai, tunai + transfer, split, Jual tunai) | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | E-meterai mulai Rp5 juta | Di bawah Rp5.000.000 surat kepemilikan tidak dibubuhi e-meterai dan Jual tidak dipotong biaya materai | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
-| Jual LM per merek dan kondisi | Sesuai cheatsheet pelatihan REI: CS memilih merek (LM Raja Emas / ANTAM / brand lain) dan kondisi (bagus / rusak) tiap logam mulia di Jual. ANTAM dan brand lain kondisi bagus cukup dicek kodenya (nomor seri, berat tertera, foto); LM Raja Emas (nomor seri dicocokkan dengan invoice) dan LM rusak diuji XRF dan timbangan air. Brand lain bagus K24\* + Rp10.000/g; LM rusak dihargai dari hasil uji (K24\* + Rp10.000, K24\*, atau K23 dengan konfirmasi Head Store). Migrasi `0039_lm_merek.sql` | [5.5b](#55b-jual-logam-mulia-merek-kondisi-dan-cek-kode-lm) |
+| Jual LM per merek dan kondisi | Sesuai cheatsheet pelatihan REI: CS memilih merek (LM Raja Emas / ANTAM / brand lain) dan kondisi (bagus / rusak) tiap logam mulia di Jual. Sejak 29 Desember 2026: LM **bagus** (semua merek) cukup diuji **XRF 3 titik** tanpa timbangan air, dihargai produk LM (brand lain K24\* + Rp10.000/g); LM **rusak** mengikuti alur **Jual Perhiasan** (XRF 1, persetujuan di tablet, dilepas dari kemasan — LM tidak dikenal juga dibelah — dan difoto, XRF 2, timbangan air) dan dihargai per gram menurut kelas karat. LM rusak kelas K24\*, K24 (99.5%), dan K23 menunggu konfirmasi Head Store. LM Raja Emas: nomor seri dicocokkan dengan invoice. Migrasi `0039_lm_merek.sql` | [5.5b](#55b-jual-logam-mulia-merek-kondisi-dan-cek-kode-lm) |
 | Kode SNI 8880:2025 | Pita karat dan cap kode mengikuti tabel *Standard Cap Kode* SNI 8880:2025 (cheatsheet pelatihan): 916 = K21, 875 = K20, 833 = K19, 750 = K17, 700 = K16, 420 = K9, 375 = K8, 300 = K6; 99,00–99,89% = K23, 99,90% ke atas K24, 99,99% emas murni | [7](#7-aturan-bisnis-berat-kadar-karat-harga) |
 | Beli LM tunai tanpa Finance | Beli yang dibayar tunai saja (tunai, atau split yang semua bagiannya tunai) cukup divalidasi Head Store: begitu divalidasi transaksi `dibayar` dan langsung ke serah terima, tidak masuk *Uang masuk* Finance. Ada transfer → tetap Head Store lalu Finance | [6a](#6a-alur-beli-emas) |
 | Beli LM tanpa batas tunai | Tunai berapa pun untuk Beli (juga bagian tunai di split / tunai + transfer); batas tunai Rp10 juta tetap untuk Jual | [6a](#6a-alur-beli-emas) |
 | Update jarak jauh edge Linux (OTA) | Server mengirim perintah update (versi target, alamat paket, SHA-256) ke edge Linux lewat koneksinya sendiri saat loket idle; edge mengecek lagi, pemasang root mengunduh hanya dari rilis edge, mencocokkan checksum, memasang, dan kembali ke versi lama sendiri bila versi baru tidak jalan atau tidak tersambung dalam 150 detik (juga setelah listrik mati di tengah update). Hasil tercatat di `edge_updates`, tampil di panel `/edge`, dan dibaca watcher DevOps lewat `/api/ops/edge-versions`. `EDGE_OTA` bawaan mati. Butuh edge Linux 1.7.8 yang dipasang manual sekali | [Update jarak jauh](#update-jarak-jauh-edge-linux-ota) |
 | Index trigram pencarian | Migrasi `0032_pg_trgm.sql` memasang `pg_trgm` dan 5 index GIN untuk pencarian `ILIKE '%kata%'` (nomor dan nama pelanggan transaksi, kode dan nama barang, keterangan mutasi bank). Di staging dan produksi index ini sudah dipasang DevOps pada 27 Des 2026, jadi migrasinya tidak mengubah apa pun di sana; database baru atau hasil restore ikut mendapatnya | [14](#14-database) |
-| Frame kamera hemat server | Gambar kamera hanya ke proses yang memegang layar counter itu (channel Redis per counter, binary), tidak disiarkan bila tidak ada yang menonton, paling banyak 5 gambar/detik per kamera dan lebar 1280 px; foto bukti dan AI memakai snapshot di Redis; `/metrics` untuk DevOps dan skrip uji beban. Butuh edge Linux 1.7.7 untuk upload binary | [16.1](#161-frame-kamera-di-antara-proses-server-redis) |
+| Frame kamera hemat server | Gambar kamera hanya ke proses yang memegang layar counter itu (channel Redis per counter, binary), tidak disiarkan bila tidak ada yang menonton, paling banyak 5 gambar/detik per kamera dan lebar 1280 px; foto bukti dan AI meminta snapshot ke proses pemegang edge hanya saat dibutuhkan (`FRAME_SNAPSHOT`); `/metrics` untuk DevOps dan skrip uji beban. Butuh edge Linux 1.7.7 untuk upload binary | [16.1](#161-frame-kamera-di-antara-proses-server-redis) |
 | Penugasan counter & antrian sinkron | Head Store menugaskan CS ke counter (*Head Store → Counter*); CS juga bisa memilih counter sendiri di konsol atau dengan memasang tablet, dan pilihannya menimpa penugasan Head Store. Satu counter satu CS. `GET /counters` di API antrian mengikuti penugasan ini (`staff.assigned_by`), jadi CS di layar antrian sama dengan Monitoring CS | [Tablet pelanggan](#tablet-pelanggan) · [12](#12-referensi-api) · [panduan antrian](docs/ANTRIAN-API.md#52-get-counters) |
 | Split pembayaran ke dua rekening | CS membagi dana Jual ke dua rekening di tahap Surat persetujuan; rekening 2 boleh atas nama orang lain (suami/istri, anak, …) dengan KTP kedua dan pernyataan hubungan dari penjual; tablet meminta dan mengecek kedua rekening; Finance wajib mengunggah bukti untuk tiap transfer | [5.6](#56-persetujuan-validasi-bast) · [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | Finance v2 & tampilan HP | Tab Proses / Selesai / Semua, saringan grup · cabang · petugas · periode di panel *Filter*, tombol *Revisi* / *Konfirmasi*; di HP daftar saja, detail layar penuh dengan tombol tetap di bawah, *Pesan* di menu bawah | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
@@ -59,7 +67,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 | Timbangan edge Head Store bergantian | Counter yang dilayani satu edge Head Store berbagi timbangannya: satu counter menimbang pada satu waktu, dari *Mulai uji timbangan* sampai berat ditetapkan atau dibatalkan; counter lain mendapat *Timbangan sedang dipakai Counter N*. Seperti XRF yang sudah bergantian | [8](#edge-linux-orange-pi--mini-pc--laptop) |
 | Edge akun Head Store | Edge yang login dengan akun Head Store terpasang di satu counter dan melayani semua CS di sana | [8](#edge-linux-orange-pi--mini-pc--laptop) |
 | Tablet mengikuti tahap CS | Tahap cek yang selesai tetap tampil di tablet pelanggan (dan di konsol) sampai CS menekan **Selanjutnya** atau membuka tahap lain; begitu juga barang yang selesai, sampai CS membuka barang berikutnya. Uji yang sedang berjalan selalu tampil. Migrasi `0040_tahap_tablet.sql` | [6](#6-alur-kerja-di-counter-8-tahap) |
-| Bongkar perhiasan | Setelah XRF 1, pelanggan menyetujui pembongkaran di tablet, lalu XRF 2 dan timbangan air. Ditanya ulang untuk setiap item perhiasan: tolak di satu item = item itu dikembalikan dan item lain lanjut; tolak di item terakhir = tidak jadi | [6](#6-alur-kerja-di-counter-8-tahap) |
+| Bongkar perhiasan | Setelah XRF 1, pelanggan menyetujui pembongkaran di tablet, lalu XRF 2 dan timbangan air. Ditanya ulang untuk setiap item perhiasan: tolak di satu item = item itu dikembalikan dan item lain lanjut; tolak di item terakhir = tidak jadi. Hasil 5K setelah dibongkar (XRF 2) tetap diterima; batas normal 6K. Selama XRF 1, kartu XRF di konsol CS menampilkan *Estimasi harga dari XRF 1*: kadar, karat, harga per gram, dan estimasi (berat bersih × harga per gram) | [6](#6-alur-kerja-di-counter-8-tahap) |
 | Pelanggan lama IONBIT | Pelanggan dari CRM IONBIT dikenali; No. HP dan status ulasan Google terisi | [5.8](#58-identitas-pelanggan-ktp--verifikasi-dukcapil-atau-sim--paspor) |
 | Bukti tunai & ulasan | Foto serah terima uang tunai wajib dan tampil di Finance; ulasan Google ditandai dengan foto bukti | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | E-meterai | Surat Keterangan Kepemilikan dibubuhi e-meterai lewat ezMeterai setelah pelanggan tanda tangan | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
@@ -485,7 +493,7 @@ Hasil tersimpan dengan sumber `kamera` beserta foto bukti dari kamera. Bila angk
 otomatis, atur area layarnya di kartu yang sama (*Atur area layar timbangan air*; disimpan di `counters.air_roi`).
 CS tetap memeriksa angka sebelum mencatat — titik desimal pada layar tertentu bisa terbaca keliru.
 
-**Melewati timbangan air (skip).** Bila timbangan air wajib (Koin, Logam mulia, dan Perhiasan setelah disetujui
+**Melewati timbangan air (skip) — sudah dihapus.** Timbangan air sekarang wajib: tombol *Skip* tidak ada lagi dan server menolak skip baru. Skip yang tersimpan sebelumnya tetap berlaku dan masih bisa dibatalkan. Dulu: bila timbangan air wajib (Koin, Logam mulia, dan Perhiasan setelah disetujui
 dibongkar) tetapi tidak bisa dilakukan (alat rusak, dsb.), CS menekan **⏭ Skip** di samping *Mulai uji timbangan air*
 dan memilih atau mengetik alasan (`POST /api/items/:id/air-lewat {phase, alasan}`). Syaratnya: sudah ada titik XRF
 dan belum ada hasil timbangan air di fase itu. Item lalu dihitung selesai dengan **kadar dari XRF** (`itemSelesai`
@@ -516,18 +524,24 @@ Mengikuti *Pengecekan Logam Mulia* di cheatsheet pelatihan REI. Untuk setiap ite
 kondisi: bagus|rusak, serial}` (`items.lm_merek`, `lm_kondisi`, `lm_serial`, migrasi 0039; audit `item.lm_info`). Pindah ke
 persetujuan ditolak selama merek dan kondisi belum dipilih.
 
-| Merek, kondisi | Cara cek | Harga per gram |
+Merek **LM tidak dikenal** (`tidak_dikenal`) untuk LM yang mereknya tidak dikenal; kondisi bagus dihargai seperti
+brand lain (K24\* + Rp10.000), kondisi rusak wajib dibelah selain dilepas dari kemasan.
+
+Sejak **29 Desember 2026** kondisi menentukan alurnya (`jenisAlur`): LM **bagus** mengikuti alur sendiri
+(`JENIS_LM_BAGUS`), LM **rusak** mengikuti alur **Perhiasan**. Server, konsol, dan tablet memakai alur ini untuk semua
+pemeriksaan (`perluBongkar`, `wajibAir`, `itemSelesai`, `xrfMin`).
+
+| Kondisi (semua merek) | Cara cek | Harga per gram |
 |---|---|---|
-| LM Raja Emas (bagus atau rusak) | XRF dan timbangan air; **nomor seri wajib** dicatat dan dicocokkan dengan invoice | produk LM (buyback LM Raja Emas), juga bila kemasan terbuka atau rusak |
-| ANTAM, bagus | kode LM (di bawah) | produk LM ANTAM yang dipilih CS |
-| Brand lain (UBS, King Halim, Lotus Archi, Galeri 24, Hartadinata, …), bagus | kode LM | K24\* + Rp10.000 (`LM_TAMBAH_K24`) |
-| ANTAM atau brand lain, rusak | XRF dan timbangan air | `hargaLmRusak`: rata-rata XRF ≥ 99,99% dan timbangan air ≥ 99,99% → K24\* + Rp10.000; XRF > 99,90% dan timbangan air > 99,50% → K24\*; selain itu K23. K24\* dan K23 menunggu konfirmasi Head Store (lihat Syarat transaksi jual). Bila timbangan air dilewati, XRF saja yang menentukan |
+| Bagus | **XRF 3 titik saja** (`LM_XRF_BAGUS`), tanpa timbangan air dan tanpa bongkar; LM Raja Emas: **nomor seri wajib** dicocokkan dengan invoice | LM Raja Emas dan ANTAM: produk LM yang dipilih CS (kadar ≥ 99,5%); brand lain (UBS, King Halim, Lotus Archi, Galeri 24, Hartadinata, …): K24\* + Rp10.000 (`LM_TAMBAH_K24`) |
+| Rusak | **sama dengan Jual Perhiasan** (alur `JENIS_LM_RUSAK`): XRF 1 (5 titik) → persetujuan di tablet pelanggan → LM **wajib dilepas dari kemasannya**, dan **LM tidak dikenal wajib dibelah** juga (`tindakanLmRusak`) → CS **memotret LM** (`POST /api/items/:id/bongkar-foto {image}` → `items.awal_bongkar.foto`, audit `item.bongkar_foto`; uji XRF 2 baru bisa dimulai setelah foto ada) → XRF 2 → timbangan air; rata-rata XRF 2 dipakai bawaan | **kelas karat** (K24\*, K24 (99,5%), K23 … seperti perhiasan) × berat bersih; termasuk batas 6K / 5K setelah dibongkar. K24\*, K24 (99.5%), dan K23 menunggu konfirmasi Head Store (lihat Syarat transaksi jual) |
 
-Kode LM tercatat yang berubah menjadi tidak berlaku (merek diganti ke LM Raja Emas, atau kondisi ke rusak) dihapus
-bersama beratnya, dan item harus diuji. Item yang dicek kodenya sebelum aturan ini (tanpa merek) tetap berlaku. Nota
-menulis merek dan kondisi, serta nomor seri LM Raja Emas.
+Sebelumnya ANTAM dan brand lain kondisi bagus dicek dengan **kode LM** dan LM rusak dihargai `hargaLmRusak` (K24\* +
+Rp10.000 / K24\* / K23). Item yang sudah dicek kodenya sebelum aturan ini tetap berlaku (dan masih bisa dihapus);
+kode itu dihapus bersama beratnya bila merek atau kondisinya diganti, lalu item harus diuji. Nota menulis merek dan
+kondisi, serta nomor seri LM Raja Emas.
 
-Untuk LM yang dicek kodenya, tahap pemeriksaannya **Kode LM**: CS mengetik **nomor seri** (huruf besar, 3–40
+Untuk LM yang dicek kodenya (hanya item sebelum 29 Desember 2026), tahap pemeriksaannya **Kode LM**: CS mengetik **nomor seri** (huruf besar, 3–40
 karakter) dan **berat yang tertera** di LM, memilih **produk LM**, lalu **memotret kodenya** (kamera perangkat atau
 unggah). `POST /api/items/:id/kode-lm {serial, berat, image}` menyimpannya sebagai pengukuran untuk harga
 (`items.awal_acuan = {sumber: 'lm', serial, foto}`, berat `manual`; foto kode juga menjadi foto barang bila belum ada),
@@ -960,6 +974,7 @@ melaporkan gagal, kegagalan masuk audit log dan transaksi kembali berstatus belu
 | `dana_terkirim` | `re_dana_terkirim` | Utility | Jual: Finance mentransfer / CS menyerahkan tunai — transaksi selesai; tombol *Kirim ulang WhatsApp* |
 | `beli_selesai` | `re_beli_selesai` | Utility | Beli LM: pembeli menandatangani serah terima; tombol *Kirim ulang WhatsApp* |
 | `hasil_cek` | `re_hasil_cek` | Utility | Cek Emas: CS menyelesaikan pemeriksaan; tombol *Kirim ulang WhatsApp* |
+| `hasil_periksa` | `re_hasil_cek` (env `WA_TEMPLATE_HASIL_PERIKSA`) | Utility | Jual: otomatis sekali setelah pemeriksaan pertama selesai, atau saat dibatalkan karena emas tidak memenuhi; isi kandungan per barang dan tautan laporan |
 | `minta_ulasan` | `re_minta_ulasan` | Marketing | Tombol *Minta ulasan (WA)* di konsol setelah transaksi selesai |
 | `po_dibuat` | `re_po_dibuat` | Utility | PO beli LM lunas (tunai divalidasi Head Store / transfer diverifikasi Finance); tombol *Kirim ulang WhatsApp* selama menunggu barang |
 | `po_tiba` | `re_po_tiba` | Utility | Head Store menandai barang PO tiba; tombol *Kirim ulang WhatsApp* setelahnya |
@@ -1070,10 +1085,10 @@ Berlaku untuk Jual Perhiasan dan Buyback LM, diperiksa server (`stepGuard`, `/ap
 | Aturan | Isi |
 | --- | --- |
 | Usia di bawah 21 | Tanggal lahir wajib. Di bawah 21 tahun, surat izin orang tua diunggah CS sebelum Persetujuan. |
-| Bukan milik pribadi | Dipilih pelanggan di tablet, tanpa pilihan bawaan. Surat Kuasa dan KTP pemilik diunggah CS sebelum pelanggan bisa tanda tangan; bila tidak ada, batal dengan alasan `tanpa_surat_kuasa`. |
+| Bukan milik pribadi | Dipilih pelanggan di tablet, tanpa pilihan bawaan. Surat Kuasa dan KTP pemilik diunggah CS sebelum pelanggan bisa tanda tangan, dan sudah sebelum Persetujuan bila survei awal menyebut bukan milik sendiri; bila tidak ada, batal dengan alasan `tanpa_surat_kuasa`. |
 | Materai bawa sendiri | Nilai emas mulai Rp5 juta: surat di kertas, biaya materai Rp0, nota menulis "Materai milik pribadi". Terkunci setelah pelanggan menandatangani BAST. |
-| LM rusak K24\* / K23 | CS mengajukan, Head Store menyetujui atau menolak di `/headstore`. Hasil ukur yang berubah membatalkan konfirmasi (`sidikLm`). K24\* + Rp10.000 tidak perlu konfirmasi. |
-| Tunai | Maksimal Rp10 juta (`BATAS_TUNAI`), tepat Rp10 juta masih boleh. Beli tidak dibatasi. |
+| LM rusak K24\*, K24 (99.5%), K23 | Semua merek (`LM_RUSAK_KONFIRMASI`). CS mengajukan, Head Store menyetujui atau menolak di `/headstore`. Hasil ukur yang berubah membatalkan konfirmasi (`sidikLm`). Kelas di bawah K23 tidak perlu konfirmasi. |
+| Tunai | Di bawah Rp10 juta (`BATAS_TUNAI`) hanya tunai, di atasnya hanya transfer, tepat Rp10 juta boleh memilih. Beli tidak dibatasi. |
 
 Surat disimpan di tabel `berkas_wajib` sebagai file pribadi (`/api/tx/:id/berkas/:jenis`): hanya petugas, setiap pembukaan
 dicatat, versi lama tetap disimpan. Transaksi demo tidak memerlukan berkas dan konfirmasi.
@@ -1211,11 +1226,11 @@ Semua rumus ada di `packages/shared/src/index.ts` dan dipakai bersama oleh serve
 | Berat bersih | `berat timbangan − berat non-emas` (batu, pengait; diisi CS), dibulatkan 3 desimal (timbangan 0,001 g) |
 | Kadar | rata-rata **Au %** dari titik uji fase itu, dibulatkan 2 desimal |
 | Karat | pita `n/24`: `floor(kadar × 24 / 100)`, mis. 18K = 75,00–79,16%; ≥ 99% = 24K |
-| Kelas harga | kadar ≥ 99,90% → **K24\***, 99,50–99,89% → **K24 (99,5%)**, di bawahnya pita karat dibulatkan **ke bawah** (`floor(kadar × 24 / 100)`, maks. K23; K18 mulai 75,00%). Di bawah K5 tidak ada harga |
+| Kelas harga | kadar ≥ 99,90% → **K24\***, 99,50–99,89% → **K24 (99,5%)**, di bawahnya pita karat dibulatkan **ke bawah** (`floor(kadar × 24 / 100)`, maks. K23; K18 mulai 75,00%). **Batas terima normal 6K**; **5K diterima hanya setelah perhiasan dibongkar dan diuji XRF 2** (pelayanan kepada pelanggan, `KARAT_MIN_TERIMA` / `KARAT_MIN_SETELAH_BONGKAR`): sebelum itu kelasnya tampil *K5 (diterima hanya setelah dibongkar & uji XRF 2)* tanpa harga, dan transaksi tidak bisa lanjut. Di bawah 5K tidak diterima |
 | Harga per gram | dari **daftar harga resmi** (tabel *Harga per Karat*, wilayah cabang) untuk kelas itu |
 | Logam mulia | item berjenis *Logam mulia* dengan kadar ≥ 99,5%: CS memilih produk (LM Antam Baru / Lama / Non Sertif), harga per gram dari tabel *Harga Kami Beli*. Tanpa pilihan produk belum ada harga. Kadar < 99,5% → dihargai seperti perhiasan |
 | Nilai item | `berat bersih × harga per gram`, dibulatkan ke rupiah |
-| **Kadar untuk harga** | dipilih CS per item per fase di kartu *Kadar untuk harga*: **rata-rata XRF** (bawaan), **satu titik XRF**, atau **satu hasil timbangan air**. Bila ada hasil timbangan air, item baru selesai (dan konsol pindah item) setelah kadar dipilih. Perhiasan: kartu ini sudah tampil begitu XRF 2 selesai; bila timbangan air dilewati pilihan itu berlaku, dan hasil timbangan air pertama meminta CS memilih lagi. Pilihan terkunci setelah pelanggan menyetujui fase itu; bila pengukuran pilihan dihapus, kembali ke rata-rata XRF. Tablet, surat (`kadar_dari`), nota, label checker, dan API CRM memakai kadar pilihan ini |
+| **Kadar untuk harga** | dipilih CS per item per fase di kartu *Kadar untuk harga*: **rata-rata XRF** (bawaan), **satu titik XRF**, atau **satu hasil timbangan air**. Bila ada hasil timbangan air, item baru selesai (dan konsol pindah item) setelah kadar dipilih. Perhiasan: kartu ini sudah tampil begitu XRF 2 selesai; sejak 28 Desember 2026 **rata-rata XRF 2 dipakai bawaan** (CS tidak wajib memilih, item selesai setelah timbangan air atau dilewati), dan CS tetap boleh memilih titik / timbangan air lain secara manual. Hasil timbangan air pertama mengembalikan pilihan ke rata-rata XRF 2. Pilihan terkunci setelah pelanggan menyetujui fase itu; bila pengukuran pilihan dihapus, kembali ke rata-rata XRF. Tablet, surat (`kadar_dari`), nota, label checker, dan API CRM memakai kadar pilihan ini |
 | Fase final | hasil **validasi** jika sudah ada berat dan XRF/timbangan air, selain itu hasil cek awal |
 
 **Sumber harga: `api-harga.rajaemasindonesia.co.id`** (sheet harga pusat). Server mengambilnya tiap
@@ -1563,6 +1578,8 @@ File `apps/server/.env` (tidak ikut git). Contoh di `apps/server/.env.example`.
 | `DB_POOL_MIN` | `1` | Koneksi yang tetap dibuka per proses (database jauh: membuka koneksi baru butuh beberapa round trip) |
 | `CLUSTER_WORKERS` | `1` | Jumlah proses server dalam satu pod/container (berbagi port; satu pemimpin menjalankan loop latar) |
 | `REDIS_URL` | – | Redis pub/sub untuk beberapa proses/pod (state counter, broadcast, frame kamera per counter, snapshot gambar). Kosong = satu proses, semua lokal |
+| `FRAME_SNAPSHOT` | `permintaan` | `permintaan`: gambar kamera ditulis ke Redis hanya saat proses lain memintanya (foto bukti, AI). `berkala`: setiap gambar, paling sering sekali per detik per kamera (cara lama) |
+| `FRAME_SNAPSHOT_PERALIHAN_DETIK` | `600` | Setelah proses mulai, snapshot berkala tetap ditulis selama ini agar server versi lama saat rolling deploy tetap mendapat foto bukti; `0` = langsung hanya saat diminta |
 | `FRAME_MAX_FPS` | `5` | Gambar kamera per detik per kamera yang diambil server untuk pratinjau; kelebihannya dibuang. Lihat [16.1](#161-frame-kamera-di-antara-proses-server-redis) |
 | `METRICS_TOKEN` | – | Token Bearer untuk `GET /metrics` (Prometheus, lalu lintas frame per counter). Kosong = `/metrics` mati |
 | `EDGE_OTA` | `off` | Update jarak jauh edge Linux: `off`, `pilot` (hanya `EDGE_OTA_PILOT`), `on` (semua) |
@@ -1668,7 +1685,7 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | POST | `/api/xrf/:mid/exclude` | `{alasan}` batalkan satu titik XRF |
 | POST | `/api/items/:id/lm-info` | Jual logam mulia: `{merek: rei\|antam\|lain, kondisi: bagus\|rusak, serial}` merek, kondisi, dan nomor seri LM Raja Emas; kode LM yang tidak berlaku lagi dihapus; hanya saat cek emas |
 | POST | `/api/items/:id/kode-lm` | Jual logam mulia ANTAM / brand lain kondisi bagus: `{serial, berat, image}` catat kode LM (nomor seri, berat tertera, foto kode) sebagai ganti XRF dan timbangan; `{hapus: true}` hapus; hanya saat cek emas |
-| POST | `/api/items/:id/air-lewat` | Lewati timbangan air yang wajib: `{phase, alasan}`; `{phase, batal: true}` batalkan skip (selama fase masih terbuka) |
+| POST | `/api/items/:id/air-lewat` | Hanya `{phase, batal: true}`: batalkan skip lama (selama fase masih terbuka). Skip baru ditolak: timbangan air wajib |
 | POST | `/api/items/:id/air` | Timbangan air: `{phase, from:'device'}` (hasil alat terakhir) atau `{phase, from:'manual', beratUdara?, beratAir?, densitas?, kadar?}`; `{phase, hapus: id}` batalkan satu hasil |
 | GET | `/api/admin/latih-air` | Admin pusat: foto latih timbangan air `?status=belum\|cs\|benar\|buang&before=id`; `.tar` di `/api/admin/latih-air.tar` |
 | POST | `/api/admin/latih-air/:id` | Admin pusat: `{status:'benar', label:{layar, besar, persen, stabil}}` atau `{status:'buang'}` |
@@ -1679,6 +1696,12 @@ Semua endpoint diawali `/api`. Petugas mengirim `Authorization: Bearer <token>`.
 | POST | `/api/counters/:cid/ktp-verify` | `{ktpRef, nik, nama, tglLahir}` → verifikasi Dukcapil (pelanggan terverifikasi tidak dipanggil ulang) |
 | GET | `/api/customers/:nik` | Data pelanggan terdaftar (untuk isi otomatis & lewati verifikasi) |
 | GET | `/api/tx/:id/ktp` | Foto KTP (privat); `?ke=2` foto KTP pemilik rekening 2 (split atas nama orang lain) |
+| POST | `/api/tx/:id/berkas/:jenis` | CS: `{file}` (JPG/PNG/PDF data URL) surat wajib jual: `izin_ortu`, `surat_kuasa`, `ktp_pemilik`; versi lama tetap disimpan |
+| GET | `/api/tx/:id/berkas/:jenis` | Berkas wajib (privat, tercatat di audit `berkas.buka`; `?url=1` → tautan 2 menit) |
+| GET | `/api/tx/:id/harga-terbaru` | CS: `{berubah, lama, baru}` — harga cabang berbeda dari harga yang dikunci transaksi Jual ini |
+| POST | `/api/tx/:id/konfirmasi-harga` | CS meminta keputusan Finance (batas 30 menit) |
+| GET | `/api/finance/konfirmasi-harga` | Finance/superadmin: permintaan menunggu dan yang diputus 24 jam terakhir, dengan nilai emas pada harga awal dan terbaru |
+| POST | `/api/finance/konfirmasi-harga/:id` | Finance/superadmin: `{pilih: 'awal' \| 'baru'}` |
 | POST | `/api/tx/:id/meterai-kertas` | CS: `{kertas: true}` surat kepemilikan ditandatangani di kertas dengan meterai tempel (tidak ke ezMeterai), `{kertas: false}` kembali ke e-meterai; sampai CS menandatangani nota |
 | GET | `/api/tx/:id/lampiran` | Lampiran dokumen gabungan untuk petugas yang berhak: `{ktp, ktp2, idJenis, tunai: [{url, jumlah}]}` (foto identitas dibuka lewat `/api/tx/:id/ktp`) |
 | POST | `/api/tx/:id/paid` | Jual (setelah validasi Head Store): `{bukti}` (wajib untuk transfer, opsional untuk tunai) → selesai + WhatsApp. Beli: `{metode, bukti?, diterima?}` → tahap Serah terima; mencatat pembayar |
@@ -2045,11 +2068,24 @@ bisa di proses lain. Sejak 27 Des 2026:
   saat ada layar baru).
 - **Binary.** Edge Linux 1.7.7+ mengirim gambar sebagai pesan binary (bukan base64 di JSON) setelah server
   memberi tanda `frameBiner` di `edge_assign`; antar-proses dan ke layar juga binary.
-- **Foto bukti & AI dari proses mana pun.** Proses yang memegang edge menyimpan gambar terbaru tiap kamera
-  di Redis (`mcs:snap:<counterId>:<kamera>`, paling sering sekali per detik, berlaku 20 detik). Foto
-  baki/timbangan/timbangan air, foto KTP dari kamera, area layar timbangan, dan pembacaan AI memakai gambar
-  proses itu sendiri bila ada, kalau tidak dari snapshot. Foto timbangan air saat hasil alat masuk disimpan
-  di `mcs:airfoto:<counterId>` (6 jam).
+- **Foto bukti & AI dari proses mana pun: snapshot hanya saat diminta.** Proses yang memegang edge menyimpan
+  gambar terbaru tiap kamera di memori saja. Proses lain yang butuh gambar (foto baki/timbangan/timbangan air,
+  foto KTP dari kamera, area layar timbangan, pembacaan AI) memakai gambarnya sendiri bila ada; kalau tidak, ia
+  mengirim `snap_req` di channel `mcs:room`, lalu pemegang edge menulis **satu** gambar terbaru kamera itu ke Redis
+  (`mcs:snap:<counterId>:<kamera>`, berlaku 20 detik) dan menjawab `snap_ok`. Tunggu paling lama 1,5 detik;
+  snapshot yang umurnya ≤ 1,5 detik dipakai langsung tanpa meminta lagi, dan beberapa permintaan untuk kamera yang
+  sama sekaligus memakai satu permintaan. Tidak ada gambar ≤ batas umur (edge mati/kamera tidak mengirim):
+  pesan error yang sama seperti sebelumnya, dan CS mengunggah foto. Gambar yang diminta lalu disimpan ke storage dan
+  dicatat di database persis seperti sebelumnya. Foto timbangan air saat hasil alat masuk tetap disimpan di
+  `mcs:airfoto:<counterId>` (6 jam), sekali per pengukuran.
+  - Sebelum 29 Des 2026 setiap gambar setiap kamera ditulis ke Redis sekitar sekali per detik walaupun tidak ada yang
+    memakainya: ±75% atau lebih trafik masuk Redis per counter aktif di mode H.264.
+  - `FRAME_SNAPSHOT=berkala` mengembalikan cara lama. Setelah proses mulai, snapshot berkala tetap ditulis selama
+    `FRAME_SNAPSHOT_PERALIHAN_DETIK` (bawaan 600), agar server versi lama yang masih berjalan saat rolling deploy (hanya
+    membaca kunci, tidak meminta) tetap mendapat foto bukti. Server baru juga membaca snapshot berkala server lama.
+  - Metrik: `mcs_frame_snapshot_requests_total` (diminta proses ini), `mcs_frame_snapshot_answered_total` (ditulis
+    proses ini sebagai pemegang edge), `mcs_frame_snapshot_timeouts_total` (tidak dijawab dalam 1,5 detik),
+    `mcs_frame_snapshot_bytes_total` (byte yang ditulis).
 - Saat rolling deploy, server lama dan baru sempat berjalan bersama: gambar dari edge di server lama tetap
   tampil di layar server baru, tetapi gambar dari edge di server baru tidak sampai ke layar di server lama
   sampai semua pod baru.
@@ -2069,7 +2105,8 @@ Hasil ukur lokal (3 proses server + Redis, 3 counter × 4 kamera, edge 10 gambar
 `Authorization: Bearer <METRICS_TOKEN>`. Per proses (label `proses`) dan per counter (label `counter`):
 `mcs_frame_published_total`, `mcs_frame_published_bytes_total`, `mcs_frame_received_total`,
 `mcs_frame_received_bytes_total`, `mcs_frame_skipped_no_viewer_total`, `mcs_frame_skipped_fps_total`,
-`mcs_frame_snapshot_bytes_total`, `mcs_frame_subscribed`. Satu scrape mengenai satu worker; jumlahkan per pod.
+`mcs_frame_snapshot_bytes_total`, `mcs_frame_snapshot_requests_total`, `mcs_frame_snapshot_answered_total`,
+`mcs_frame_snapshot_timeouts_total`, `mcs_frame_subscribed`. Satu scrape mengenai satu worker; jumlahkan per pod.
 Di Redis: `PUBSUB NUMSUB mcs:frame:<counterId>` dan `PUBSUB CHANNELS 'mcs:frame:*'`.
 
 **Dua shard frame.** `FRAME_REDIS_URLS=redis://frame-0:6379,redis://frame-1:6379` memindahkan `mcs:frame:*`, `mcs:snap:*`,

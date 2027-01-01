@@ -104,6 +104,8 @@ export async function suratKepemilikanPdf(
   const own = c.kepemilikan;
   kv('Status emas', own.status + (own.pemilik ? ` — pemilik ${own.pemilik} (${own.hubungan})` : ''));
   kv('Asal perolehan', own.asal);
+  kv('Surat pembelian', c.surat_pembelian);
+  kv('Surat kuasa pemilik', c.surat_kuasa);
   doc.y += 6;
 
   // ---- Items

@@ -58,7 +58,9 @@ test('syarat transaksi jual', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE
     const r = await app.inject({ method, url, headers: who ? { authorization: `Bearer ${who.tok}` } : {}, ...(payload ? { payload } : {}) });
     return { status: r.statusCode, body: r.json() as any };
   };
-  const hargaTabel = { sumber: 'uji', diperbarui: new Date().toISOString(), wilayahKarat: { id: 'w', nama: 'Uji' }, wilayahBeli: { id: 'b', nama: 'Uji' }, karat: { 'K24*': 1_400_000, K23: 1_300_000 }, lm: {} };
+  const hargaTabel = { sumber: 'uji', diperbarui: new Date().toISOString(), wilayahKarat: { id: 'w', nama: 'Uji' }, wilayahBeli: { id: 'b', nama: 'Uji' }, karat: { 'K24*': 1_400_000, 'K24 (99.5%)': 1_380_000, K23: 1_300_000, K22: 1_200_000 }, lm: {} };
+  const xrf = (item: string, phase: string, au: number, dua = false) =>
+    q(`INSERT INTO xrf_measurements (row_hash, counter_id, item_id, phase, au, elements, measured_at, setelah_bongkar) SELECT gen_random_uuid()::text, t.counter_id, i.id, $2, $3, '{}', now(), $4 FROM items i JOIN transactions t ON t.id = i.tx_id WHERE i.id = $1`, [item, phase, au, dua]);
   let n = 0;
   /** A running jual with one jewellery item: 100% gold at Rp1.000.000/g, so grams × 1 juta = its value. */
   const mulai = async (o: { step: string; gram?: number; lahir?: string | null; approved?: boolean; meterai?: number; lm?: [number, number]; jenis?: string }) => {
@@ -75,6 +77,12 @@ test('syarat transaksi jual', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE
       [tx.id, o.lm ? 'Logam mulia' : 'Lainnya', `SJ${x}${n}`, o.gram ?? 5, o.lm ? 'antam' : null, o.lm ? 'rusak' : null, JSON.stringify([{ id: randomUUID(), kadar: o.lm?.[1] ?? 100, sumber: 'manual', at: new Date().toISOString() }])],
     );
     await q(`INSERT INTO xrf_measurements (row_hash, counter_id, item_id, phase, au, elements, measured_at) SELECT gen_random_uuid()::text, (SELECT t.counter_id FROM items i JOIN transactions t ON t.id = i.tx_id WHERE i.id = $1), $1, 'awal', $2, '{}', now() FROM generate_series(1,5)`, [it.id, o.lm?.[0] ?? 100]);
+    if (o.lm) {
+      // a damaged bar follows the jewellery flow: XRF 1 above, taken out of its packaging with a photo, XRF 2, water scale
+      const at = new Date().toISOString();
+      await q(`UPDATE items SET awal_bongkar = $2, awal_air = $3 WHERE id = $1`, [it.id, JSON.stringify({ status: 'setuju', at, foto: 'item/2026-12-01/uji.jpg' }), JSON.stringify([{ id: randomUUID(), kadar: o.lm[1], sumber: 'manual', setelahBongkar: true, at }])]);
+      await xrf(it.id, 'awal', o.lm[0], true);
+    }
     return { id: tx.id as string, item: it.id as string, token };
   };
   const step = (tx: string, to: string) => call(cs, 'POST', `/api/tx/${tx}/step`, { step: to });
@@ -92,6 +100,8 @@ test('syarat transaksi jual', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE
     assert.equal((await loadTx(lewat.id))!.status, 'aktif');
     assert.equal((await one('SELECT count(*)::int AS n FROM documents WHERE tx_id = $1', [lewat.id])).n, 0, 'tidak ada surat yang terlanjur dibuat');
     assert.equal((await final(lewat.token, 'transfer')).status, 200);
+    const kurang = await mulai({ step: 'tinjau', gram: 9.999, approved: true });
+    assert.match((await final(kurang.token, 'transfer')).body.error, /dibayar tunai/);
     const pas = await mulai({ step: 'tinjau', gram: 10, approved: true });
     assert.equal((await final(pas.token, 'tunai')).status, 200);
   });
@@ -178,13 +188,27 @@ test('syarat transaksi jual', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE
     assert.ok(!/berkasWajib|lmKonfirmasi|berkas-wajib/.test(nota));
     assert.equal((await unggah(a.id, 'surat_kuasa')).status, 400, 'setelah selesai tidak bisa diganti');
 
+    // the welcome survey already says so: both are needed before Persetujuan
+    const survei = await mulai({ step: 'cek' });
+    await q(`UPDATE transactions SET survey = '{"kepemilikan":"Bukan milik pribadi"}' WHERE id = $1`, [survei.id]);
+    assert.match((await step(survei.id, 'persetujuan')).body.error, /unggah Surat Kuasa/);
+    await unggah(survei.id, 'surat_kuasa');
+    assert.match((await step(survei.id, 'persetujuan')).body.error, /unggah KTP pemilik/);
+    await unggah(survei.id, 'ktp_pemilik');
+    assert.equal((await step(survei.id, 'persetujuan')).status, 200);
+    // files of the earlier upload (folder kuasa/) are private too
+    const { saveFile } = await import('./storage.ts');
+    const lamaPath = await saveFile('kuasa', Buffer.from('%PDF-1.4 lama'), 'pdf', true);
+    assert.equal((await app.inject({ url: `/files/${lamaPath}` })).statusCode, 404);
+
     const batal = await mulai({ step: 'persetujuan' });
     assert.equal((await call(cs, 'POST', `/api/tx/${batal.id}/cancel`, { alasanKode: 'tanpa_surat_kuasa' })).status, 200);
   });
 
-  await t.test('LM rusak: K24* dan K23 menunggu Head Store, ukur ulang membatalkan', async () => {
-    const bebas = await mulai({ step: 'cek', lm: [99.99, 99.99] });
-    assert.equal((await step(bebas.id, 'persetujuan')).status, 200, 'K24* + Rp10.000 langsung');
+  await t.test('LM rusak: K24*, K24 (99.5%), dan K23 menunggu Head Store, ukur ulang membatalkan', async () => {
+    const bebas = await mulai({ step: 'cek', lm: [92, 92] });
+    const bebasKe = await step(bebas.id, 'persetujuan');
+    assert.equal(bebasKe.status, 200, `K22 langsung: ${JSON.stringify(bebasKe.body)}`);
 
     const a = await mulai({ step: 'cek', lm: [99.95, 99.7] });
     assert.match((await step(a.id, 'persetujuan')).body.error, /ajukan konfirmasi/);
@@ -192,7 +216,7 @@ test('syarat transaksi jual', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE
     assert.match((await step(a.id, 'persetujuan')).body.error, /menunggu Head Store/);
     const antre = async () => ((await call(hs, 'GET', '/api/headstore/lm')).body.rows as any[]).find((r) => r.itemId === a.item);
     let r = await antre();
-    assert.equal(r.kelas, 'LM rusak: K24*');
+    assert.equal(r.kelas, 'K24*');
     assert.equal(r.perGram, 1_400_000);
     const jawab = (who: { tok: string }, b: object) => call(who, 'POST', `/api/headstore/lm/${a.item}`, b);
     assert.equal((await jawab(cs, { setuju: true, sidik: r.sidik })).status, 403, 'CS tidak bisa menyetujui sendiri');
@@ -204,12 +228,12 @@ test('syarat transaksi jual', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE
     await call(cs, 'POST', `/api/items/${a.item}/lm-konfirmasi`, {});
     r = await antre();
     // measured again while the Head Store was looking: an answer for the old numbers is refused
-    await q(`INSERT INTO xrf_measurements (row_hash, counter_id, item_id, phase, au, elements, measured_at) VALUES (gen_random_uuid()::text, (SELECT t.counter_id FROM items i JOIN transactions t ON t.id = i.tx_id WHERE i.id = $1), $1, 'awal', 99.5, '{}', now())`, [a.item]);
+    await xrf(a.item, 'awal', 99.5, true);
     assert.equal((await jawab(hs, { setuju: true, sidik: r.sidik })).status, 409);
     assert.equal(await antre(), undefined, 'permintaan lama hilang dari antrian');
     await call(cs, 'POST', `/api/items/${a.item}/lm-konfirmasi`, {});
     r = await antre();
-    assert.equal(r.kelas, 'LM rusak: K23');
+    assert.equal(r.kelas, 'K24 (99.5%)');
     assert.equal((await jawab(hs, { setuju: true, sidik: r.sidik })).status, 200);
     assert.equal((await step(a.id, 'persetujuan')).status, 200);
 
@@ -218,13 +242,15 @@ test('syarat transaksi jual', { skip: TEST_DATABASE_URL ? false : 'TEST_DATABASE
     assert.equal((await step(a.id, 'tinjau')).status, 200, 'tanpa ukur ulang');
     await step(a.id, 'validasi');
     await q(`UPDATE items SET val_berat = 5, val_acuan = '{"sumber":"rata"}', val_air = $2 WHERE id = $1`, [a.item, JSON.stringify([{ id: randomUUID(), kadar: 99.7, sumber: 'manual', at: new Date().toISOString() }])]);
-    await q(`INSERT INTO xrf_measurements (row_hash, counter_id, item_id, phase, au, elements, measured_at) SELECT gen_random_uuid()::text, (SELECT t.counter_id FROM items i JOIN transactions t ON t.id = i.tx_id WHERE i.id = $1), $1, 'validasi', 99.95, '{}', now() FROM generate_series(1,2)`, [a.item]);
+    for (let i = 0; i < 2; i++) await xrf(a.item, 'validasi', 99.95);
     assert.match((await step(a.id, 'tinjau')).body.error, /ajukan konfirmasi/);
     assert.equal((await call(cs, 'POST', `/api/items/${a.item}/lm-konfirmasi`, {})).status, 200);
     r = await antre();
     assert.equal(r.ulang, true);
     assert.equal((await jawab(hs, { setuju: true, sidik: r.sidik })).status, 200);
     assert.equal((await step(a.id, 'tinjau')).status, 200);
+    const k23 = await mulai({ step: 'cek', lm: [97, 97] });
+    assert.match((await step(k23.id, 'persetujuan')).body.error, /ajukan konfirmasi/, 'K23 juga');
     // at Persetujuan or later when the rule was released: not blocked
     const lama = await mulai({ step: 'validasi', lm: [99.95, 99.7], approved: true });
     assert.equal((await step(lama.id, 'tinjau')).status, 200);

@@ -40,6 +40,12 @@ import {
   type Pembatalan,
   type TxJenis,
   kurangSerial,
+  titikTampil,
+  jenisAlur,
+  JENIS_LM_BAGUS,
+  LM_XRF_BAGUS,
+  perluFotoBongkar,
+  tindakanLmRusak,
 } from '@rajaemas/shared';
 import { sendWhatsApp, waEnabled } from '../wa.ts';
 import { audit, one, pool, q } from '../db.ts';
@@ -262,6 +268,18 @@ export async function autoWhatsApp(txId: string, kind?: WaKind) {
   await publishTx(tx.counter.id);
 }
 
+/**
+ * Jual: the gold content of every item with a result goes to the customer over WhatsApp, once per transaction: when
+ * CS finishes the check, or when CS cancels because the gold does not qualify (anomalous content).
+ */
+export async function kirimHasilPeriksa(txId: string) {
+  if (!waEnabled()) return;
+  if (await one(`SELECT 1 FROM audit_log WHERE tx_id = $1 AND action = 'tx.whatsapp' AND data->>'kind' = 'hasil_periksa'`, [txId])) return;
+  const tx = await loadTx(txId);
+  if (!tx || tx.jenis !== 'jual' || tx.demo || !tx.items.some((it) => titikTampil(it))) return;
+  await autoWhatsApp(txId, 'hasil_periksa');
+}
+
 export const phaseCols = (p: Phase) => (p === 'awal' ? 'awal' : 'val');
 export const parsePhase = (v: unknown): Phase => {
   if (v !== 'awal' && v !== 'validasi') throw bad('phase harus awal/validasi');
@@ -336,7 +354,7 @@ export function cekEstimasi(v: unknown): string | null {
   return d;
 }
 
-/** A damaged LM priced K24* or K23 waits for the Head Store's confirmation of these very measurements. Not for demo. */
+/** A damaged LM of a high karat class (LM_RUSAK_KONFIRMASI) waits for the Head Store's confirmation of these very measurements. Not for demo. */
 function konfirmasiLm(tx: Transaction, it: Transaction['items'][number], p: PhaseData) {
   if (tx.demo || !lmPerluKonfirmasi(tx, it, p)) return;
   const k = lmKonfirmasiKini(tx, it, p);
@@ -363,35 +381,45 @@ export function stepGuard(tx: Transaction, to: StepKey) {
   const cek = tx.jenis === 'cek';
   if (to === 'persetujuan' || (cek && to === 'selesai')) {
     need(tx.items.length > 0, 'Tambahkan minimal 1 item');
+    need(tx.konfirmasiHarga?.status !== 'menunggu', 'Harga berubah: menunggu keputusan Finance (harga awal atau terbaru)');
     for (const it of tx.items) {
       // jual of a logam mulia: brand and condition first; ANTAM / other brand in good condition by its code (serial +
       // photo + weight on the bar), LM REI and damaged bars by XRF and water scale (items from before the rule: no brand)
-      const kode = kodeLmItem(it) && (lmPakaiKode(tx.jenis, it) || !it.lmMerek);
+      // a bar checked by its code before 29 Dec 2026 keeps it; since then every bar is tested (jenisAlur)
+      const kode = kodeLmItem(it);
+      const alur = jenisAlur(it);
       const kurangLm = it.lmMerek || !kodeLmItem(it) ? lmInfoKurang(tx.jenis, it) : null;
       if (kurangLm) need(false, `Item ${it.no}: ${kurangLm}`);
       if (lmPakaiKode(tx.jenis, it) && !kode && !it.awal.xrf.length && !it.awal.airs?.length) need(false, `Item ${it.no}: catat kode LM (nomor seri, berat, foto kode)`);
       need(it.awal.berat != null, `Item ${it.no}: berat belum ditetapkan`);
       need(kode || it.awal.xrf.length > 0 || !!it.awal.airs?.length, `Item ${it.no}: belum ada hasil XRF / timbangan air`);
-      if (!tx.demo && !kode) need(!wajibAir(it.jenis) || !!it.awal.airs?.length || airDilewati(it.awal), `Item ${it.no}: ${it.jenis} (barang solid) wajib diuji timbangan air`);
-      if (!tx.demo && !kode && perluBongkar(it.jenis, 'awal')) {
+      if (!tx.demo && !kode) need(!wajibAir(alur) || !!it.awal.airs?.length || airDilewati(it.awal), `Item ${it.no}: ${it.jenis} (barang solid) wajib diuji timbangan air`);
+      if (!kode && alur === JENIS_LM_BAGUS) need(it.awal.xrf.length >= LM_XRF_BAGUS, `Item ${it.no}: uji XRF LM belum ${LM_XRF_BAGUS} titik`);
+      if (!tx.demo && !kode && perluBongkar(alur, 'awal')) {
         // jewellery: XRF 1 → customer agrees to take it apart → XRF 2 → water scale
         need(bongkarSetuju(it.awal), `Item ${it.no}: ${siapTanyaBongkar(it.awal) ? 'menunggu persetujuan bongkar dari pelanggan di tablet' : `uji XRF pertama belum ${XRF_POINTS.awal} titik`}`);
+        if (perluFotoBongkar(alur)) need(!!it.awal.bongkar?.foto, `Item ${it.no}: foto logam mulia setelah ${tindakanLmRusak(it.lmMerek)} belum ada`);
         need(xrfSetelahBongkar(it.awal).length >= XRF_SETELAH_BONGKAR, `Item ${it.no}: uji XRF kedua (setelah dibongkar) belum ada`);
         need(airSetelahBongkar(it.awal).length > 0 || airDilewati(it.awal), `Item ${it.no}: timbangan air setelah dibongkar belum ada`);
       }
       need(kadarAcuan(it.awal) != null, `Item ${it.no}: pilih pengukuran yang dipakai untuk ${cek ? 'hasil' : 'harga'} (${labelAcuan(it.awal)})`);
       if (cek) continue; // no price in Cek Emas
       const h = hargaItem(tx, it, it.awal);
-      need(h.perGram != null, `Item ${it.no}: belum ada harga (${h.kelas ?? 'kadar di bawah kelas K5 di daftar harga'})`);
+      need(h.perGram != null, `Item ${it.no}: belum ada harga (${h.kelas ?? 'kadar di bawah 5K, tidak diterima'})`);
     }
   }
   if (cek) return;
   if (to === 'persetujuan') {
-    need(!tglLahirKurang(tx), 'Tanggal lahir pelanggan wajib diisi untuk transaksi jual');
-    for (const j of berkasKurang(tx, null)) need(false, `Pelanggan di bawah ${USIA_JUAL} tahun: unggah ${BERKAS_LABEL[j].toLowerCase()} dulu`);
+    // already signed (CS went back a step): the letters were settled then
+    if (!tx.approvedAt) {
+      need(!tglLahirKurang(tx), 'Tanggal lahir pelanggan wajib diisi untuk transaksi jual');
+      for (const j of berkasKurang(tx, null))
+        need(false, j === 'izin_ortu' ? `Pelanggan di bawah ${USIA_JUAL} tahun: unggah ${BERKAS_LABEL[j].toLowerCase()} dulu` : `Emas bukan milik pribadi: unggah ${BERKAS_LABEL[j]} dulu`);
+    }
     for (const it of tx.items) konfirmasiLm(tx, it, it.awal);
   }
   if (to === 'validasi') need(!!tx.approvedAt, 'Pelanggan belum menyetujui estimasi');
+  if (to === 'tinjau') need(tx.konfirmasiHarga?.status !== 'menunggu', 'Harga berubah: menunggu keputusan Finance (harga awal atau terbaru)');
   if (to === 'tinjau') {
     // Validasi = CS confirms the first check. Re-measuring is optional, but once started it must be complete,
     // or the final price would silently fall back to the first check.
@@ -406,7 +434,7 @@ export function stepGuard(tx: Transaction, to: StepKey) {
       if (p === v) konfirmasiLm(tx, it, p);
       need(kadarAcuan(p) != null, `Item ${it.no}: pilih pengukuran yang dipakai untuk harga (${labelAcuan(p)})`);
       const h = hargaItem(tx, it, p);
-      need(h.perGram != null, `Item ${it.no}: belum ada harga (${h.kelas ?? 'kadar di bawah kelas K5 di daftar harga'})`);
+      need(h.perGram != null, `Item ${it.no}: belum ada harga (${h.kelas ?? 'kadar di bawah 5K, tidak diterima'})`);
     }
   }
   if (to === 'headstore' || to === 'pembayaran' || to === 'tanda_terima' || to === 'selesai')

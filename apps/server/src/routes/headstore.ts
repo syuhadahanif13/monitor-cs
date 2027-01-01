@@ -1,7 +1,7 @@
 // Head Store: validasi transaksi jual cabangnya sebelum Finance membayar, dan pembayaran beli emas yang dicatat CS
 // sebelum Finance memverifikasi uang masuk.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { ALASAN_HEAD_STORE, LM_MEREK_LABEL, beliPerluFinance, beratBersih, faseLm, hargaItem, lmKonfirmasiKini, nilaiPhase, type LmKonfirmasi } from '@rajaemas/shared';
+import { ALASAN_HEAD_STORE, LM_MEREK_LABEL, beliPerluFinance, beratBersih, faseLm, hargaItem, lmKonfirmasiKini, nilaiPhase, xrfUntukRata, type LmKonfirmasi } from '@rajaemas/shared';
 import { audit, one, pool, q, urutCounter } from '../db.ts';
 import { type StaffSession } from '../auth.ts';
 import { loadTx, loadTxMany } from '../txview.ts';
@@ -89,11 +89,11 @@ export async function headStoreRoutes(app: FastifyInstance) {
             nama: it.nama,
             merek: it.lmMerek ? LM_MEREK_LABEL[it.lmMerek] : null,
             berat: beratBersih(p),
-            xrf: p.xrf.map((x) => x.au),
+            xrf: xrfUntukRata(p).map((x) => x.au),
             air: [...(p.airs ?? [])].reverse().find((a) => a.kadar != null)?.kadar ?? null,
             ...hargaItem(tx, it, p),
             nilai: nilaiPhase(tx, it, p),
-            foto: p.foto ?? it.awal.foto ?? null,
+            foto: it.awal.bongkar?.foto ?? p.foto ?? it.awal.foto ?? null,
             ulang: p !== it.awal,
             diajukanAt: k.diajukanAt,
             sidik: k.sidik,

@@ -1,8 +1,8 @@
-import { BATAS_TUNAI, lewatBatasTunai, XRF_POINTS, XRF_SETELAH_BONGKAR, xrfSebelumBongkar, xrfSetelahBongkar, tahapXrf, itemSelesai, kadarAcuan, karat, karatAcuan, persen, rupiah, type Item, type Phase, type TimelineEntry } from '@rajaemas/shared';
+import { BATAS_TUNAI, lewatBatasTunai, XRF_POINTS, XRF_SETELAH_BONGKAR, xrfSebelumBongkar, xrfSetelahBongkar, tahapXrf, itemSelesai, kadarAcuan, karat, karatAcuan, persen, rupiah, type Item, type Phase, type TimelineEntry, NAMA_UNSUR, jenisAlur, xrfMin } from '@rajaemas/shared';
 import { fmtTime, type FrameFeed } from '../api';
 import { SedangDiperiksa, UjiProgress } from './ui';
 
-export const ELEMENT_NAMES: Record<string, string> = { Au: 'Emas', Ag: 'Perak', Cu: 'Tembaga', Zn: 'Seng', Ni: 'Nikel', Pd: 'Paladium', Pt: 'Platina', Cd: 'Kadmium', Fe: 'Besi' };
+export const ELEMENT_NAMES: Record<string, string> = NAMA_UNSUR;
 export const ELEMENT_COLORS: Record<string, string> = { Au: '#D4AF37', Ag: '#a9b1bb', Cu: '#c46a3a', Zn: '#7f8fa6' };
 
 /**
@@ -12,13 +12,13 @@ export const ELEMENT_COLORS: Record<string, string> = { Au: '#D4AF37', Ag: '#a9b
 export function XrfReveal({ item, phase, processing, since, cek, tahap = 1 }: { item: Item | null; phase: Phase; processing: boolean; /** when CS pressed Mulai uji XRF */ since?: string; cek?: boolean; /** jewellery: XRF 2 (after taking the piece apart) counts its own shots from 1 */ tahap?: 1 | 2 }) {
   // Each stage counts its own shots: XRF 2 starts again at point 1 (not 6), with its own average.
   const points = item ? (tahap === 2 ? xrfSetelahBongkar(item[phase]) : xrfSebelumBongkar(item[phase])) : [];
-  const need = tahap === 2 ? XRF_SETELAH_BONGKAR : XRF_POINTS[phase];
+  const need = tahap === 2 ? XRF_SETELAH_BONGKAR : xrfMin(phase, item ? jenisAlur(item) : null);
   // Every point shows the moment CS links its reading, at the same time as on the CS console.
   const shown = points.length;
   const analysing = processing;
   const p = item?.[phase];
   // the final result: CS chose a measurement, or the item is done (the XRF average counts by itself)
-  const final = !!item && !!p && !analysing && (p.acuan != null || itemSelesai(p, phase, item.jenis));
+  const final = !!item && !!p && !analysing && (p.acuan != null || itemSelesai(p, phase, jenisAlur(item) ?? undefined));
   const ka = final ? kadarAcuan(p!) : null;
   const sumberAir = p?.acuan?.sumber === 'air';
   const rataLangsung = shown ? Math.round((points.slice(0, shown).reduce((n, x) => n + x.au, 0) / shown) * 100) / 100 : null;
@@ -221,6 +221,17 @@ export type AirLive = { densitas: number | null; kadar: number | null; karat: nu
 /** Shown to the customer before signing: the cash limit, louder when this transaction is above it and cash is chosen. */
 export function BatasTunai({ total, tunai }: { total: number; tunai: boolean }) {
   const lewat = lewatBatasTunai(total);
+  if (total < BATAS_TUNAI)
+    return (
+      <div className="batas-tunai" role="note">
+        <span className="ms" aria-hidden>
+          payments
+        </span>
+        <div>
+          Penjualan di bawah <b>{rupiah(BATAS_TUNAI)}</b> dibayar <b>tunai</b> di counter ini.
+        </div>
+      </div>
+    );
   return (
     <div className="batas-tunai" role="note">
       <span className="ms" aria-hidden>

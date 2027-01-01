@@ -27,6 +27,9 @@ import {
   lewatBatasTunai,
   rupiah,
   tglLahirKurang,
+  jualHanyaTunai,
+  SURAT_PEMBELIAN_OPTIONS,
+  jenisAlur,
 } from '@rajaemas/shared';
 import { audit, one, pool, q, urutCounter } from '../db.ts';
 import { randomToken, issueStaffToken, notaSlug, type StaffSession } from '../auth.ts';
@@ -34,6 +37,7 @@ import { saveFile, fileUrl, kompres, kirimFilePribadi } from '../storage.ts';
 import { publishTx } from '../realtime.ts';
 import { bankValEnabled, listBanks } from '../bankval.ts';
 import { antreMeterai } from '../meterai.ts';
+import { putuskanKedaluwarsa } from './konfirmasiharga.ts';
 import { cleanOwnership, createDocument, kepemilikanContent, pembelianContent, persetujuanContent } from '../documents.ts';
 import {
   HttpError,
@@ -353,7 +357,7 @@ export async function tabletRoutes(app: FastifyInstance) {
     const { counter, tx } = await txForDisplay(token);
     const b = (req.body ?? {}) as { itemId?: string; setuju?: boolean };
     const it = tx.items.find((x) => x.id === b.itemId);
-    if (!it || !perluBongkar(it.jenis, 'awal')) throw bad('Barang tidak memerlukan persetujuan bongkar');
+    if (!it || !perluBongkar(jenisAlur(it), 'awal')) throw bad('Barang tidak memerlukan persetujuan bongkar');
     if (tx.step !== 'welcome' && tx.step !== 'cek') throw bad('Pemeriksaan awal sudah ditutup');
     if (it.awal.bongkar) throw bad('Persetujuan bongkar barang ini sudah dijawab');
     if (!siapTanyaBongkar(it.awal)) throw bad('Uji XRF pertama barang ini belum selesai');
@@ -400,11 +404,12 @@ export async function tabletRoutes(app: FastifyInstance) {
   app.post('/api/display/:token/survey', async (req) => {
     const { token } = req.params as { token: string };
     const { counter, tx } = await txForDisplay(token);
-    const b = req.body as { sumber?: string; kepemilikan?: string; jumlah?: number };
+    const b = req.body as { sumber?: string; kepemilikan?: string; jumlah?: number; suratPembelian?: string };
     const survey = {
       sumber: b.sumber ? String(b.sumber).slice(0, 60) : undefined,
       kepemilikan: b.kepemilikan ? String(b.kepemilikan).slice(0, 60) : undefined,
       jumlah: b.jumlah ? Math.max(1, Math.min(50, Math.floor(Number(b.jumlah)))) : undefined,
+      suratPembelian: SURAT_PEMBELIAN_OPTIONS.includes(String(b.suratPembelian)) ? String(b.suratPembelian) : undefined,
     };
     await q('UPDATE transactions SET survey = $1 WHERE id = $2', [JSON.stringify(survey), tx.id]);
     await publishTx(counter.id);
@@ -428,6 +433,8 @@ export async function tabletRoutes(app: FastifyInstance) {
   app.post('/api/display/:token/approve', async (req) => {
     const { token } = req.params as { token: string };
     const { counter, tx } = await txForDisplay(token);
+    if (tx.konfirmasiHarga?.status === 'menunggu' && !(await putuskanKedaluwarsa(tx.id)).length)
+      throw bad('Harga emas baru saja berubah: mohon tunggu petugas mengonfirmasi harga');
     if (tx.step !== 'persetujuan') throw bad('Bukan tahap persetujuan');
     const { setuju, kepemilikan, signature, pernyataan, metode } = req.body as {
       setuju: boolean;
@@ -536,6 +543,8 @@ export async function tabletRoutes(app: FastifyInstance) {
     const { token } = req.params as { token: string };
     const { counter, tx } = await txForDisplay(token);
     if (tx.step !== 'tinjau') throw bad('Bukan tahap tinjau');
+    if (tx.konfirmasiHarga?.status === 'menunggu' && !(await putuskanKedaluwarsa(tx.id)).length)
+      throw bad('Harga emas baru saja berubah: mohon tunggu petugas mengonfirmasi harga');
     const b = req.body as {
       bank: string;
       bankCode?: string;
@@ -547,6 +556,7 @@ export async function tabletRoutes(app: FastifyInstance) {
     if (!b.setuju) throw bad('Centang persetujuan BAST');
     // Payout: transfer to the seller's own account (default) or cash at the counter.
     const metode: MetodeBayar = b.metode === 'tunai' ? 'tunai' : 'transfer';
+    if (metode === 'transfer' && jualHanyaTunai(tx)) throw bad('Penjualan di bawah Rp10.000.000 dibayar tunai, tidak lewat transfer');
     // One payout account only: splitting the payout over two accounts was removed.
     const norek = String(b.norek ?? '').replace(/\D/g, '');
     if (metode === 'transfer') {

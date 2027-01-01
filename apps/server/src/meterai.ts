@@ -243,6 +243,16 @@ export async function kerjakan(): Promise<void> {
 
 async function satu(m: any) {
   try {
+    // Not sent yet: a letter whose final value is below BATAS_METERAI never gets an e-meterai (also when the value fell
+    // during validation after the letter was queued).
+    if (m.status === 'antre' && !m.file_key) {
+      const d = await one('SELECT tx_id FROM documents WHERE id = $1', [m.doc_id]);
+      const tx = d && (await loadTx(d.tx_id));
+      if (tx && !perluMeterai(nilaiEmasTx(tx, 'final'))) {
+        await q(`DELETE FROM meterai WHERE doc_id = $1 AND status = 'antre' AND file_key IS NULL`, [m.doc_id]);
+        return;
+      }
+    }
     if (m.status === 'antre') await bubuhkan(m);
     else await cekHasil(m);
   } catch (e: any) {

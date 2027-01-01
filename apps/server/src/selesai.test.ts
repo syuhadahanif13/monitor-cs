@@ -29,6 +29,17 @@ test('item selesai: dengan timbangan air menunggu pilihan kadar', () => {
   assert.equal(itemSelesai({ ...dua, acuan: { sumber: 'xrf', id: 'dihapus' } }, 'awal'), false);
 });
 
+test('perhiasan setelah dibongkar: rata-rata XRF 2 dipakai bawaan, tanpa harus memilih', () => {
+  const xrf2 = [...x(80, 80, 80), ...x(70, 72).map((y) => ({ ...y, id: y.id + 'b', setelahBongkar: true }))] as PhaseData['xrf'];
+  const airs = [{ id: 'a1', kadar: 70.5, setelahBongkar: true }] as unknown as PhaseData['airs'];
+  const ph = p({ xrf: xrf2, airs, bongkar: { status: 'setuju', at: '' } });
+  assert.equal(perluPilihKadar(ph), false);
+  assert.equal(kadarAcuan(ph), 71);
+  // CS may still choose another measurement; a deleted choice asks again
+  assert.equal(kadarAcuan({ ...ph, acuan: { sumber: 'air', id: 'a1' } }), 70.5);
+  assert.equal(perluPilihKadar({ ...ph, acuan: { sumber: 'xrf', id: 'dihapus' } }), true);
+});
+
 test('barang solid (logam mulia, koin) wajib timbangan air di cek awal', () => {
   const xrf = p({ xrf: x(99.9, 99.9, 99.9, 99.9, 99.9) });
   assert.equal(itemSelesai(xrf, 'awal', 'Perhiasan'), false); // perhiasan: setelah XRF 1 masih bongkar, XRF 2, timbangan air (bongkar.test.ts)

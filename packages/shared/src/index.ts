@@ -78,6 +78,28 @@ export type StatusKepemilikan = 'Milik sendiri' | 'Bukan milik pribadi' | 'Milik
 export const KEPEMILIKAN_OPTIONS = ['Milik sendiri', 'Bukan milik pribadi'] as const satisfies readonly StatusKepemilikan[];
 /** As shown to people; the stored value of own gold stays 'Milik sendiri' (also sent to the CRM). */
 export const labelKepemilikan = (v: string | null | undefined) => (v === 'Milik sendiri' ? 'Milik pribadi' : (v ?? '–'));
+/** Finance answers a price-change request within this many minutes; after that the transaction follows the latest price. */
+export const KONFIRMASI_HARGA_MENIT = 30;
+/**
+ * The branch price changed while a jual was running (before the customer signed the BAST): CS asks Finance whether the
+ * transaction keeps the price it started with (awal) or follows the latest one (baru). Without an answer within
+ * KONFIRMASI_HARGA_MENIT the latest price applies (otomatis).
+ */
+export interface KonfirmasiHarga {
+  status: 'menunggu' | 'awal' | 'baru';
+  dimintaAt: string;
+  batasAt: string;
+  dimintaOleh: string;
+  /** K24* (Rp/g) of the price the transaction had and of the latest one */
+  lama: { hargaMurni: number };
+  baru: { hargaMurni: number };
+  diputusAt?: string | null;
+  diputusOleh?: string | null;
+  /** decided by the 30-minute limit, not by Finance */
+  otomatis?: boolean;
+}
+/** Does the customer have the purchase letter (surat pembelian) of the gold they sell? Asked on the tablet. */
+export const SURAT_PEMBELIAN_OPTIONS = ['Ada', 'Tidak ada'];
 export const JENIS_OPTIONS = ['Perhiasan', 'Logam mulia', 'Koin', 'Lainnya'];
 /**
  * Jenis transaksi dari sisi pelanggan: jual = pelanggan menjual emas (timbang + XRF), beli = pelanggan
@@ -137,6 +159,12 @@ export const ALASAN_BATAL: readonly AlasanBatal[] = [
 export const ALASAN_TOLAK_BONGKAR = { kode: 'tolak_bongkar', label: 'Pelanggan tidak bersedia perhiasan dibongkar' };
 /** Ditolak Head Store: bukan pilihan, dicatat otomatis dengan alasan Head Store sebagai catatan. */
 export const ALASAN_HEAD_STORE = { kode: 'ditolak_head_store', label: 'Ditolak Head Store' };
+/**
+ * Jual / tukar of gold that is not the customer's own (tablet answer, or the ownership statement): the owner's power of
+ * attorney and KTP (berkasKurang) must be uploaded before the customer signs, as evidence should a problem come up later.
+ */
+export const perluSuratKuasa = (tx: Pick<Transaction, 'jenis' | 'survey'>, statusMilik?: string | null) =>
+  tx.jenis !== 'beli' && tx.jenis !== 'cek' && [tx.survey?.kepemilikan, statusMilik].some((k) => !!k && k !== 'Milik sendiri');
 export const alasanBatalFor = (jenis: TxJenis, petugas: boolean) => ALASAN_BATAL.filter((a) => a.untuk.includes(jenis) && (petugas || !a.petugas));
 /** Siapa yang membatalkan, dan mengapa. Transaksi lama bisa tanpa kode. */
 export interface Pembatalan {
@@ -391,17 +419,18 @@ export interface AirLewat {
   oleh: string;
   alasan: string;
 }
-/** Quick reasons on the console for skipping the water scale (CS may also type another one). */
-export const ALASAN_LEWATI_AIR: readonly string[] = [
-  'Timbangan air rusak / tidak tersedia',
-  'Barang tidak bisa dicelup ke air',
-  'Pelanggan tidak bersedia',
-];
 
 /** Customer's answer to taking a jewellery piece apart after the first XRF test, per item. "tolak" on the last item ends the transaction. */
 export interface Bongkar {
   status: 'setuju' | 'tolak';
   at: string;
+  /**
+   * Damaged logam mulia: photo CS took of the bar after taking it out of its packaging (an unknown brand: also split
+   * open), before XRF 2 — required for the item to be done.
+   */
+  foto?: string | null;
+  fotoAt?: string | null;
+  fotoOleh?: string | null;
   /** The XRF 1 kadar the customer saw in the provisional offer when answering (the one CS chose, else the average). */
   kadar1?: { kadar: number; label: string } | null;
 }
@@ -620,10 +649,11 @@ export const MAKS_BERKAS = 10 * 1024 * 1024;
 export const dibawahUsiaJual = (tglLahir: string | null | undefined, at: Date = new Date()) => (umur(tglLahir, at) ?? USIA_JUAL) < USIA_JUAL;
 export const perluIzinOrtu = (tx: Pick<Transaction, 'jenis' | 'customer' | 'createdAt'>) =>
   tx.jenis === 'jual' && dibawahUsiaJual(tx.customer.tglLahir, new Date(tx.createdAt));
-/** Required letters of this jual still missing; `milikPribadi` = what the customer states (default: as chosen on the tablet). Demo needs none. */
+/** Required letters of this jual still missing; `milikPribadi` = what the customer states (default: as chosen on the tablet); the
+ * welcome survey saying it is someone else's counts too. Demo needs none. */
 export function berkasKurang(tx: Transaction, milikPribadi: boolean | null = tx.milikPribadi ?? null): JenisBerkas[] {
   if (tx.jenis !== 'jual' || tx.demo) return [];
-  const perlu: JenisBerkas[] = [...(perluIzinOrtu(tx) ? (['izin_ortu'] as const) : []), ...(milikPribadi === false ? (['surat_kuasa', 'ktp_pemilik'] as const) : [])];
+  const perlu: JenisBerkas[] = [...(perluIzinOrtu(tx) ? (['izin_ortu'] as const) : []), ...(perluSuratKuasa(tx, milikPribadi === false ? 'Bukan milik pribadi' : null) ? (['surat_kuasa', 'ktp_pemilik'] as const) : [])];
   return perlu.filter((j) => !tx.berkasWajib?.[j]);
 }
 /** Birth date every jual needs (the age rule); missing on a transaction started as Cek Emas or before the rule. */
@@ -667,7 +697,9 @@ export interface Transaction {
   customer: { nama: string; nik: string; hp: string; tglLahir?: string; alamat?: string; agama?: string; kota?: string; idJenis?: IdJenis; idNomor?: string; kewarganegaraan?: string };
   /** Identity check against population data (api.co.id), or a reasoned override when the service was down. */
   idv: { result: 'verified' | 'override'; referenceNumber?: string; checkedAt?: string; alasan?: string; by?: string; source?: 'pelanggan_terdaftar' } | null;
-  survey: { sumber?: string; kepemilikan?: string; jumlah?: number } | null;
+  survey: { sumber?: string; kepemilikan?: string; jumlah?: number; suratPembelian?: string } | null;
+  /** Branch price changed mid-transaction: CS's request to Finance and its decision (see KonfirmasiHarga). */
+  konfirmasiHarga?: KonfirmasiHarga | null;
   /** Jual: e-meterai fee (Rp) taken off the total paid to the seller, fixed when the transaction started; 0 = none. */
   biayaMeterai?: number;
   /** Jual: CS chose to have the ownership letter signed on paper with a physical meterai instead of e-meterai. */
@@ -974,6 +1006,14 @@ export function titikUtama(p: PhaseData): XrfPoint | null {
   return p.xrf.reduce((best, x) => (Math.abs(x.au - k) < Math.abs(best.au - k) ? x : best));
 }
 
+/** Indonesian names of the elements an XRF reading may report (others show by their symbol). */
+export const NAMA_UNSUR: Record<string, string> = { Au: 'Emas', Ag: 'Perak', Cu: 'Tembaga', Zn: 'Seng', Ni: 'Nikel', Pd: 'Paladium', Pt: 'Platina', Cd: 'Kadmium', Fe: 'Besi', Ir: 'Iridium', Ru: 'Rutenium', Rh: 'Rodium', Os: 'Osmium', W: 'Tungsten', Re: 'Renium', Sn: 'Timah', Pb: 'Timbal', Co: 'Kobalt', Cr: 'Kromium', Mn: 'Mangan', In: 'Indium', Ga: 'Galium', Ge: 'Germanium', Ti: 'Titanium', Bi: 'Bismut', Sb: 'Antimon', Si: 'Silikon', Al: 'Aluminium', Mo: 'Molibdenum', Ta: 'Tantalum', Nb: 'Niobium', Hf: 'Hafnium', V: 'Vanadium', Zr: 'Zirkonium', Se: 'Selenium', As: 'Arsen', Hg: 'Raksa', Te: 'Telurium', Tl: 'Talium' };
+/** Every element of a reading with a value above zero: gold first, then from the largest. */
+export const komposisi = (elements: Record<string, number> | null | undefined): [string, number][] =>
+  Object.entries(elements ?? {})
+    .filter(([, v]) => typeof v === 'number' && v > 0)
+    .sort((a, b) => (a[0] === 'Au' ? -1 : b[0] === 'Au' ? 1 : b[1] - a[1]));
+
 /**
  * The XRF point the customer may see (report, nota): only once CS settled the kadar (chose a point, a reading, the
  * average or typed a result) or the item is done; before that the customer sees no test point at all.
@@ -1008,7 +1048,13 @@ export const wajibAir = (jenis: string | null | undefined) => !!jenis && JENIS_W
  * customer who refuses while other items remain gets that item back (it leaves the transaction); refusing the last
  * item ends the transaction (tidak jadi, reason ALASAN_TOLAK_BONGKAR).
  */
-export const JENIS_BONGKAR: readonly string[] = ['Perhiasan'];
+/** Check flow of a damaged logam mulia in a Jual (see jenisAlur): the jewellery flow, plus a photo after opening it. */
+export const JENIS_LM_RUSAK = 'LM rusak';
+export const JENIS_BONGKAR: readonly string[] = ['Perhiasan', JENIS_LM_RUSAK];
+/** Damaged logam mulia: CS photographs the bar out of its packaging (unknown brand: split open) before XRF 2. */
+export const perluFotoBongkar = (jenis: string | null | undefined) => jenis === JENIS_LM_RUSAK;
+/** The photo after opening a damaged bar is in (or not needed for this flow). */
+export const fotoBongkarAda = (p: PhaseData, jenis: string | null | undefined) => !perluFotoBongkar(jenis) || !!p.bongkar?.foto;
 export const perluBongkar = (jenis: string | null | undefined, phase: Phase) => phase === 'awal' && !!jenis && JENIS_BONGKAR.includes(jenis);
 /** Minimum XRF 2 points (after taking the piece apart); more are allowed. */
 export const XRF_SETELAH_BONGKAR = 1;
@@ -1021,12 +1067,6 @@ export const airTahap = (p: PhaseData, phase: Phase, jenis?: string | null) => (
 export const airDiwajibkan = (jenis: string | null | undefined, phase: Phase) => phase === 'awal' && (wajibAir(jenis) || perluBongkar(jenis, phase));
 /** CS skipped the water scale of this phase (the stage shows "Dilewati"). */
 export const airDilewati = (p: PhaseData) => !!p.airLewat;
-/**
- * CS may skip a required water test: there is an XRF result to price from, no water reading of this stage yet, and
- * (jewellery) the customer agreed to take the piece apart, since the water scale comes after that.
- */
-export const bolehLewatiAir = (p: PhaseData, phase: Phase, jenis?: string | null) =>
-  airDiwajibkan(jenis, phase) && !airDilewati(p) && p.xrf.length > 0 && !airTahap(p, phase, jenis).length && (!perluBongkar(jenis, phase) || bongkarSetuju(p));
 /** XRF 1 is complete: the tablet asks the customer about taking the piece apart. */
 export const siapTanyaBongkar = (p: PhaseData) => p.berat != null && xrfSebelumBongkar(p).length >= XRF_POINTS.awal;
 export const bongkarSetuju = (p: PhaseData) => p.bongkar?.status === 'setuju';
@@ -1046,7 +1086,12 @@ export function kadarXrf1(p: PhaseData): number | null {
   return v == null ? null : Math.round(v * 100) / 100;
 }
 
-export const perluPilihKadar = (p: PhaseData): boolean => !!p.airs?.length && (!p.acuan || kadarAcuan(p) == null);
+/**
+ * CS must choose the kadar: a water-scale result is in and nothing valid is chosen. Jewellery after taking it apart
+ * (XRF 2) is the exception: the XRF 2 average counts by default (since 28 Dec 2026); CS may still choose another.
+ */
+export const perluPilihKadar = (p: PhaseData): boolean =>
+  !!p.airs?.length && (p.acuan ? kadarAcuan(p) == null : !xrfSetelahBongkar(p).length);
 
 /**
  * An item is done for a phase once it has a weight and its kadar is settled: XRF only → all points are in (the
@@ -1060,13 +1105,14 @@ export function itemSelesai(p: PhaseData, phase: Phase, jenis?: string): boolean
     return (
       siapTanyaBongkar(p) &&
       bongkarSetuju(p) &&
+      fotoBongkarAda(p, jenis) &&
       xrfSetelahBongkar(p).length >= XRF_SETELAH_BONGKAR &&
       (airSetelahBongkar(p).length > 0 || airDilewati(p)) &&
       !perluPilihKadar(p) &&
       kadarAcuan(p) != null
     );
   if (phase === 'awal' && jenis && wajibAir(jenis) && !p.airs?.length && !airDilewati(p)) return false;
-  return p.airs?.length ? !perluPilihKadar(p) : p.xrf.length >= XRF_POINTS[phase] && kadarAcuan(p) != null;
+  return p.airs?.length ? !perluPilihKadar(p) : p.xrf.length >= xrfMin(phase, jenis) && kadarAcuan(p) != null;
 }
 
 /** Short label of the chosen measurement, e.g. "XRF titik 2", "Timbangan air #1", "Rata-rata XRF (3 titik)". */
@@ -1109,15 +1155,21 @@ export const LM_KADAR_MIN = 99.5;
 /** Kadar of a logam mulia checked by its code (no XRF): fine gold, priced as its LM product. */
 export const LM_KADAR_KODE = 99.99;
 /**
- * Logam mulia in a Jual (training cheatsheet REI, "Pengecekan Logam Mulia"): CS records its brand and condition first.
- * - LM REI: tested with XRF and the water scale, serial number checked against the invoice; buyback LM REI price
- *   (also when the packaging is open or damaged).
- * - ANTAM / other brand in good condition: checked by its code (serial, weight printed on it, photo); ANTAM priced by
- *   its product, other brands K24 + Rp10.000/g.
- * - ANTAM / other brand damaged: tested with XRF and the water scale, priced by the result (hargaLmRusak).
+ * Logam mulia in a Jual: CS records its brand and condition first; the condition decides the check (jenisAlur).
+ * - Good condition (every brand): XRF only, LM_XRF_BAGUS points, no water scale and no taking apart. LM REI and ANTAM
+ *   are priced by their product (CS picks it), other brands K24* + Rp10.000/g. LM REI: serial checked on the invoice.
+ * - Damaged (every brand): the jewellery flow (XRF 1 → customer agrees to take it apart → XRF 2 → water scale), priced
+ *   per gram by its karat class like jewellery. Taking it apart = out of its packaging, and for an unknown brand
+ *   (tidak_dikenal) split open too; CS photographs it before XRF 2 (Bongkar.foto).
+ * Before 29 Dec 2026 ANTAM / other brands in good condition were checked by their code (kodeLmItem: kept for those
+ * items) and damaged bars were priced by hargaLmRusak.
  */
-export type LmMerek = 'rei' | 'antam' | 'lain';
-export const LM_MEREK_LABEL: Record<LmMerek, string> = { rei: 'LM Raja Emas', antam: 'LM ANTAM', lain: 'LM brand lain' };
+export type LmMerek = 'rei' | 'antam' | 'lain' | 'tidak_dikenal';
+export const LM_MEREK_LABEL: Record<LmMerek, string> = { rei: 'LM Raja Emas', antam: 'LM ANTAM', lain: 'LM brand lain', tidak_dikenal: 'LM tidak dikenal' };
+/** Priced K24* + Rp10.000/g in good condition (no product of their own): other known brands and unknown brands. */
+export const lmTanpaProduk = (merek: LmMerek | null | undefined) => merek === 'lain' || merek === 'tidak_dikenal';
+/** What is done to a damaged bar before XRF 2 (since 29 Dec 2026): out of its packaging; an unknown brand split open too. */
+export const tindakanLmRusak = (merek: LmMerek | null | undefined) => (merek === 'tidak_dikenal' ? 'dilepas dari kemasan dan dibelah' : 'dilepas dari kemasan');
 export type LmKondisi = 'bagus' | 'rusak';
 export const LM_KONDISI_LABEL: Record<LmKondisi, string> = { bagus: 'Bagus', rusak: 'Rusak' };
 /** Added to the K24 price per gram: other brands in good condition, and damaged bars testing 99,99%. */
@@ -1131,13 +1183,32 @@ export function lmInfoKurang(txJenis: TxJenis | null | undefined, it: Pick<Item,
   if (it.lmMerek === 'rei' && !it.lmSerial) return 'catat nomor seri LM Raja Emas (dicocokkan dengan invoice)';
   return null;
 }
-/** Checked by its code instead of XRF, scale and water scale: ANTAM or another brand in good condition. */
-export const lmPakaiKode = (txJenis: TxJenis | null | undefined, it: Pick<Item, 'jenis' | 'lmMerek' | 'lmKondisi'>) =>
-  lmJual(txJenis, it) && (it.lmMerek === 'antam' || it.lmMerek === 'lain') && it.lmKondisi === 'bagus';
+/**
+ * Checked by its code instead of XRF, scale and water scale. No longer used for new checks: since 29 Dec 2026 a
+ * good-condition bar of every brand is tested with XRF (LM_XRF_BAGUS points). Items checked by code before keep it.
+ */
+export const lmPakaiKode = (_txJenis: TxJenis | null | undefined, _it: Pick<Item, 'jenis' | 'lmMerek' | 'lmKondisi'>) => false;
+/** XRF points of a good-condition logam mulia in a Jual (first check): no water scale. */
+export const LM_XRF_BAGUS = 3;
+/** Check flow of a good-condition logam mulia in a Jual (see jenisAlur): XRF only. */
+export const JENIS_LM_BAGUS = 'LM bagus';
+/**
+ * The kind of item whose check flow this item follows. A logam mulia in a Jual follows its condition: damaged → the
+ * jewellery flow (take-apart consent, XRF 2, water scale), good → JENIS_LM_BAGUS (XRF only). Everything else, and a
+ * logam mulia in Cek Emas (no condition asked), its own kind. Pass it to perluBongkar, wajibAir, itemSelesai, …
+ */
+export function jenisAlur(it: { jenis?: string | null; lmKondisi?: LmKondisi | null }): string | null {
+  if (it.jenis === LM_JENIS && it.lmKondisi === 'rusak') return JENIS_LM_RUSAK;
+  if (it.jenis === LM_JENIS && it.lmKondisi === 'bagus') return JENIS_LM_BAGUS;
+  return it.jenis ?? null;
+}
+/** Minimum XRF points of the first check / Validasi for a flow (jenisAlur). */
+export const xrfMin = (phase: Phase, jenis?: string | null) => (phase === 'awal' && jenis === JENIS_LM_BAGUS ? LM_XRF_BAGUS : XRF_POINTS[phase]);
 /** The item was checked by its LM code (in the first check; it is never measured again in Validasi). */
 export const kodeLmItem = (it: Pick<Item, 'awal'>) => it.awal.acuan?.sumber === 'lm';
 /** Item done in this phase: as itemSelesai, and an item checked by its LM code needs nothing in Validasi. */
-export const itemBeres = (it: Pick<Item, 'awal' | 'validasi' | 'jenis'>, phase: Phase) => (phase === 'validasi' && kodeLmItem(it)) || itemSelesai(it[phase], phase, it.jenis);
+export const itemBeres = (it: Pick<Item, 'awal' | 'validasi' | 'jenis'> & Partial<Pick<Item, 'lmKondisi'>>, phase: Phase) =>
+  (phase === 'validasi' && kodeLmItem(it)) || itemSelesai(it[phase], phase, jenisAlur(it) ?? undefined);
 /** Serial number of a bar as CS types it: upper case, letters, digits, - and /, 3–40 characters (null = not valid). */
 export const serialLm = (v: unknown): string | null => {
   const s = String(v ?? '').toUpperCase().replace(/\s+/g, '').trim();
@@ -1147,15 +1218,27 @@ export const serialLm = (v: unknown): string | null => {
 type Priced = Pick<Transaction, 'hargaMurni' | 'hargaTabel'>;
 
 /** How an item is priced: the table row used, and its Rp/gram. */
-type ItemHarga = Pick<Item, 'jenis' | 'produkLm'> & Partial<Pick<Item, 'lmMerek' | 'lmKondisi'>>;
+type ItemHarga = Pick<Item, 'jenis' | 'produkLm'> & Partial<Pick<Item, 'lmMerek' | 'lmKondisi' | 'awal'>>;
+
+/** Lowest karat bought normally. */
+export const KARAT_MIN_TERIMA = 6;
+/**
+ * Lowest karat bought once the piece was taken apart and tested again (XRF 2): one karat under the normal minimum,
+ * accepted as a service to the customer.
+ */
+export const KARAT_MIN_SETELAH_BONGKAR = 5;
+/** The piece was taken apart (customer agreed) and has an XRF 2 result, in this phase or in the first check. */
+export const sudahDibongkar = (it: Partial<Pick<Item, 'awal'>>, p: PhaseData) =>
+  [p, it.awal].some((x) => !!x && bongkarSetuju(x) && xrfSetelahBongkar(x).length > 0);
+/** Lowest karat this item can be bought at: 6K, or 5K after taking the piece apart (XRF 2). */
+export const karatMinTerima = (it: Partial<Pick<Item, 'awal'>>, p: PhaseData) =>
+  sudahDibongkar(it, p) ? KARAT_MIN_SETELAH_BONGKAR : KARAT_MIN_TERIMA;
 
 /**
- * Damaged ANTAM / other-brand bar, by its test (training cheatsheet REI): XRF 99,99% and water scale 99,99% →
- * K24 + Rp10.000; XRF > 99,90% and water scale > 99,50% → K24; otherwise K23. K24 and K23 need the Head Store's
- * confirmation (lmPerluKonfirmasi). Without a water reading (skipped) the XRF alone decides. null = no XRF yet.
+ * Damaged ANTAM / other-brand bar by its test, as priced before 29 Dec 2026 (training cheatsheet REI): XRF 99,99% and
+ * water scale 99,99% → K24 + Rp10.000; XRF > 99,90% and water scale > 99,50% → K24; otherwise K23. Without a water
+ * reading (skipped) the XRF alone decides. null = no XRF yet. No longer used for a price.
  */
-export const LM_RUSAK_K24 = 'LM rusak: K24*';
-export const LM_RUSAK_K23 = 'LM rusak: K23';
 export function hargaLmRusak(t: PriceTable, p: PhaseData): { kelas: string; perGram: number | null } | null {
   const xrf = avg(p.xrf.map((x) => x.au));
   if (xrf == null) return null;
@@ -1163,8 +1246,8 @@ export function hargaLmRusak(t: PriceTable, p: PhaseData): { kelas: string; perG
   const k24 = t.karat['K24*'] ?? null;
   if (xrf + 1e-9 >= 99.99 && (air == null || air + 1e-9 >= 99.99))
     return { kelas: 'LM rusak: K24* + Rp10.000', perGram: k24 != null ? k24 + LM_TAMBAH_K24 : null };
-  if (xrf > 99.9 && (air == null || air > 99.5)) return { kelas: LM_RUSAK_K24, perGram: k24 };
-  return { kelas: LM_RUSAK_K23, perGram: t.karat['K23'] ?? null };
+  if (xrf > 99.9 && (air == null || air > 99.5)) return { kelas: 'LM rusak: K24*', perGram: k24 };
+  return { kelas: 'LM rusak: K23', perGram: t.karat['K23'] ?? null };
 }
 
 export function hargaItem(tx: Priced, it: ItemHarga, p: PhaseData): { kelas: string | null; perGram: number | null } {
@@ -1173,16 +1256,19 @@ export function hargaItem(tx: Priced, it: ItemHarga, p: PhaseData): { kelas: str
   const t = tx.hargaTabel;
   // no price list: legacy transactions (kadar × harga murni), or Cek Emas (harga murni 0 = no price at all)
   if (!t) return { kelas: `${karat(k)}K`, perGram: tx.hargaMurni ? Math.round((k / 100) * tx.hargaMurni) : null };
-  if (it.jenis === LM_JENIS && (it.lmMerek === 'antam' || it.lmMerek === 'lain')) {
-    if (it.lmKondisi === 'rusak') return hargaLmRusak(t, p) ?? { kelas: null, perGram: null };
-    if (it.lmMerek === 'lain' && it.lmKondisi === 'bagus')
-      return { kelas: 'K24* + Rp10.000 (LM brand lain)', perGram: t.karat['K24*'] != null ? t.karat['K24*'] + LM_TAMBAH_K24 : null };
-  }
+  // A damaged bar (Jual) is priced like jewellery: per gram by its karat class (below).
+  const lmRusak = it.jenis === LM_JENIS && it.lmKondisi === 'rusak';
+  if (it.jenis === LM_JENIS && lmTanpaProduk(it.lmMerek) && it.lmKondisi === 'bagus')
+    return { kelas: `K24* + Rp10.000 (${LM_MEREK_LABEL[it.lmMerek!]})`, perGram: t.karat['K24*'] != null ? t.karat['K24*'] + LM_TAMBAH_K24 : null };
   // A real bar (kadar ≥ 99.5%) is priced by its product; until CS picks the product there is no
   // price, so a bar never silently gets the top K24* price. A "bar" below 99.5% is priced as jewellery.
-  if (it.jenis === LM_JENIS && k >= LM_KADAR_MIN)
+  if (it.jenis === LM_JENIS && !lmRusak && k >= LM_KADAR_MIN)
     return it.produkLm && t.lm[it.produkLm] != null ? { kelas: it.produkLm, perGram: t.lm[it.produkLm] } : { kelas: 'Pilih produk LM', perGram: null };
   const kelas = kelasKarat(k);
+  // 5K is bought only after the piece was taken apart and tested with XRF 2 (normal minimum 6K): no price before that.
+  const n = Math.min(23, karat(k) ?? 0);
+  if (kelas && /^K\d+$/.test(kelas) && n < karatMinTerima(it, p))
+    return { kelas: `${kelas} (diterima hanya setelah dibongkar & uji XRF 2)`, perGram: null };
   return { kelas, perGram: kelas && t.karat[kelas] != null ? t.karat[kelas] : null };
 }
 
@@ -1198,9 +1284,11 @@ export interface LmKonfirmasi {
 }
 /** The measurements the price rests on now: the first check until the customer has agreed, then what Validasi measured again. */
 export const faseLm = (tx: Pick<Transaction, 'step'>, it: Item): PhaseData => (['welcome', 'cek', 'persetujuan'].includes(tx.step) ? it.awal : finalPhase(it));
-/** A damaged LM that did not test 99,99% on both: its price (K24* or K23) is confirmed by the Head Store. */
+/** Price classes of a damaged logam mulia that the Head Store confirms first: the ones worth most. */
+export const LM_RUSAK_KONFIRMASI: readonly string[] = ['K24*', 'K24 (99.5%)', 'K23'];
+/** A damaged LM (any brand) whose karat class is one of LM_RUSAK_KONFIRMASI: confirmed by the Head Store. */
 export const lmPerluKonfirmasi = (tx: Pick<Transaction, 'jenis' | 'hargaMurni' | 'hargaTabel'>, it: Item, p: PhaseData = finalPhase(it)) =>
-  lmJual(tx.jenis, it) && [LM_RUSAK_K24, LM_RUSAK_K23].includes(hargaItem(tx, it, p).kelas ?? '');
+  lmJual(tx.jenis, it) && it.lmKondisi === 'rusak' && LM_RUSAK_KONFIRMASI.includes(hargaItem(tx, it, p).kelas ?? '');
 /** What the confirmation is about: the readings, weight and price. Any change makes an earlier answer void. */
 export const sidikLm = (tx: Pick<Transaction, 'hargaMurni' | 'hargaTabel'>, it: Item, p: PhaseData = finalPhase(it)) => {
   const h = hargaItem(tx, it, p);
@@ -1285,6 +1373,9 @@ export const potonganTransfer = (tx: Transaction, phase: Phase | 'final' = 'fina
 export const potonganTx = (tx: Transaction, phase: Phase | 'final' = 'final') => potonganMeterai(tx, phase) + potonganTransfer(tx, phase);
 
 /** What changes hands: jual = gold value minus the e-meterai and bank admin fees (paid to the seller); beli = price of the bars. */
+/** Jual below BATAS_TUNAI (total without a transfer fee) is paid out in cash only: no transfer option at the BAST signature. */
+export const jualHanyaTunai = (tx: Transaction) => tx.jenis === 'jual' && totalTx({ ...tx, bank: null }, 'final') < BATAS_TUNAI;
+
 export function totalTx(tx: Transaction, phase: Phase | 'final'): number {
   const nilai = nilaiEmasTx(tx, phase);
   const m = potonganTx(tx, phase);
@@ -1566,7 +1657,7 @@ export function waMessage(tx: Transaction, origin: string): string {
  * these names, categories and bodies; a template that is not approved yet is refused by the gateway.
  * The name can be overridden per template with WA_TEMPLATE_<KEY> (e.g. WA_TEMPLATE_DANA_TERKIRIM).
  */
-export type WaKind = 'dana_diproses' | 'dana_terkirim' | 'beli_selesai' | 'hasil_cek' | 'minta_ulasan' | 'po_dibuat' | 'po_tiba';
+export type WaKind = 'dana_diproses' | 'dana_terkirim' | 'beli_selesai' | 'hasil_cek' | 'hasil_periksa' | 'minta_ulasan' | 'po_dibuat' | 'po_tiba';
 export const WA_TEMPLATES: Record<WaKind, { name: string; kategori: 'UTILITY' | 'MARKETING'; kapan: string; body: string; contoh: string[] }> = {
   dana_diproses: {
     name: 're_dana_diproses',
@@ -1599,6 +1690,15 @@ export const WA_TEMPLATES: Record<WaKind, { name: string; kategori: 'UTILITY' | 
     body:
       'Halo {{1}}, pemeriksaan emas Anda {{2}} di {{3}} sudah selesai. Hasil: {{4}}.\n\nHasil lengkap dan laporan uji kadar emas: {{5}}\n\nSimpan pesan ini sebagai bukti pemeriksaan. Terima kasih.',
     contoh: ['Siti Rahayu', 'RE/2026/00063', 'RAJA EMAS - PUSAT', '1 item, berat bersih 5,120 g, kadar emas 75,40% (18K)', 'https://monitor-cs.rajaemas.cloud/hasil/abc123'],
+  },
+  // same approved template as hasil_cek (same body and variables): Jual gets the gold content too
+  hasil_periksa: {
+    name: 're_hasil_cek',
+    kategori: 'UTILITY',
+    kapan: 'Jual: CS menyelesaikan pemeriksaan emas, atau membatalkan karena emas tidak memenuhi syarat (kandungan anomali)',
+    body:
+      'Halo {{1}}, pemeriksaan emas Anda {{2}} di {{3}} sudah selesai. Hasil: {{4}}.\n\nHasil lengkap dan laporan uji kadar emas: {{5}}\n\nSimpan pesan ini sebagai bukti pemeriksaan. Terima kasih.',
+    contoh: ['Siti Rahayu', 'RE/2026/00063', 'RAJA EMAS - PUSAT', 'item 1 kadar 75,40% (18K), Au 75,40% · Ag 4,60% · Cu 20,00%', 'Laporan uji XRF item 1 (PDF): https://monitor-cs.rajaemas.cloud/api/public/laporan/abc/pdf'],
   },
   po_dibuat: {
     name: 're_po_dibuat',
@@ -1663,6 +1763,30 @@ export function waTautan(tx: Transaction, origin: string): string {
   return ada.join(' · ');
 }
 
+/** Gold content of every item with a result, on one line (a template variable holds no line breaks): kadar, karat, elements. */
+export function ringkasKandungan(tx: Transaction): string {
+  const bagian = tx.items.flatMap((it) => {
+    const t = titikTampil(it);
+    const k = kadarAcuan(finalPhase(it));
+    if (!t || k == null) return [];
+    const unsur = komposisi(t.elements).map(([el, v]) => `${el} ${persen(v)}`).join(' · ');
+    return [`item ${it.no} ${it.nama || it.jenis} kadar ${persen(k)} (${karatAcuan(finalPhase(it)) ?? karat(k)}K)${unsur ? `, ${unsur}` : ''}`];
+  });
+  const teks = bagian.join('; ');
+  return teks.length > 700 ? `${teks.slice(0, 680)}… (lengkap di laporan)` : teks || 'belum ada hasil uji';
+}
+/** The XRF report (PDF) of every item with a result, for the links variable. */
+export function laporanTautan(tx: Transaction, origin: string): string {
+  const abs = (u: string) => (u.startsWith('/') ? origin + u : u);
+  const ada = tx.items.filter((it) => it.reportUrl && titikTampil(it)).map((it) => `Laporan uji XRF item ${it.no} (PDF): ${abs(laporanPdfUrl(it.reportUrl!))}`);
+  let teks = '';
+  for (const a of ada) {
+    if ((teks + ' · ' + a).length > WA_TAUTAN_MAKS) break;
+    teks = teks ? `${teks} · ${a}` : a;
+  }
+  return teks || origin;
+}
+
 export function waPesan(kind: WaKind, tx: Transaction, origin: string): WaPesan {
   const total = rupiah(totalTx(tx, 'final'));
   const nota = waTautan(tx, origin);
@@ -1679,6 +1803,7 @@ export function waPesan(kind: WaKind, tx: Transaction, origin: string): WaPesan 
     const ringkas = `${tx.items.length} item, berat bersih ${gram(totalBersih(tx, 'final'))}${one != null ? `, kadar emas ${persen(one)} (${karat(one)}K)` : ''}`;
     params = [tx.customer.nama, tx.no, tx.branch.nama, ringkas, nota];
   }
+  else if (kind === 'hasil_periksa') params = [tx.customer.nama, tx.no, tx.branch.nama, ringkasKandungan(tx), laporanTautan(tx, origin)];
   else if (kind === 'po_dibuat')
     params = [tx.customer.nama, tx.no, tx.branch.nama, total, `${tx.beli.length} keping logam mulia`, tanggalPanjang(tx.po?.estimasi), tx.notaUrl ? origin + tx.notaUrl : origin];
   else if (kind === 'po_tiba') params = [tx.customer.nama, tx.no, `${tx.beli.length} keping logam mulia`, tx.branch.nama, tx.notaUrl ? origin + tx.notaUrl : origin];

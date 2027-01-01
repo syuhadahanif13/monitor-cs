@@ -690,7 +690,7 @@ components:
         purity_source: { type: string, example: 'XRF titik 2', description: 'Rata-rata XRF (n titik) · XRF titik n · Timbangan air #n · Diketik petugas · Kode LM … (teks tampilan, bukan kode)' }
         karat: { type: integer, nullable: true, description: Kelas karat dari kadar (0–24) }
         fine_gold_g: { type: number, nullable: true, description: net × kadar ÷ 100 }
-        price_class: { type: string, nullable: true, description: 'Baris daftar harga: K24*, K24 (99.5%), K23…K5, atau produk / kelas logam mulia (LM rusak: K24*, LM rusak: K23, dst.)' }
+        price_class: { type: string, nullable: true, description: 'Baris daftar harga: K24*, K24 (99.5%), K23…K5, atau produk / kelas logam mulia (mis. K24* + Rp10.000 (LM brand lain)); LM rusak memakai kelas karat' }
         price_per_gram: { type: integer, nullable: true, description: Harga per gram dari daftar harga resmi untuk price_class }
         value: { type: integer, nullable: true, description: 'Nilai item tahap ini = net_weight_g × price_per_gram (Rupiah)' }
         xrf_points:
