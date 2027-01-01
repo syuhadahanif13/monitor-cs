@@ -471,7 +471,7 @@ components:
               type: string
               nullable: true
               description: Null untuk transaksi lama yang ditolak pelanggan tanpa alasan
-              enum: [harga_tidak_cocok, banding_tempat_lain, hasil_tidak_sesuai, stok_tidak_ada, dana_belum_cukup, cara_bayar, pikir_dulu, berubah_pikiran, proses_lama, dokumen_kurang, tanpa_surat_kuasa, emas_tidak_memenuhi, salah_input, lainnya, ditolak_head_store, null]
+              enum: [harga_tidak_cocok, banding_tempat_lain, hasil_tidak_sesuai, stok_tidak_ada, dana_belum_cukup, cara_bayar, pikir_dulu, berubah_pikiran, proses_lama, dokumen_kurang, tanpa_surat_kuasa, tolak_bongkar, emas_tidak_memenuhi, salah_input, lainnya, ditolak_head_store, null]
             reason: { type: string, nullable: true, example: Harga belum cocok }
             note: { type: string, nullable: true, example: Minta Rp 2.350.000/g }
             by: { type: string, nullable: true, enum: [customer, staff, head_store, null] }
@@ -687,10 +687,10 @@ components:
         non_gold_weight_g: { type: number, description: Batu / pengait / bagian bukan emas }
         net_weight_g: { type: number, nullable: true, description: gross − non_gold }
         purity_au_pct: { type: number, nullable: true, description: 'Kadar untuk harga: rata-rata titik XRF (bawaan), atau satu titik XRF / satu hasil timbangan air pilihan petugas (lihat purity_source)' }
-        purity_source: { type: string, example: 'XRF titik 2', description: 'Rata-rata XRF (n titik) · XRF titik n · Timbangan air #n' }
+        purity_source: { type: string, example: 'XRF titik 2', description: 'Rata-rata XRF (n titik) · XRF titik n · Timbangan air #n · Diketik petugas · Kode LM … (teks tampilan, bukan kode)' }
         karat: { type: integer, nullable: true, description: Kelas karat dari kadar (0–24) }
         fine_gold_g: { type: number, nullable: true, description: net × kadar ÷ 100 }
-        price_class: { type: string, nullable: true, description: 'Baris daftar harga: K24*, K24 (99.5%), K23…K5, atau produk logam mulia' }
+        price_class: { type: string, nullable: true, description: 'Baris daftar harga: K24*, K24 (99.5%), K23…K5, atau produk / kelas logam mulia (LM rusak: K24*, LM rusak: K23, dst.)' }
         price_per_gram: { type: integer, nullable: true, description: Harga per gram dari daftar harga resmi untuk price_class }
         value: { type: integer, nullable: true, description: 'Nilai item tahap ini = net_weight_g × price_per_gram (Rupiah)' }
         xrf_points:
@@ -787,12 +787,20 @@ components:
               type: string
               nullable: true
               description: Null untuk transaksi lama yang ditolak pelanggan tanpa alasan
-              enum: [harga_tidak_cocok, banding_tempat_lain, hasil_tidak_sesuai, stok_tidak_ada, dana_belum_cukup, cara_bayar, pikir_dulu, berubah_pikiran, proses_lama, dokumen_kurang, tanpa_surat_kuasa, emas_tidak_memenuhi, salah_input, lainnya, ditolak_head_store, null]
+              enum: [harga_tidak_cocok, banding_tempat_lain, hasil_tidak_sesuai, stok_tidak_ada, dana_belum_cukup, cara_bayar, pikir_dulu, berubah_pikiran, proses_lama, dokumen_kurang, tanpa_surat_kuasa, tolak_bongkar, emas_tidak_memenuhi, salah_input, lainnya, ditolak_head_store, null]
             reason: { type: string, nullable: true, example: Harga belum cocok }
             note: { type: string, nullable: true, example: Minta Rp 2.350.000/g }
             by: { type: string, nullable: true, enum: [customer, staff, head_store, null] }
             by_name: { type: string, nullable: true, description: Nama petugas / Head Store }
             at: { type: string, format: date-time, nullable: true }
+        invalidation:
+          type: object
+          nullable: true
+          description: Transaksi yang sudah dibayar lalu dinyatakan tidak berlaku oleh Head Store / admin; null bila berlaku
+          properties:
+            reason: { type: string }
+            by_name: { type: string, nullable: true }
+            at: { type: string, format: date-time }
         is_demo: { type: boolean, description: Dibuat akun demo, bukan transaksi sungguhan }
         gold_price_per_gram: { type: integer, nullable: true, description: Harga K24* yang berlaku saat transaksi dibuat (null untuk cek) }
         price_list:
@@ -811,7 +819,7 @@ components:
           nullable: true
           properties:
             source: { type: string, nullable: true, example: Instagram }
-            ownership: { type: string, nullable: true, example: Milik sendiri }
+            ownership: { type: string, nullable: true, example: Milik sendiri, description: 'Nilai sama dengan ownership.status' }
             declared_item_count: { type: integer, nullable: true }
         identity_check:
           type: object
@@ -825,10 +833,10 @@ components:
         ownership:
           type: object
           nullable: true
-          description: Dari Surat Keterangan Kepemilikan Emas. Null sebelum pelanggan menandatanganinya.
+          description: 'Dari Surat Pernyataan Kepemilikan, Asal-Usul, dan Keabsahan Barang. Null sebelum pelanggan menandatanganinya.'
           properties:
-            status: { type: string, enum: [Milik sendiri, Bukan milik pribadi, Milik keluarga] }
-            owner_name: { type: string, nullable: true }
+            status: { type: string, enum: [Milik sendiri, Bukan milik pribadi, Milik keluarga], description: 'Milik keluarga hanya pada transaksi lama (sebelum 1.16.0)' }
+            owner_name: { type: string, nullable: true, description: Terisi bila bukan milik sendiri }
             relationship: { type: string, nullable: true }
             acquired_from: { type: string, example: Warisan }
         documents:
@@ -851,8 +859,8 @@ components:
             fine_gold_g: { type: number }
             estimate_value: { type: integer, description: Estimasi awal yang disetujui pelanggan }
             final_value: { type: integer, description: Nilai akhir dihitung dari item (nilai emas, sebelum potongan materai) }
-            stamp_duty: { type: integer, description: 'Jual: biaya e-meterai yang dipotong dari nilai emas; 0 bila tidak ada' }
-            bank_fee: { type: integer, description: 'Jual: biaya admin bank Rp6.500 bila dana ditransfer ke rekening selain BCA dan nilai emas di bawah Rp20.000.000 (nota_total = final_value − stamp_duty − bank_fee); 0 bila tidak ada' }
+            stamp_duty: { type: integer, description: 'Jual: biaya materai yang dipotong dari nilai emas; 0 bila tidak ada, termasuk bila pelanggan membawa materai sendiri' }
+            bank_fee: { type: integer, description: 'Jual: biaya admin bank Rp6.500 (Rp2.500 ke blu dan BCA Syariah) bila dana ditransfer ke rekening selain BCA dan nilai emas di bawah Rp20.000.000 (nota_total = final_value − stamp_duty − bank_fee); 0 bila tidak ada' }
             nota_total: { type: integer, nullable: true, description: Jumlah di nota (yang dibayarkan). Null bila belum ada nota. }
         payout:
           type: object
@@ -864,10 +872,18 @@ components:
         payment:
           type: object
           properties:
-            method: { type: string, nullable: true, enum: [transfer, tunai, campuran, null], description: 'campuran = beli dibayar sebagian tunai, sisanya transfer' }
+            method: { type: string, nullable: true, enum: [transfer, tunai, campuran, null], description: 'campuran = beli dibayar lewat beberapa pembayaran (split bill: lihat parts)' }
             cash_received: { type: integer, nullable: true, description: Beli tunai / campuran — uang tunai diterima }
             cash_amount: { type: integer, nullable: true, description: 'Beli campuran: bagian total yang dibayar tunai' }
             transfer_amount: { type: integer, nullable: true, description: 'Beli campuran: bagian total yang dibayar transfer' }
+            parts:
+              type: array
+              description: Hanya ada pada beli dengan split bill, satu entri per pembayaran
+              items:
+                type: object
+                properties:
+                  method: { type: string, enum: [transfer, tunai] }
+                  amount: { type: integer }
             paid_by: { type: string, nullable: true, description: 'Petugas yang mencatat pembayaran (akun finance / CS)' }
         purchased_bars:
           type: array

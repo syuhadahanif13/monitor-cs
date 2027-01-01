@@ -577,7 +577,7 @@ Contoh satu kunjungan (dipotong pada item kedua):
   },
   "ownership": { "status": "Milik sendiri", "owner_name": null, "relationship": null, "acquired_from": "Beli di toko emas" },
   "documents": [
-    { "kind": "kepemilikan", "title": "Surat Keterangan Kepemilikan Emas", "number": "SKK/2026/00012",
+    { "kind": "kepemilikan", "title": "Surat Pernyataan Kepemilikan, Asal-Usul, dan Keabsahan Barang", "number": "SKK/2026/00012",
       "url": "https://monitor-cs.rajaemas.cloud/dokumen/…", "signed_at": "2026-11-24T03:20:00.000Z", "content_hash": "5f1c…" },
     { "kind": "persetujuan", "title": "Surat Persetujuan Transaksi Jual Beli Emas", "number": "SPT/2026/00012",
       "url": "https://monitor-cs.rajaemas.cloud/dokumen/…", "signed_at": "2026-11-24T03:30:00.000Z", "content_hash": "a93e…" }
@@ -927,6 +927,7 @@ Setiap transaksi yang tidak jadi (jual maupun beli) membawa `cancellation`:
 | `proses_lama` | Proses terlalu lama | semua |
 | `dokumen_kurang` | Identitas / bukti kepemilikan tidak lengkap (dicatat petugas) | jual, beli |
 | `tanpa_surat_kuasa` | Emas bukan milik pribadi dan tidak ada Surat Kuasa (dicatat petugas) | jual |
+| `tolak_bongkar` | Pelanggan tidak bersedia perhiasannya dibongkar setelah uji XRF pertama (dicatat otomatis) | jual |
 | `emas_tidak_memenuhi` | Emas tidak memenuhi syarat (dicatat petugas) | jual, cek |
 | `salah_input` | Salah input / transaksi ganda (dicatat petugas). **Abaikan dalam analisis.** | semua |
 | `lainnya` | Lihat `note` | semua |
@@ -954,18 +955,32 @@ Setiap item diukur dalam dua tahap:
 | `sub_items[]` | Bagian bernama di dalam satu item (`no`, `name`, `weight_g`), misalnya liontin pada kalung. Beratnya **sudah termasuk** dalam item; jangan dijumlahkan lagi. |
 | `net_weight_g` | `gross_weight_g − non_gold_weight_g` (tidak kurang dari 0), dibulatkan 3 desimal |
 | `purity_au_pct` | Kadar yang dipakai untuk harga. Bawaan: rata-rata `au_pct` semua titik XRF tahap itu (2 desimal). Petugas bisa memilih **satu titik XRF** atau **satu hasil timbangan air** sebagai gantinya — lihat `purity_source` |
-| `purity_source` | Pengukuran yang dipakai: `Rata-rata XRF (n titik)`, `XRF titik n`, atau `Timbangan air #n` |
+| `purity_source` | Pengukuran yang dipakai: `Rata-rata XRF (n titik)`, `XRF titik n`, atau `Timbangan air #n`. Perhiasan yang dibongkar diuji dua kali: `Rata-rata XRF 2 (n titik)`, `XRF 1 titik n`, `XRF 2 titik n`. Selain itu: `Diketik petugas (alasan)`, dan `Kode LM …` untuk logam mulia yang dicek lewat kodenya tanpa XRF dan timbangan air. Ini teks untuk ditampilkan, jangan dipakai sebagai kode |
 | `water_scale[]` | Hasil timbangan air (density meter Alfa Mirage / Matsuhaku TWS-153): `au_pct`, `density_g_cm3`, berat di udara/air, `purity_from` (`device` = kadar dari alat, `density` = dihitung dari massa jenis), `source` (`rs232` / `kamera` / `manual`, artinya sama dengan `weight_source`) |
 | `karat` | `floor(kadar × 24 ÷ 100)`; kadar ≥ 99% dianggap 24K |
 | `fine_gold_g` | `net_weight_g × purity_au_pct ÷ 100` |
-| `price_class` | Baris daftar harga yang dipakai: kadar ≥ 99,90% → `K24*`, 99,50–99,89% → `K24 (99.5%)`, di bawahnya pita karat dibulatkan ke bawah (`K23` … `K5`). Logam mulia: nama produk (`LM ANTAM BARU`, dst.) |
+| `price_class` | Baris daftar harga yang dipakai: kadar ≥ 99,90% → `K24*`, 99,50–99,89% → `K24 (99.5%)`, di bawahnya pita karat dibulatkan ke bawah (`K23` … `K5`). Logam mulia: nama produk (`LM ANTAM BARU`, dst.), atau kelas di [tabel logam mulia](#kelas-harga-logam-mulia) |
 | `price_per_gram` | Harga per gram untuk `price_class` dari `price_list` kunjungan |
 | `value` | `round(net_weight_g × price_per_gram)` |
+
+#### Kelas harga logam mulia
+
+Selain nama produk, `price_class` logam mulia pada transaksi jual bisa berisi:
+
+| `price_class` | Kapan | `price_per_gram` |
+|---|---|---|
+| `K24* + Rp10.000 (LM brand lain)` | Brand selain Raja Emas dan ANTAM, kondisi bagus | harga `K24*` + Rp10.000 |
+| `LM rusak: K24* + Rp10.000` | ANTAM / brand lain rusak; XRF dan timbangan air ≥ 99,99% | harga `K24*` + Rp10.000 |
+| `LM rusak: K24*` | ANTAM / brand lain rusak; XRF > 99,90% dan timbangan air > 99,50% | harga `K24*` |
+| `LM rusak: K23` | ANTAM / brand lain rusak; hasil di bawah itu | harga `K23` |
+| `Pilih produk LM` | Masih diperiksa, produk belum dipilih petugas | `null` |
+
+Bila timbangan air dilewati, XRF saja yang menentukan. Sejak 1.16.0, `LM rusak: K24*` dan `LM rusak: K23` harus dikonfirmasi Head Store sebelum transaksi bisa lanjut. Status konfirmasinya tidak dikirim lewat API: selama menunggu, kunjungan tetap `in_progress` di `step` `cek` atau `validasi`.
 
 Total kunjungan:
 - `estimate_value`: jumlah `value` tahap awal, yaitu estimasi yang disetujui pelanggan.
 - `final_value`: jumlah `value` final (nilai emas, sebelum potongan).
-- `stamp_duty`: jual: biaya e-meterai Rp12.000 yang dipotong dari nilai emas. `0` untuk beli, cek emas, surat dengan materai milik pelanggan, transaksi jual di bawah Rp5.000.000, dan transaksi jual yang dimulai sebelum 22 Des 2026.
+- `stamp_duty`: jual: biaya materai Rp12.000 (e-meterai, atau materai tempel dari toko) yang dipotong dari nilai emas. `0` untuk beli, cek emas, surat dengan materai yang dibawa pelanggan sendiri, transaksi jual di bawah Rp5.000.000, dan transaksi jual yang dimulai sebelum 22 Des 2026.
 - `bank_fee`: jual: biaya admin bank bila dana ditransfer ke rekening selain BCA — Rp6.500, atau Rp2.500 ke blu (Bank Digital BCA) dan BCA Syariah — dan nilai emas di bawah Rp20.000.000 (`nota_total` = `final_value` − `stamp_duty` − `bank_fee`). `0` untuk tunai, rekening BCA, Rp20 juta ke atas, beli, cek emas, dan transaksi yang dimulai sebelum aturan ini.
 - `nota_total`: jumlah di nota yang dibayarkan, dikunci saat BAST ditandatangani. **Pakai `nota_total` untuk nilai transaksi di CRM.**
 
@@ -983,7 +998,11 @@ Kunjungan lama (sebelum daftar harga resmi dipakai) punya `price_list: null` dan
 | `purchased_bars[]` | Khusus `beli`: satu entri per keping — `gold_type` (jenis emas / brand, mis. `LM Raja Emas`, `LM Antam`), `weight_g` (gramasi), `price` (harga per keping), `price_per_gram`, `price_source` (`price_list` = dari daftar harga Raja Emas, `manual` = diketik petugas untuk brand lain), `sku` (`null` untuk brand di luar daftar harga), `name`, `serial_number` (unik per `gold_type` di semua penjualan yang tidak batal; `null` bila emasnya tidak bernomor seri). Total = jumlah `price` = `totals.nota_total` |
 | `google_review.status` | `belum` (belum diminta), `diminta` (link sudah dikirim lewat WA atau ditandai petugas), `sudah` (petugas mengonfirmasi pelanggan sudah mengulas di Google Maps). Konfirmasi dilakukan manual oleh petugas, karena Google tidak memberi tahu siapa yang mengulas. |
 | `rating`, `rating_comment` | Penilaian bintang 1–5 di tablet pelanggan |
-| `ownership` | Isi Surat Keterangan Kepemilikan: `status` (`Milik sendiri` / `Bukan milik pribadi`; `Milik keluarga` hanya pada transaksi lama), `owner_name` dan `relationship` bila bukan milik sendiri, `acquired_from` (`Beli di toko emas`, `Warisan`, `Hadiah / pemberian`, `Mas kawin`, `Lainnya`) |
+| `ownership` | Isi Surat Pernyataan Kepemilikan: `status` (`Milik sendiri` / `Bukan milik pribadi`; `Milik keluarga` hanya pada transaksi lama), `owner_name` dan `relationship` bila bukan milik sendiri, `acquired_from` (`Beli di toko emas`, `Warisan`, `Hadiah / pemberian`, `Mas kawin`, `Lainnya`) |
+
+`survey.ownership` memakai nilai yang sama dengan `ownership.status`. Perlakukan `Bukan milik pribadi` dan `Milik keluarga` sebagai kelompok yang sama (emas bukan milik penjual), dan siapkan tampilan untuk nilai yang belum dikenal.
+
+**Syarat transaksi jual sejak 1.16.0.** Penjual di bawah 21 tahun wajib membawa surat izin orang tua. Emas yang bukan milik pribadi wajib disertai Surat Kuasa dan KTP pemiliknya. Surat-surat ini berkas pribadi: **tidak dikirim lewat API**, dan tidak ada di `documents`.
 
 ### 7.5 Dokumen bertanda tangan
 
@@ -991,7 +1010,7 @@ Setiap transaksi jual menghasilkan dua dokumen yang ditandatangani pelanggan di 
 
 | `kind` | Dokumen | Ditandatangani saat |
 |---|---|---|
-| `kepemilikan` | Surat Keterangan Kepemilikan Emas (`SKK/…`) | Pelanggan menyetujui estimasi harga |
+| `kepemilikan` | Surat Pernyataan Kepemilikan, Asal-Usul, dan Keabsahan Barang (`SKK/…`) | Pelanggan menyetujui estimasi harga |
 | `persetujuan` | Surat Persetujuan Transaksi Jual Beli Emas (`SPT/…`) | Pelanggan menandatangani BAST dan memilih transfer (rekening) atau tunai |
 | `pembelian` | Surat Persetujuan Pembelian Logam Mulia (`SPB/…`) — transaksi `beli` | Pelanggan menyetujui daftar keping + nomor seri dan memilih cara bayar |
 
@@ -1004,10 +1023,11 @@ Setiap transaksi jual menghasilkan dua dokumen yang ditandatangani pelanggan di 
 | `identity_check.result` | `verified` = cocok dengan data kependudukan. `override` = tidak dicocokkan, alasannya di `override_reason`: pelanggan memakai SIM atau paspor, layanan verifikasi sedang tidak tersedia, atau akun demo. |
 | `identity_check.reused_from_previous_visit` | `true` = pelanggan sudah terverifikasi di kunjungan sebelumnya, sehingga tidak diverifikasi ulang |
 | `payout` | Bank tujuan transfer. Nomor rekening **hanya 4 digit terakhir** (`account_last4`), untuk keamanan. `null` bila penjual dibayar tunai. |
-| `payment.method` | `transfer` atau `tunai` (jual: cara penjual menerima uang; beli: cara pelanggan membayar); beli juga `campuran` = sebagian tunai, sisanya transfer |
+| `payment.method` | `transfer` atau `tunai` (jual: cara penjual menerima uang; beli: cara pelanggan membayar); beli juga `campuran` = dibayar lewat beberapa pembayaran, lihat `payment.parts`. Jual: sejak 1.16.0 `tunai` hanya untuk jumlah sampai Rp10.000.000 |
 | `payment.cash_received` | Beli tunai / campuran: uang tunai yang diterima (untuk kembalian), bila dicatat |
 | `payment.cash_amount` | Beli `campuran`: bagian total yang dibayar tunai. `null` untuk metode lain |
 | `payment.transfer_amount` | Beli `campuran`: bagian total yang dibayar transfer (`cash_amount + transfer_amount` = total). `null` untuk metode lain |
+| `payment.parts[]` | Beli yang dibayar dengan split bill: satu entri per pembayaran, `method` (`transfer` / `tunai`) dan `amount`. `payment.method` tetap `campuran`, walaupun semua bagiannya transfer. Field ini **tidak ada** pada pembayaran lain, termasuk `campuran` lama |
 | `payment.paid_by` | Petugas yang mencatat pembayaran: akun finance pusat yang mentransfer, atau CS untuk tunai / pembelian. `null` sebelum dibayar |
 
 ### 7.7 Tautan
@@ -1184,7 +1204,7 @@ Belum ada. Tarik berkala dengan `updated_since`. Bila dibutuhkan, hubungi tim Ra
 
 | Versi | Tanggal | Perubahan |
 |---|---|---|
-| 1.16.0 | 2027-01-01 | Kepemilikan: nilai baru `Bukan milik pribadi` di `ownership.status` dan `survey.ownership` (menggantikan `Milik keluarga` untuk transaksi baru); alasan batal baru `tanpa_surat_kuasa`; `stamp_duty` 0 bila pelanggan membawa materai sendiri |
+| 1.16.0 | 2027-01-01 | Kepemilikan: nilai baru `Bukan milik pribadi` di `ownership.status` dan `survey.ownership` (menggantikan `Milik keluarga` untuk transaksi baru); alasan batal baru `tanpa_surat_kuasa`; `stamp_duty` 0 bila pelanggan membawa materai sendiri; jual tunai maksimal Rp10.000.000. Tidak ada field baru. Dokumentasi dilengkapi untuk hal yang sudah dikirim sebelumnya: `payment.parts`, alasan `tolak_bongkar`, kelas harga logam mulia, dan teks `purity_source` |
 | 1.15.0 | 2026-12-29 | Jual dipisah menjadi Jual Perhiasan dan Buyback LM: `transaction_subtype` dan filter `subtype` di `/visits`, `service_subtype` dan `visit.subtype` di `/queue-calls`. `transaction_type` tetap `jual`; **isi berubah:** `transaction_type_label` kini `Jual Perhiasan` / `Buyback LM`, jadi pakai `transaction_type`, bukan teks labelnya, untuk logika |
 | 1.14.0 | 2026-12-28 | Jual: biaya admin bank Rp6.500 untuk transfer ke rekening selain BCA di bawah Rp20.000.000 — `totals.bank_fee` |
 | 1.13.0 | 2026-12-22 | Jual: biaya e-meterai Rp12.000 dipotong dari total nota — `totals.stamp_duty`; `final_value` dan `estimate_value` tetap nilai emas sebelum potongan |
