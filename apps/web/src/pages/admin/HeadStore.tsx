@@ -7,7 +7,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { DaftarPembayaran } from '../../components/BuktiBagian';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { beliPerluFinance, finalPhase, identitas, jumlahSplit, rincianBayar, rupiah, totalTx, type MetodeBayar, type Transaction, type TxStatus } from '@rajaemas/shared';
+import { BERKAS_LABEL, beliPerluFinance, labelKepemilikan, type JenisBerkas, finalPhase, identitas, jumlahSplit, rincianBayar, rupiah, totalTx, type MetodeBayar, type Transaction, type TxStatus } from '@rajaemas/shared';
 import { api, getToken, tautanFile } from '../../api';
 import { ItemTable, RekeningBadge, TopBar, namaCabang, useJudul, useToast } from '../../components/ui';
 import BranchSwitch from '../../components/BranchSwitch';
@@ -15,6 +15,8 @@ import MeteraiInfo from '../../components/Meterai';
 import { SignaturePad } from '../../components/SignaturePad';
 import AdminLinks from './AdminLinks';
 import { ChatTombol } from '../../components/Chat';
+import LmKonfirmasi from '../../components/LmKonfirmasi';
+import { bukaBerkas } from '../../components/BerkasWajib';
 import RevisiInfo from '../../components/RevisiInfo';
 import { pollSaatTerlihat } from '../../poll';
 
@@ -114,6 +116,8 @@ export default function HeadStore() {
             </span>
           )}
         </div>
+
+        <LmKonfirmasi onPesan={showToast} />
 
         <div className="hsv-grid">
           <section className="hsv-kartu hsv-antrian" aria-label="Antrian validasi">
@@ -259,6 +263,7 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
     }
   };
 
+  const berkas = Object.keys(tx.berkasWajib ?? {}) as JenisBerkas[];
   const docs: { label: string; url: string }[] = [
     ...tx.documents.map((d) => ({ label: d.kind === 'kepemilikan' ? 'Surat kepemilikan' : d.kind === 'persetujuan' ? 'Surat persetujuan (BAST)' : d.no, url: d.url })),
     ...(tx.notaUrl ? [{ label: 'Nota', url: tx.notaUrl }] : []),
@@ -386,6 +391,11 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
           {beli && !!tx.buktiBagian?.length && <Cek ok>{tx.buktiBagian.length} bukti pembayaran diunggah CS</Cek>}
           {campuran && (tx.paidProof2Url ? <Cek ok>Foto uang tunai diunggah CS</Cek> : <Cek>Tanpa foto uang tunai</Cek>)}
           {!beli && (tx.ttdCs ? <Cek ok>Nota ditandatangani CS</Cek> : !tx.demo && perlu && <Cek>CS belum tanda tangan</Cek>)}
+          {berkas.map((j) => (
+            <Cek key={j} ok>
+              {BERKAS_LABEL[j]} diunggah
+            </Cek>
+          ))}
           {tx.ttdKtpCek && <Cek ok>TTD pelanggan sesuai KTP (dicek {tx.ttdKtpCek.nama ?? 'CS'})</Cek>}
         </div>
 
@@ -396,7 +406,7 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
             [
               ['barang', beli ? 'Pesanan' : 'Barang'],
               ['pelanggan', 'Pelanggan'],
-              ['dokumen', `Dokumen (${docs.length})`],
+              ['dokumen', `Dokumen (${docs.length + berkas.length})`],
             ] as const
           ).map(([k, l]) => (
             <button key={k} type="button" role="tab" aria-selected={tabIsi === k} className={tabIsi === k ? 'on' : ''} onClick={() => setTabIsi(k)}>
@@ -505,10 +515,10 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
                 </dd>
               </>
             )}
-            {tx.survey?.kepemilikan && (
+            {(tx.milikPribadi != null || tx.survey?.kepemilikan) && (
               <>
                 <dt>Kepemilikan</dt>
-                <dd>{tx.survey.kepemilikan}</dd>
+                <dd>{tx.milikPribadi != null ? (tx.milikPribadi ? 'Milik pribadi' : 'Bukan milik pribadi') : labelKepemilikan(tx.survey?.kepemilikan)}</dd>
               </>
             )}
             <dt>Kartu identitas</dt>
@@ -537,7 +547,18 @@ function Detail({ id, onDone, onError }: { id: string; onDone: (msg: string) => 
                 </a>
               </div>
             ))}
-            {!docs.length && <p className="hsv-kosong">Belum ada dokumen.</p>}
+            {berkas.map((j) => (
+              <div key={j} className="hsv-dok-baris">
+                <span className="ms" aria-hidden>
+                  lock
+                </span>
+                <span className="grow">{BERKAS_LABEL[j]}</span>
+                <button type="button" className="btn ghost sm" onClick={() => void bukaBerkas(tx.id, j)}>
+                  Buka
+                </button>
+              </div>
+            ))}
+            {!docs.length && !berkas.length && <p className="hsv-kosong">Belum ada dokumen.</p>}
             <MeteraiInfo tx={tx} run={(fn, ok) => fn().then(() => (ok && onError(ok), muat()), (e) => onError(e.message))} />
           </div>
         )}

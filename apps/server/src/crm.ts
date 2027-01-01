@@ -48,7 +48,7 @@ import { AWAL_IONBIT, statusTarikIonbit } from './ionbitkunjungan.ts';
 
 const besokWib = () => new Date(Date.now() + 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
 
-export const API_VERSION = '1.15.0';
+export const API_VERSION = '1.16.0';
 
 class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {

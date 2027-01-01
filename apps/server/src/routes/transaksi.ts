@@ -33,8 +33,11 @@ import {
   STATUS_MANUAL,
   type TxJenis,
   type TxStatus,
+  BERKAS_LABEL,
+  MAKS_BERKAS,
+  umur,
 } from '@rajaemas/shared';
-import { cleanAgama, cleanDob, readIdDoc, readKtp } from '../ktp.ts';
+import { cleanAgama, cleanDob, readIdDoc, readKtp, tglLahirSah } from '../ktp.ts';
 import { IdvError, idvEnabled, verifyIdentity } from '../idv.ts';
 import { enqueueVerifiedCustomerByNik } from '../customerverified.ts';
 import { audit, one, pool, q } from '../db.ts';
@@ -438,7 +441,9 @@ export async function transaksiRoutes(app: FastifyInstance) {
     };
     if (!cust.nama) throw bad('Nama pelanggan wajib diisi');
     if (idJenis === 'ktp' && cust.nik.length !== 16) throw bad('NIK harus 16 digit');
-    if (idJenis !== 'ktp' && !tglLahir) throw bad('Tanggal lahir wajib diisi');
+    // every jual needs it too: under 21 a parent's consent is required
+    if (!tglLahir && (idJenis !== 'ktp' || (jenis === 'jual' && !demo))) throw bad('Tanggal lahir wajib diisi');
+    if (jenis === 'jual' && !demo && !tglLahirSah(tglLahir)) throw bad('Tanggal lahir tidak valid');
     let idv: Record<string, unknown> | null = null;
     if (idJenis !== 'ktp' && !simNik) {
       idv = { result: 'override', alasan: `Identitas ${docLabel}${idJenis === 'sim' ? ' (nomor belum NIK)' : ''} — tanpa verifikasi Dukcapil`, by: s.nama, dokumen: idJenis };
@@ -618,6 +623,61 @@ export async function transaksiRoutes(app: FastifyInstance) {
     );
     return rows.map((r) => ({ ...r, url: `/api/foto-mentah/${r.id}` }));
   });
+  // Required letters of a jual (parent's consent, Surat Kuasa, the owner's KTP): private, every opening audited. A new
+  // upload replaces the old one, which is kept. Possible until the Head Store has validated the transaction.
+  app.post('/api/tx/:id/berkas/:jenis', { bodyLimit: 15 * 1024 * 1024 }, async (req) => {
+    const s = staffOf(req);
+    const { id, jenis } = req.params as { id: string; jenis: string };
+    if (!Object.hasOwn(BERKAS_LABEL, jenis)) throw bad('Jenis berkas tidak dikenal');
+    const t = await txForStaff(s, id);
+    if (t.jenis !== 'jual') throw bad('Berkas ini hanya untuk transaksi jual');
+    if (t.status !== 'aktif' && t.status !== 'menunggu_validasi') throw bad('Transaksi sudah divalidasi atau selesai');
+    const f = decodeUpload(String((req.body as { file?: string } | null)?.file ?? ''), true);
+    if (f.buf.length > MAKS_BERKAS) throw bad('Ukuran berkas maksimal 10 MB');
+    const path = await saveFile(jenis === 'ktp_pemilik' && f.ext !== 'pdf' ? 'ktp' : 'berkas-wajib', f.buf, f.ext);
+    const client = await pool.connect();
+    let ganti = 0;
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT id FROM transactions WHERE id = $1 FOR UPDATE', [id]); // two uploads at once: one after the other
+      ganti = (await client.query('UPDATE berkas_wajib SET diganti_at = now() WHERE tx_id = $1 AND jenis = $2 AND diganti_at IS NULL', [id, jenis])).rowCount ?? 0;
+      await client.query('INSERT INTO berkas_wajib (tx_id, jenis, path, oleh) VALUES ($1, $2, $3, $4)', [id, jenis, path, s.nama]);
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+    await audit(id, s.nama, 'berkas.unggah', { jenis, path, ganti: ganti > 0 });
+    await publishTx(t.counter_id);
+    return { ok: true };
+  });
+  app.get('/api/tx/:id/berkas/:jenis', async (req, reply) => {
+    const s = staffOf(req);
+    const { id, jenis } = req.params as { id: string; jenis: string };
+    const t = /^[0-9a-f-]{36}$/.test(id) ? await one('SELECT branch_id FROM transactions WHERE id = $1', [id]) : null;
+    if (!t || !(await fotoMentahBoleh(s, t.branch_id))) throw new HttpError(404, 'Transaksi tidak ditemukan');
+    const f = await one('SELECT path FROM berkas_wajib WHERE tx_id = $1 AND jenis = $2 AND diganti_at IS NULL', [id, jenis]);
+    if (!f) throw new HttpError(404, 'Berkas tidak ada');
+    await audit(id, s.nama, 'berkas.buka', { role: s.role, jenis });
+    return kirimFilePribadi(req, reply, f.path);
+  });
+  // The birth date of a running jual that has none (started as Cek Emas, or before it was required). Never changes one
+  // that is there: that one may be verified.
+  app.post('/api/tx/:id/tgl-lahir', async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const t = await txForStaff(s, id);
+    if (t.status !== 'aktif') throw bad('Transaksi tidak aktif');
+    if (umur(t.customer?.tglLahir) != null) throw bad('Tanggal lahir sudah terisi');
+    const tgl = cleanDob((req.body as { tglLahir?: string } | null)?.tglLahir);
+    if (!tglLahirSah(tgl)) throw bad('Tanggal lahir tidak valid');
+    await q(`UPDATE transactions SET customer = customer || jsonb_build_object('tglLahir', $2::text) WHERE id = $1`, [id, tgl]);
+    await audit(id, s.nama, 'tx.tgl_lahir', { tglLahir: tgl });
+    await publishTx(t.counter_id);
+    return { ok: true };
+  });
   // Staff-only attachments of the combined page /berkas: whether an ID photo is kept (opened through /api/tx/:id/ktp,
   // audited) and the photos of the cash that changed hands. The public /api/public/berkas never carries them.
   app.get('/api/tx/:id/lampiran', async (req) => {
@@ -626,7 +686,8 @@ export async function transaksiRoutes(app: FastifyInstance) {
     const t = /^[0-9a-f-]{36}$/.test(id)
       ? await one(
           `SELECT branch_id, total, pembayaran, paid_proof_path, paid_proof2_path, bukti_bagian, ktp_path IS NOT NULL AS ktp,
-                  (split_pihak2->>'ktp_path') IS NOT NULL AS ktp2, customer->>'idJenis' AS id_jenis
+                  (split_pihak2->>'ktp_path') IS NOT NULL AS ktp2,
+                  ARRAY(SELECT jenis FROM berkas_wajib w WHERE w.tx_id = transactions.id AND w.diganti_at IS NULL ORDER BY jenis) AS berkas, customer->>'idJenis' AS id_jenis
              FROM transactions WHERE id = $1`,
           [id],
         )
@@ -636,6 +697,7 @@ export async function transaksiRoutes(app: FastifyInstance) {
       ktp: t.ktp,
       ktp2: t.ktp2,
       idJenis: t.id_jenis ?? null,
+      berkas: t.berkas,
       tunai: buktiTunaiOf(t.total, t.pembayaran, t.paid_proof_path, t.paid_proof2_path, t.bukti_bagian),
     };
   });

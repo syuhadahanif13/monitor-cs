@@ -50,6 +50,8 @@ const KOMPRES: Record<string, { sisi: number; mutu: number; /** target size vs. 
   // KTP: at most half the original JPEG (the browser already sends a ~2000 px JPEG); quality not below 65 so the NIK stays readable.
   ktp: { sisi: 2000, mutu: 85, target: 0.5, mutuMin: 65 },
   bukti: { sisi: 2400, mutu: 88 },
+  // required letters (parent's consent, Surat Kuasa): handwriting must stay readable
+  'berkas-wajib': { sisi: 2400, mutu: 88 },
   promo: { sisi: 1920, mutu: 85 },
   // Device-camera originals: full resolution up to 4K (detail for later checks), compressed like a phone photo.
   mentah: { sisi: 3840, mutu: 85 },
@@ -224,7 +226,7 @@ export async function fileRoutes(app: FastifyInstance) {
       // The logo may be replaced under the same name: cached one hour, then checked again.
       return reply.type(typeOf(rel)).header('cache-control', 'public, max-age=3600').send(buf);
     }
-    if (!REL.test(rel) || /^(ktp|meterai|mentah|tablet)\//.test(rel)) return reply.code(404).send({ error: 'Not found' });
+    if (!REL.test(rel) || /^(ktp|meterai|mentah|tablet|berkas-wajib)\//.test(rel)) return reply.code(404).send({ error: 'Not found' });
     try {
       // Names are unique and files never change.
       const lokal = await kirimLokal(reply, rel, 'private, max-age=86400, immutable');

@@ -1,4 +1,4 @@
-import { XRF_POINTS, XRF_SETELAH_BONGKAR, xrfSebelumBongkar, xrfSetelahBongkar, tahapXrf, itemSelesai, kadarAcuan, karat, karatAcuan, persen, rupiah, type Item, type Phase, type TimelineEntry } from '@rajaemas/shared';
+import { BATAS_TUNAI, lewatBatasTunai, XRF_POINTS, XRF_SETELAH_BONGKAR, xrfSebelumBongkar, xrfSetelahBongkar, tahapXrf, itemSelesai, kadarAcuan, karat, karatAcuan, persen, rupiah, type Item, type Phase, type TimelineEntry } from '@rajaemas/shared';
 import { fmtTime, type FrameFeed } from '../api';
 import { SedangDiperiksa, UjiProgress } from './ui';
 
@@ -218,12 +218,9 @@ export function AirReveal({ item, phase, live, feed, running, since }: { item: I
 
 export type AirLive = { densitas: number | null; kadar: number | null; karat: number | null; at: string };
 
-/** Cash payments for Jual (Raja Emas pays the seller) are limited to this per transaction; Beli LM has no cash limit. */
-export const BATAS_TUNAI = 10_000_000;
-
 /** Shown to the customer before signing: the cash limit, louder when this transaction is above it and cash is chosen. */
 export function BatasTunai({ total, tunai }: { total: number; tunai: boolean }) {
-  const lewat = total > BATAS_TUNAI;
+  const lewat = lewatBatasTunai(total);
   return (
     <div className="batas-tunai" role="note">
       <span className="ms" aria-hidden>
@@ -231,6 +228,7 @@ export function BatasTunai({ total, tunai }: { total: number; tunai: boolean }) 
       </span>
       <div>
         Pembayaran tunai maksimal <b>{rupiah(BATAS_TUNAI)}</b> per transaksi. Di atas jumlah itu, pembayaran melalui transfer bank.
+        {lewat && !tunai && <> Karena itu pilihan Tunai tidak tersedia untuk transaksi ini.</>}
         {lewat && tunai && (
           <>
             {' '}

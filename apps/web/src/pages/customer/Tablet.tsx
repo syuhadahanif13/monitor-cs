@@ -12,6 +12,13 @@ import {
   DOC_TITLE,
   HUBUNGAN_OPTIONS,
   KEPEMILIKAN_OPTIONS,
+  BERKAS_LABEL,
+  berkasKurang,
+  labelKepemilikan,
+  lewatBatasTunai,
+  meteraiMilikPribadi,
+  tglLahirKurang,
+  type StatusKepemilikan,
   SUMBER_OPTIONS, 
   itemSelesai,
   itemBeres,
@@ -310,7 +317,7 @@ function Welcome({ tx, post }: { tx: Transaction; post: (p: string, b: unknown) 
                 <div className="sapa-pilihan">
                   {KEPEMILIKAN_OPTIONS.map((o) => (
                     <button type="button" key={o} className={s.kepemilikan === o ? 'on' : ''} onClick={() => update({ kepemilikan: o })}>
-                      {o}
+                      {labelKepemilikan(o)}
                     </button>
                   ))}
                 </div>
@@ -467,12 +474,12 @@ function PernyataanBongkar({ onBatal, onSetuju }: { onBatal: () => void; onSetuj
 }
 
 /** Pill buttons (Figma "chips"). */
-function Pilihan<T extends string>({ opsi, nilai, pilih }: { opsi: readonly T[]; nilai: T | undefined | null; pilih: (v: T) => void }) {
+function Pilihan<T extends string>({ opsi, nilai, pilih, label = (o) => o }: { opsi: readonly T[]; nilai: T | undefined | null; pilih: (v: T) => void; label?: (v: T) => string }) {
   return (
     <div className="sapa-pilihan">
       {opsi.map((o) => (
         <button type="button" key={o} className={nilai === o ? 'on' : ''} onClick={() => pilih(o)}>
-          {o}
+          {label(o)}
         </button>
       ))}
     </div>
@@ -481,17 +488,19 @@ function Pilihan<T extends string>({ opsi, nilai, pilih }: { opsi: readonly T[];
 
 /** Surat Pernyataan Kepemilikan, Asal-Usul, dan Keabsahan Barang: the customer states who owns the gold and signs, then the sale goes ahead. */
 function OwnershipSign({ tx, post, onBack }: { tx: Transaction; post: (p: string, b: unknown) => Promise<unknown> | void; onBack: () => void }) {
-  const [own, setOwn] = useState<Ownership>({
-    status: tx.survey?.kepemilikan === 'Milik keluarga' ? 'Milik keluarga' : 'Milik sendiri',
+  // nothing chosen in advance: the customer states whose gold it is (kept on the server when this page is opened again)
+  const [own, setOwn] = useState<Omit<Ownership, 'status'> & { status: StatusKepemilikan | null }>({
+    status: tx.milikPribadi == null ? null : tx.milikPribadi ? 'Milik sendiri' : 'Bukan milik pribadi',
     asal: '',
   });
   const [ok, setOk] = useState(false);
   const [sig, setSig] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const keluarga = own.status === 'Milik keluarga';
-  const filled = !!own.asal && (!keluarga || ((own.pemilik ?? '').trim().length >= 3 && !!own.hubungan));
+  const orangLain = own.status === 'Bukan milik pribadi';
+  const kurang = own.status ? berkasKurang(tx, !orangLain) : [];
+  const filled = !!own.status && !kurang.length && !tglLahirKurang(tx) && !!own.asal && (!orangLain || ((own.pemilik ?? '').trim().length >= 3 && !!own.hubungan));
   const id = identitas(tx.customer);
-  const surat = suratKepemilikan(own, { cabang: tx.branch.nama, txNo: tx.no });
+  const surat = suratKepemilikan({ ...own, status: own.status ?? 'Milik sendiri' }, { cabang: tx.branch.nama, txNo: tx.no });
   return (
     <>
       <h1 className="tb-judul">{DOC_TITLE.kepemilikan}</h1>
@@ -523,9 +532,23 @@ function OwnershipSign({ tx, post, onBack }: { tx: Transaction; post: (p: string
           </ol>
           <div className="sapa-isian">
             <label>Emas ini milik</label>
-            <Pilihan opsi={['Milik sendiri', 'Milik keluarga'] as const} nilai={own.status} pilih={(v) => setOwn({ ...own, status: v })} />
+            <Pilihan
+              opsi={KEPEMILIKAN_OPTIONS}
+              nilai={own.status}
+              label={labelKepemilikan}
+              pilih={(v) => {
+                setOwn({ ...own, status: v });
+                void post('milik', { pribadi: v === 'Milik sendiri' });
+              }}
+            />
           </div>
-          {keluarga && (
+          {(kurang.length > 0 || tglLahirKurang(tx)) && (
+            <p className="tb-info" role="status">
+              <span className="ms" aria-hidden>hourglass_top</span>
+              <span>{kurang.length ? `Menunggu petugas mengunggah ${kurang.map((j) => BERKAS_LABEL[j]).join(' dan ')}.` : 'Menunggu petugas mengisi tanggal lahir Anda.'} Tanda tangan bisa dilanjutkan setelah itu.</span>
+            </p>
+          )}
+          {orangLain && (
             <>
               <div className="sapa-isian">
                 <label>Nama pemilik emas</label>
@@ -561,7 +584,7 @@ function OwnershipSign({ tx, post, onBack }: { tx: Transaction; post: (p: string
               disabled={busy || !filled || !ok || !sig}
               onClick={async () => {
                 setBusy(true);
-                const own2 = keluarga ? own : { status: own.status, asal: own.asal };
+                const own2 = orangLain ? own : { status: own.status, asal: own.asal };
                 await post('approve', { setuju: true, kepemilikan: own2, pernyataan: ok, signature: sig });
                 setBusy(false);
               }}
@@ -670,6 +693,7 @@ function Review({ tx: txAsli, post, token }: { tx: Transaction; post: (p: string
   // the bank being chosen decides the admin fee (transfer to a non-BCA account under Rp20 juta), shown before signing
   const tx: Transaction = { ...txAsli, bank: metode === 'transfer' && r1.bankName ? { bank: r1.bankName, bankCode: r1.bankCode, norek: r1.norek, atasNama: txAsli.customer.nama } : null };
   const total = totalTx(tx, 'final');
+  const tunaiMati = lewatBatasTunai(totalTx({ ...txAsli, bank: null }, 'final')); // cash carries no bank fee
   const rekeningSiap = metode === 'tunai' || (r1.ready && r1.ok);
   const rekeningBelumDicek = metode === 'transfer' && !rekeningSiap && r1.ready;
   const [sig, setSig] = useState<string | null>(null);
@@ -694,6 +718,7 @@ function Review({ tx: txAsli, post, token }: { tx: Transaction; post: (p: string
                 {potonganTransfer(tx) > 0 && <> − biaya admin transfer {rupiah(potonganTransfer(tx))}</>}
               </span>
             )}
+            {meteraiMilikPribadi(tx) && <span>Materai milik pribadi: tanpa biaya materai</span>}
           </div>
           <hr />
           <table className="items tb-ringkas">
@@ -761,7 +786,7 @@ function Review({ tx: txAsli, post, token }: { tx: Transaction; post: (p: string
             <button type="button" className={metode === 'transfer' ? 'on' : ''} onClick={() => setMetode('transfer')}>
               <span className="ms" aria-hidden>account_balance</span> Transfer bank
             </button>
-            <button type="button" className={metode === 'tunai' ? 'on' : ''} onClick={() => setMetode('tunai')}>
+            <button type="button" className={metode === 'tunai' ? 'on' : ''} disabled={tunaiMati} onClick={() => setMetode('tunai')}>
               <span className="ms" aria-hidden>payments</span> Tunai
             </button>
           </div>

@@ -126,12 +126,14 @@ export async function publikRoutes(app: FastifyInstance) {
     await txForStaff(s, id);
     const tx = await loadTx(id);
     if (!tx) throw new HttpError(404, 'Transaksi tidak ditemukan');
-    const kertas = !!(req.body as { kertas?: boolean } | null)?.kertas;
-    if (kertas === !!tx.meteraiKertas) return { ok: true };
-    await pilihMeteraiKertas(tx, kertas).catch((e) => {
+    const b = (req.body ?? {}) as { kertas?: boolean; sendiri?: boolean };
+    const sendiri = !!b.sendiri; // the customer's own materai: always on paper
+    const kertas = sendiri || !!b.kertas;
+    if (kertas === !!tx.meteraiKertas && sendiri === !!tx.meteraiSendiri) return { ok: true };
+    await pilihMeteraiKertas(tx, kertas, sendiri).catch((e) => {
       throw bad(e.message);
     });
-    await audit(id, s.nama, 'tx.meterai_kertas', { kertas });
+    await audit(id, s.nama, 'tx.meterai_kertas', { kertas, sendiri });
     await publishTx(tx.counter.id);
     return { ok: true };
   });
@@ -176,7 +178,8 @@ export async function publikRoutes(app: FastifyInstance) {
       one(`SELECT content->'kepemilikan' AS k FROM documents WHERE tx_id = $1 AND kind = 'kepemilikan'`, [tx.id]),
       one('SELECT telepon FROM branches WHERE id = $1', [tx.branch.id]),
     ]);
-    return { ...tx, kepemilikan: own?.k ?? null, branchTelepon: br?.telepon ?? null };
+    // who uploaded which letter and the Head Store's LM confirmation are for staff only
+    return { ...tx, berkasWajib: undefined, lmKonfirmasi: undefined, kepemilikan: own?.k ?? null, branchTelepon: br?.telepon ?? null };
   });
 
   // All documents of one transaction in one page (/berkas/<nota slug>): which parts exist, each by its own signed

@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { env } from './env.ts';
-import { nikCocokTgl, nikWajar } from '@rajaemas/shared';
+import { nikCocokTgl, nikWajar, umur } from '@rajaemas/shared';
 
 export { nikCocokTgl, nikWajar };
 
@@ -110,6 +110,14 @@ export function cleanDob(v: unknown): string | null {
   m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(s);
   if (m) return `${m[3].padStart(2, '0')}-${m[2].padStart(2, '0')}-${m[1]}`;
   return null;
+}
+
+/** A DD-MM-YYYY that exists and is not in the future: the age rule of a jual depends on it. */
+export function tglLahirSah(v: string | null): v is string {
+  const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(v ?? '');
+  if (!m) return false;
+  const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+  return d.getDate() === Number(m[1]) && d.getMonth() === Number(m[2]) - 1 && umur(v) != null;
 }
 
 async function ocrApiCoId(image: Buffer, mime: string): Promise<KtpData | { error: string }> {

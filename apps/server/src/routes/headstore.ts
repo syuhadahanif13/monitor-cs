@@ -1,10 +1,10 @@
 // Head Store: validasi transaksi jual cabangnya sebelum Finance membayar, dan pembayaran beli emas yang dicatat CS
 // sebelum Finance memverifikasi uang masuk.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { ALASAN_HEAD_STORE, beliPerluFinance } from '@rajaemas/shared';
+import { ALASAN_HEAD_STORE, LM_MEREK_LABEL, beliPerluFinance, beratBersih, faseLm, hargaItem, lmKonfirmasiKini, nilaiPhase, type LmKonfirmasi } from '@rajaemas/shared';
 import { audit, one, pool, q, urutCounter } from '../db.ts';
 import { type StaffSession } from '../auth.ts';
-import { loadTx } from '../txview.ts';
+import { loadTx, loadTxMany } from '../txview.ts';
 import { saveFile } from '../storage.ts';
 import { publishTx } from '../realtime.ts';
 import { HttpError, autoWhatsApp, bad, batalkan, decodeUpload, isAdmin, reconnectEdges, staffOf, tugaskanCounter } from './bersama.ts';
@@ -58,6 +58,77 @@ export async function headStoreRoutes(app: FastifyInstance) {
       [s.branchId],
     );
     return { tab, perlu: { n: perlu.n, total: Number(perlu.total) }, rows: rows.map((r) => ({ ...r, total: Number(r.total) })) };
+  });
+
+  // Damaged LM waiting for the price confirmation: CS and customer are at the counter, nothing is signed yet. Only
+  // requests whose measurements are still the ones they were made for.
+  app.get('/api/headstore/lm', async (req) => {
+    const s = headStoreOf(req);
+    const ids = (
+      await q(
+        `SELECT DISTINCT t.id FROM items i JOIN transactions t ON t.id = i.tx_id
+          WHERE t.branch_id = $1 AND t.status = 'aktif' AND t.jenis = 'jual' AND i.lm_konfirmasi->>'status' = 'diajukan'`,
+        [s.branchId],
+      )
+    ).map((r) => r.id as string);
+    const rows = (ids.length ? await loadTxMany(ids) : []).flatMap((tx) =>
+      tx.items.flatMap((it) => {
+        const p = faseLm(tx, it);
+        const k = lmKonfirmasiKini(tx, it, p);
+        if (k?.status !== 'diajukan') return [];
+        return [
+          {
+            txId: tx.id,
+            no: tx.no,
+            demo: tx.demo,
+            pelanggan: tx.customer.nama,
+            counter: tx.counter.nama,
+            cs: tx.staff.nama,
+            itemId: it.id,
+            itemNo: it.no,
+            nama: it.nama,
+            merek: it.lmMerek ? LM_MEREK_LABEL[it.lmMerek] : null,
+            berat: beratBersih(p),
+            xrf: p.xrf.map((x) => x.au),
+            air: [...(p.airs ?? [])].reverse().find((a) => a.kadar != null)?.kadar ?? null,
+            ...hargaItem(tx, it, p),
+            nilai: nilaiPhase(tx, it, p),
+            foto: p.foto ?? it.awal.foto ?? null,
+            ulang: p !== it.awal,
+            diajukanAt: k.diajukanAt,
+            sidik: k.sidik,
+          },
+        ];
+      }),
+    );
+    return { rows: rows.sort((a, b) => a.diajukanAt.localeCompare(b.diajukanAt)) };
+  });
+
+  app.post('/api/headstore/lm/:itemId', async (req) => {
+    const s = headStoreOf(req);
+    const { itemId } = req.params as { itemId: string };
+    const b = (req.body ?? {}) as { setuju?: unknown; alasan?: unknown; sidik?: unknown };
+    if (typeof b.setuju !== 'boolean') throw bad('Pilih setuju atau tolak');
+    const alasan = String(b.alasan ?? '').replace(/\s+/g, ' ').trim().slice(0, 300) || null;
+    if (!b.setuju && (alasan?.length ?? 0) < 5) throw bad('Tulis alasan penolakan');
+    const it = /^[0-9a-f-]{36}$/.test(itemId)
+      ? await one('SELECT i.id, i.no, i.tx_id, t.counter_id FROM items i JOIN transactions t ON t.id = i.tx_id WHERE i.id = $1 AND t.branch_id = $2', [itemId, s.branchId])
+      : null;
+    if (!it) throw new HttpError(404, 'Item tidak ditemukan');
+    const tx = (await loadTx(it.tx_id))!;
+    const item = tx.items.find((x) => x.id === itemId)!;
+    const k = lmKonfirmasiKini(tx, item, faseLm(tx, item));
+    const berubah = () => new HttpError(409, 'Permintaan sudah berubah: CS mengukur ulang, atau sudah dijawab. Muat ulang daftarnya.');
+    if (tx.status !== 'aktif' || k?.status !== 'diajukan' || k.sidik !== b.sidik) throw berubah();
+    const jawab: LmKonfirmasi = { ...k, status: b.setuju ? 'disetujui' : 'ditolak', putusanAt: new Date().toISOString(), putusanOleh: s.nama, alasan };
+    const r = await q(
+      `UPDATE items SET lm_konfirmasi = $2 WHERE id = $1 AND lm_konfirmasi->>'status' = 'diajukan' AND lm_konfirmasi->>'sidik' = $3 RETURNING id`,
+      [itemId, JSON.stringify(jawab), k.sidik],
+    );
+    if (!r.length) throw berubah();
+    await audit(it.tx_id, `${s.nama} (Head Store)`, 'item.lm_konfirmasi', { itemId, no: it.no, status: jawab.status, alasan });
+    await publishTx(it.counter_id);
+    return { ok: true };
   });
 
   app.get('/api/headstore/tx/:id', async (req) => {

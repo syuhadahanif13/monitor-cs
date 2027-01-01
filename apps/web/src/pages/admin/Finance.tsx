@@ -2,10 +2,11 @@
 // Head Store validated them. Finance pays out (uploads the transfer proof — the transaction is then done
 // and the seller gets WhatsApp) and can undo a payout recorded by mistake.
 // Layout from Figma "Finance monitoring": a list on the left (tabs, search, branch), the transaction on the right.
+import { bukaBerkas } from '../../components/BerkasWajib';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { STATUS_LABEL, jumlahSplit, rupiah, type Revisi, type Transaction, type TxStatus } from '@rajaemas/shared';
+import { STATUS_LABEL, jumlahSplit, rupiah, type Revisi, type Transaction, type TxStatus, BERKAS_LABEL, type JenisBerkas } from '@rajaemas/shared';
 import { api, fmtDate, getToken, unduh } from '../../api';
 import { RekeningBadge, TopBar, useJudul, useToast } from '../../components/ui';
 import AdminLinks from './AdminLinks';
@@ -47,6 +48,8 @@ interface Row {
   staff: string;
   paidProofUrl: string | null;
   notaUrl: string;
+  /** Jual: required letters uploaded (parent's consent, Surat Kuasa, the owner's KTP) */
+  berkas?: JenisBerkas[];
   /** Finance officer working this transaction now (hold not yet expired). */
   pegang_by: string | null;
   pegang_nama: string | null;
@@ -1024,6 +1027,11 @@ function Detail({ row, onDone, onError }: { row: Row; onDone: (msg: string) => v
                 Batalkan status dibayar
               </button>
             )}
+            {row.berkas?.map((j) => (
+              <button key={j} type="button" className="btn ghost fin2-pil" onClick={() => void bukaBerkas(row.id, j)}>
+                {BERKAS_LABEL[j]}
+              </button>
+            ))}
             <a className="btn ghost fin2-pil" href={row.notaUrl} target="_blank" rel="noreferrer">
               Buka nota
             </a>

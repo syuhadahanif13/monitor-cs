@@ -24,6 +24,12 @@ import {
   TAHAP_CEK,
   type AirReading,
   type Phase,
+  type LmKonfirmasi,
+  hargaItem,
+  itemBeres,
+  lmKonfirmasiKini,
+  lmPerluKonfirmasi,
+  sidikLm,
 } from '@rajaemas/shared';
 import { audit, one, q } from '../db.ts';
 import { loadTx } from '../txview.ts';
@@ -282,6 +288,26 @@ export async function pengukuranRoutes(app: FastifyInstance) {
       [id, merek, kondisi, serial],
     );
     await audit(it.tx_id, s.nama, 'item.lm_info', { itemId: id, merek, kondisi, serial, ...(hapusKode ? { kodeDihapus: true } : {}) });
+    await publishTx(it.counter_id);
+    return { ok: true };
+  });
+
+  // Damaged LM priced K24* or K23: CS asks the branch's Head Store to confirm the price of these measurements.
+  app.post('/api/items/:id/lm-konfirmasi', async (req) => {
+    const s = staffOf(req);
+    const { id } = req.params as { id: string };
+    const it = await itemForStaff(s, id);
+    const phase = it.step === 'validasi' ? 'validasi' : 'awal';
+    if (!phaseOpen(it.step, phase)) throw bad('Konfirmasi LM rusak diajukan saat cek emas atau validasi');
+    const tx = (await loadTx(it.tx_id))!;
+    const item = tx.items.find((x) => x.id === id)!;
+    if (!itemBeres(item, phase)) throw bad('Selesaikan uji XRF, berat, dan timbangan air dulu');
+    if (!lmPerluKonfirmasi(tx, item, item[phase])) throw bad('Item ini tidak memerlukan konfirmasi Head Store');
+    if (['diajukan', 'disetujui'].includes(lmKonfirmasiKini(tx, item, item[phase])?.status ?? '')) return { ok: true };
+    const k: LmKonfirmasi = { status: 'diajukan', sidik: sidikLm(tx, item, item[phase]), diajukanAt: new Date().toISOString(), diajukanOleh: s.nama };
+    await q('UPDATE items SET lm_konfirmasi = $2 WHERE id = $1', [id, JSON.stringify(k)]);
+    const h = hargaItem(tx, item, item[phase]);
+    await audit(it.tx_id, s.nama, 'item.lm_konfirmasi', { itemId: id, no: item.no, phase, status: 'diajukan', kelas: h.kelas, perGram: h.perGram });
     await publishTx(it.counter_id);
     return { ok: true };
   });

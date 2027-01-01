@@ -89,7 +89,7 @@ test('foto identitas dari riwayat', { skip: TEST_DATABASE_URL ? false : 'TEST_DA
   await q(`UPDATE transactions SET total = 7500000, pembayaran = '{"metode":"tunai"}', paid_proof_path = $2 WHERE id = $1`, [tx, bukti]);
   const lamp = await lihat(csA, `/api/tx/${tx}/lampiran`);
   assert.equal(lamp.statusCode, 200);
-  assert.deepEqual(lamp.json(), { ktp: true, ktp2: false, idJenis: null, tunai: [{ url: `/files/${bukti}`, jumlah: 7_500_000 }] });
+  assert.deepEqual(lamp.json(), { ktp: true, ktp2: false, idJenis: null, berkas: [], tunai: [{ url: `/files/${bukti}`, jumlah: 7_500_000 }] });
   assert.equal((await lihat(adminB, `/api/tx/${tx}/lampiran`)).statusCode, 404, 'lampiran: cabang lain');
   assert.equal((await app.inject({ url: `/api/tx/${tx}/lampiran` })).statusCode, 401, 'lampiran: tanpa login');
   const { notaSlug } = await import('./auth.ts');

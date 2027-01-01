@@ -158,19 +158,22 @@ export async function notaDitandatangani(txId: string) {
 
 /**
  * CS picks e-meterai (default) or a paper letter with a physical meterai, until the nota is signed (nothing is sent to
- * ezMeterai before that). Paper drops the letter from the queue; back to e-meterai queues it again when it needs one.
+ * ezMeterai before that). `sendiri` = paper with the customer's own materai: no fee, so only until the customer signs the
+ * BAST (the total is fixed then; the transaction is no longer 'aktif'). Paper drops the letter from the queue; back to e-meterai queues it again when it needs one.
  */
-export async function pilihMeteraiKertas(tx: Transaction, kertas: boolean): Promise<void> {
+export async function pilihMeteraiKertas(tx: Transaction, kertas: boolean, sendiri = false): Promise<void> {
   if (tx.jenis !== 'jual') throw new Error('Hanya transaksi jual yang memakai meterai');
   if (tx.status !== 'aktif') throw new Error('Transaksi sudah tidak berjalan');
   if (!kertas && !env.ezMeteraiAktif) throw new Error('E-meterai sedang dimatikan: surat memakai meterai tempel di kertas');
+  if (sendiri && !kertas) throw new Error('Materai milik pribadi hanya untuk surat kertas');
+  if (sendiri && !perluMeterai(nilaiEmasTx(tx, 'final'))) throw new Error('Nilai emas di bawah Rp5 juta tidak memakai materai');
   if (tx.ttdCs) throw new Error('Nota sudah ditandatangani CS: pilihan meterai terkunci');
   const m = await one(
     `SELECT m.status FROM meterai m JOIN documents d ON d.id = m.doc_id WHERE d.tx_id = $1 AND (m.status IN ('proses', 'selesai') OR m.file_key IS NOT NULL)`,
     [tx.id],
   );
   if (m) throw new Error('Surat sudah dikirim untuk e-meterai');
-  await q('UPDATE transactions SET meterai_kertas = $2 WHERE id = $1', [tx.id, kertas]);
+  await q('UPDATE transactions SET meterai_kertas = $2, meterai_sendiri = $3 WHERE id = $1', [tx.id, kertas, sendiri]);
   if (kertas) {
     await q(`DELETE FROM meterai WHERE file_key IS NULL AND doc_id IN (SELECT id FROM documents WHERE tx_id = $1)`, [tx.id]);
     return;

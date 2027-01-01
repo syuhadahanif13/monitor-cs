@@ -49,7 +49,7 @@ test('jual logam mulia: cek kode LM tanpa XRF dan timbangan', { skip: TEST_DATAB
     const tx = await one(
       `INSERT INTO transactions (no, branch_id, counter_id, staff_id, customer, harga_murni, harga_tabel, jenis, step, status)
        VALUES ($1,$2,$3,$4,$5,2000000,$6,$7,'cek','aktif') RETURNING id`,
-      [`KL/${n}/${x}`, branch.id, c.id, csId, JSON.stringify({ nama: 'BUDI UJI', nik: '3201010101010009', hp: '081234567890' }), JSON.stringify(hargaTabel), jenis],
+      [`KL/${n}/${x}`, branch.id, c.id, csId, JSON.stringify({ nama: 'BUDI UJI', nik: '3201010101010009', hp: '081234567890', tglLahir: '01-01-1980' }), JSON.stringify(hargaTabel), jenis],
     );
     await q('UPDATE counters SET active_tx_id = $1 WHERE id = $2', [tx.id, c.id]);
     const it = await one(`INSERT INTO items (tx_id, no, jenis, nama, report_code, produk_lm) VALUES ($1, 1, 'Logam mulia', 'Antam', $2, 'LM ANTAM BARU') RETURNING id`, [tx.id, `KL${x}${n}`]);
@@ -149,9 +149,9 @@ test('harga logam mulia per merek dan kondisi (pelatihan REI)', async () => {
   assert.equal(hargaItem(t as any, lm('antam', 'bagus'), p([99.99])).perGram, 1_500_000);
   // damaged: by XRF and water scale
   assert.equal(hargaItem(t as any, lm('antam', 'rusak'), p([99.99, 99.99], 99.99)).perGram, 1_410_000);
-  assert.deepEqual(hargaItem(t as any, lm('lain', 'rusak'), p([99.95], 99.7)), { kelas: 'LM rusak: K24* (konfirmasi Leader Area)', perGram: 1_400_000 });
+  assert.deepEqual(hargaItem(t as any, lm('lain', 'rusak'), p([99.95], 99.7)), { kelas: 'LM rusak: K24*', perGram: 1_400_000 });
   assert.equal(hargaItem(t as any, lm('antam', 'rusak'), p([99.95], 99.4)).perGram, 1_300_000, 'timbangan air ≤ 99,5%: K23');
-  assert.equal(hargaItem(t as any, lm('lain', 'rusak'), p([99.85], 99.8)).kelas, 'LM rusak: K23 (konfirmasi Leader Area)');
+  assert.equal(hargaItem(t as any, lm('lain', 'rusak'), p([99.85], 99.8)).kelas, 'LM rusak: K23');
   // LM REI: its product, as before
   assert.equal(hargaItem(t as any, lm('rei', 'rusak'), p([99.99], 99.99)).perGram, 1_500_000);
 });

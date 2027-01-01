@@ -4642,3 +4642,30 @@ body.has-appnav .cs-halaman .karat { background: var(--secondary-50); color: var
 .data-kurang .btn { display: inline-flex; align-items: center; gap: 6px; }
 .data-kurang .btn .ms { font-size: 18px; }
 .btn.cs-mulai.belum-lengkap { opacity: .55; }
+
+/* Console: letters and confirmations a jual needs before the customer signs */
+.syarat { padding: 16px 20px; margin-bottom: 16px; }
+.cs-tawar > .syarat { width: min(680px, 100%); margin: 0; }
+.syarat h3 { margin: 0 0 4px; font-size: 16px; }
+.syarat p { margin: 0 0 10px; font-size: 14px; color: var(--muted); }
+.syarat-baris { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.syarat-baris > .grow { flex: 1 1 220px; min-width: 0; }
+.syarat-baris small { display: block; font-size: 13px; color: var(--muted); }
+.syarat-baris .ms { color: var(--c-primary); font-size: 22px; flex: none; }
+.syarat-baris .ms.ok { color: var(--ok); }
+.syarat-baris .ms.bad { color: #C53030; }
+.syarat-baris label .in { display: block; margin-top: 4px; max-width: 220px; }
+
+/* Head Store: damaged LM waiting for a price confirmation */
+.lmk { padding: 16px 20px; margin-bottom: 16px; }
+.lmk h2 { margin: 0 0 8px; font-size: 18px; }
+.lmk-baris { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; padding: 12px 0; border-top: 1px solid var(--primary-100); }
+.lmk-baris img { display: block; width: 88px; height: 88px; object-fit: cover; border-radius: 10px; }
+.lmk-isi { flex: 1 1 320px; min-width: 0; }
+.lmk-isi small { display: block; font-size: 13px; color: var(--muted); }
+.lmk-isi dl { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 10px 0 0; }
+.lmk-isi dt { font-size: 13px; color: var(--muted); }
+.lmk-isi dd { margin: 0; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.lmk-alasan { display: block; margin-top: 10px; font-size: 14px; }
+.lmk-aksi { display: flex; gap: 8px; }
+.tb-metode button:disabled { opacity: .5; cursor: not-allowed; }

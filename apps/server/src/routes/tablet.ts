@@ -21,6 +21,12 @@ import {
   nilaiEmasTx,
   perluMeterai,
   type SurveiLayanan,
+  BATAS_TUNAI,
+  BERKAS_LABEL,
+  berkasKurang,
+  lewatBatasTunai,
+  rupiah,
+  tglLahirKurang,
 } from '@rajaemas/shared';
 import { audit, one, pool, q, urutCounter } from '../db.ts';
 import { randomToken, issueStaffToken, notaSlug, type StaffSession } from '../auth.ts';
@@ -405,6 +411,20 @@ export async function tabletRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  // Whose gold it is, chosen on the tablet before the letter: "not mine" makes the console ask for the Surat Kuasa.
+  app.post('/api/display/:token/milik', async (req) => {
+    const { token } = req.params as { token: string };
+    const { counter, tx } = await txForDisplay(token);
+    if (tx.jenis !== 'jual' || tx.step !== 'persetujuan' || tx.approvedAt) throw bad('Bukan tahap persetujuan');
+    const pribadi = (req.body as { pribadi?: unknown } | null)?.pribadi;
+    if (typeof pribadi !== 'boolean') throw bad('Pilih status kepemilikan emas');
+    if (pribadi === tx.milikPribadi) return { ok: true };
+    await q('UPDATE transactions SET milik_pribadi = $2 WHERE id = $1', [tx.id, pribadi]);
+    await audit(tx.id, 'pelanggan', 'tx.milik', { dari: tx.milikPribadi ?? null, pribadi });
+    await publishTx(counter.id);
+    return { ok: true };
+  });
+
   app.post('/api/display/:token/approve', async (req) => {
     const { token } = req.params as { token: string };
     const { counter, tx } = await txForDisplay(token);
@@ -454,13 +474,17 @@ export async function tabletRoutes(app: FastifyInstance) {
       } catch (e: any) {
         throw bad(e.message);
       }
+      if (tglLahirKurang(tx)) throw bad('Petugas belum mengisi tanggal lahir Anda');
+      const pribadi = own.status === 'Milik sendiri';
+      const kurang = berkasKurang(tx, pribadi);
+      if (kurang.length) throw bad(`Petugas belum mengunggah ${kurang.map((j) => BERKAS_LABEL[j]).join(' dan ')}`);
       if (!pernyataan) throw bad('Centang pernyataan kepemilikan');
       const m = /^data:image\/png;base64,(.+)$/.exec(signature ?? '');
       if (!m) throw bad('Tanda tangan wajib');
       const doc = await createDocument(tx.id, kepemilikanContent(tx, own), Buffer.from(m[1], 'base64'), signer(req)).catch((e) => {
         throw bad(e.message);
       });
-      await q('UPDATE transactions SET approved_at = now() WHERE id = $1', [tx.id]);
+      await q('UPDATE transactions SET approved_at = now(), milik_pribadi = $2 WHERE id = $1', [tx.id, pribadi]);
       await audit(tx.id, 'pelanggan', 'tx.approve', { estimasi: totalTx(tx, 'awal'), skk: doc.no, kepemilikan: own });
       // E-meterai in the background; a problem there never stops the sale. Below BATAS_METERAI the letter needs
       // none (looked at again with the final value when the CS signs the nota).
@@ -552,6 +576,7 @@ export async function tabletRoutes(app: FastifyInstance) {
     const bankData: RekeningBayar | null = metode === 'transfer' ? await rekening(tx.id, b.bank, b.bankCode, norek) : null;
     // the payout account decides the bank admin fee (non-BCA transfer under Rp20 juta)
     const total = totalTx({ ...tx, bank: bankData }, 'final');
+    if (metode === 'tunai' && lewatBatasTunai(total)) throw bad(`Pembayaran tunai maksimal ${rupiah(BATAS_TUNAI)} per transaksi. Pilih transfer bank.`);
     // The BAST signature signs the Surat Persetujuan Transaksi (frozen copy + hash).
     const skk = tx.documents.find((d) => d.kind === 'kepemilikan')?.no ?? null;
     const doc = await createDocument(tx.id, persetujuanContent(tx, bankData, skk, null), Buffer.from(m[1], 'base64'), signer(req)).catch((e) => {

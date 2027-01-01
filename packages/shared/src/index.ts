@@ -73,7 +73,11 @@ export const hasNota = (s: TxStatus) => s === 'menunggu_validasi' || s === 'menu
 export const XRF_POINTS: Record<Phase, number> = { awal: 5, validasi: 2 };
 
 export const SUMBER_OPTIONS = ['Sudah pernah', 'Kebetulan lewat', 'Dari keluarga/teman', 'BPRS', 'Instagram', 'TikTok', 'Google Maps', 'Lainnya'];
-export const KEPEMILIKAN_OPTIONS = ['Milik sendiri', 'Milik keluarga'];
+/** Whose gold it is. 'Milik keluarga' is from before the Surat Kuasa rule: old records, and a tablet still on the old page. */
+export type StatusKepemilikan = 'Milik sendiri' | 'Bukan milik pribadi' | 'Milik keluarga';
+export const KEPEMILIKAN_OPTIONS = ['Milik sendiri', 'Bukan milik pribadi'] as const satisfies readonly StatusKepemilikan[];
+/** As shown to people; the stored value of own gold stays 'Milik sendiri' (also sent to the CRM). */
+export const labelKepemilikan = (v: string | null | undefined) => (v === 'Milik sendiri' ? 'Milik pribadi' : (v ?? '–'));
 export const JENIS_OPTIONS = ['Perhiasan', 'Logam mulia', 'Koin', 'Lainnya'];
 /**
  * Jenis transaksi dari sisi pelanggan: jual = pelanggan menjual emas (timbang + XRF), beli = pelanggan
@@ -124,6 +128,7 @@ export const ALASAN_BATAL: readonly AlasanBatal[] = [
   { kode: 'berubah_pikiran', label: 'Berubah pikiran', untuk: ['jual', 'beli', 'tukar', 'cek'] },
   { kode: 'proses_lama', label: 'Proses terlalu lama', untuk: ['jual', 'beli', 'tukar', 'cek'] },
   { kode: 'dokumen_kurang', label: 'Identitas / bukti kepemilikan tidak lengkap', untuk: ['jual', 'beli', 'tukar'], petugas: true },
+  { kode: 'tanpa_surat_kuasa', label: 'Tidak ada Surat Kuasa', untuk: ['jual'], petugas: true },
   { kode: 'emas_tidak_memenuhi', label: 'Emas tidak memenuhi syarat', untuk: ['jual', 'tukar', 'cek'], petugas: true },
   { kode: 'salah_input', label: 'Salah input / transaksi ganda', untuk: ['jual', 'beli', 'tukar', 'cek'], petugas: true },
   { kode: ALASAN_LAINNYA, label: 'Lainnya', untuk: ['jual', 'beli', 'tukar', 'cek'] },
@@ -597,11 +602,33 @@ export function barangDitolak(buybackLm: boolean | null | undefined, jenisBarang
 
 /** Ownership statement the customer fills on the tablet before agreeing to sell. */
 export interface Ownership {
-  status: 'Milik sendiri' | 'Milik keluarga';
-  pemilik?: string; // owner's name when Milik keluarga
+  status: StatusKepemilikan;
+  pemilik?: string; // owner's name when it is not the seller's own
   hubungan?: string; // relationship to the seller
   asal: string; // how the gold was obtained
 }
+/** Private files a jual may need before the customer signs. */
+export type JenisBerkas = 'izin_ortu' | 'surat_kuasa' | 'ktp_pemilik';
+export const BERKAS_LABEL: Record<JenisBerkas, string> = {
+  izin_ortu: 'Surat izin orang tua',
+  surat_kuasa: 'Surat Kuasa',
+  ktp_pemilik: 'KTP pemilik emas',
+};
+/** Selling needs this age; below it a parent's written consent. */
+export const USIA_JUAL = 21;
+export const MAKS_BERKAS = 10 * 1024 * 1024;
+export const dibawahUsiaJual = (tglLahir: string | null | undefined, at: Date = new Date()) => (umur(tglLahir, at) ?? USIA_JUAL) < USIA_JUAL;
+export const perluIzinOrtu = (tx: Pick<Transaction, 'jenis' | 'customer' | 'createdAt'>) =>
+  tx.jenis === 'jual' && dibawahUsiaJual(tx.customer.tglLahir, new Date(tx.createdAt));
+/** Required letters of this jual still missing; `milikPribadi` = what the customer states (default: as chosen on the tablet). Demo needs none. */
+export function berkasKurang(tx: Transaction, milikPribadi: boolean | null = tx.milikPribadi ?? null): JenisBerkas[] {
+  if (tx.jenis !== 'jual' || tx.demo) return [];
+  const perlu: JenisBerkas[] = [...(perluIzinOrtu(tx) ? (['izin_ortu'] as const) : []), ...(milikPribadi === false ? (['surat_kuasa', 'ktp_pemilik'] as const) : [])];
+  return perlu.filter((j) => !tx.berkasWajib?.[j]);
+}
+/** Birth date every jual needs (the age rule); missing on a transaction started as Cek Emas or before the rule. */
+export const tglLahirKurang = (tx: Pick<Transaction, 'jenis' | 'demo' | 'customer'>) => tx.jenis === 'jual' && !tx.demo && umur(tx.customer.tglLahir) == null;
+
 export type DocKind = 'kepemilikan' | 'persetujuan' | 'pembelian';
 export const DOC_TITLE: Record<DocKind, string> = {
   kepemilikan: 'Surat Pernyataan Kepemilikan, Asal-Usul, dan Keabsahan Barang',
@@ -645,6 +672,14 @@ export interface Transaction {
   biayaMeterai?: number;
   /** Jual: CS chose to have the ownership letter signed on paper with a physical meterai instead of e-meterai. */
   meteraiKertas?: boolean;
+  /** Jual: the customer brought their own materai for the paper letter, so no materai fee is taken off. */
+  meteraiSendiri?: boolean;
+  /** Jual: chosen on the tablet before signing: true = own gold, false = not theirs (Surat Kuasa needed), null = not chosen. */
+  milikPribadi?: boolean | null;
+  /** Jual: the required letters already uploaded (the files themselves are staff-only: GET /api/tx/:id/berkas/:jenis). */
+  berkasWajib?: Partial<Record<JenisBerkas, { at: string; oleh: string | null }>>;
+  /** Jual: Head Store's confirmation of a damaged LM's price, per item id (staff only). See lmKonfirmasiKini. */
+  lmKonfirmasi?: Record<string, LmKonfirmasi>;
   /** E-meterai is switched off on the server: no choice to offer, letters are signed on paper. */
   emeteraiMati?: boolean;
   /** Jual: bank admin fee (Rp) for a transfer to a non-BCA account under BATAS_BIAYA_TRANSFER, fixed at start; 0 = none. */
@@ -1116,9 +1151,11 @@ type ItemHarga = Pick<Item, 'jenis' | 'produkLm'> & Partial<Pick<Item, 'lmMerek'
 
 /**
  * Damaged ANTAM / other-brand bar, by its test (training cheatsheet REI): XRF 99,99% and water scale 99,99% →
- * K24 + Rp10.000; XRF > 99,90% and water scale > 99,50% → K24; otherwise K23. K24 and K23 need the Leader Area's
- * confirmation. Without a water reading (skipped) the XRF alone decides. null = no XRF yet.
+ * K24 + Rp10.000; XRF > 99,90% and water scale > 99,50% → K24; otherwise K23. K24 and K23 need the Head Store's
+ * confirmation (lmPerluKonfirmasi). Without a water reading (skipped) the XRF alone decides. null = no XRF yet.
  */
+export const LM_RUSAK_K24 = 'LM rusak: K24*';
+export const LM_RUSAK_K23 = 'LM rusak: K23';
 export function hargaLmRusak(t: PriceTable, p: PhaseData): { kelas: string; perGram: number | null } | null {
   const xrf = avg(p.xrf.map((x) => x.au));
   if (xrf == null) return null;
@@ -1126,8 +1163,8 @@ export function hargaLmRusak(t: PriceTable, p: PhaseData): { kelas: string; perG
   const k24 = t.karat['K24*'] ?? null;
   if (xrf + 1e-9 >= 99.99 && (air == null || air + 1e-9 >= 99.99))
     return { kelas: 'LM rusak: K24* + Rp10.000', perGram: k24 != null ? k24 + LM_TAMBAH_K24 : null };
-  if (xrf > 99.9 && (air == null || air > 99.5)) return { kelas: 'LM rusak: K24* (konfirmasi Leader Area)', perGram: k24 };
-  return { kelas: 'LM rusak: K23 (konfirmasi Leader Area)', perGram: t.karat['K23'] ?? null };
+  if (xrf > 99.9 && (air == null || air > 99.5)) return { kelas: LM_RUSAK_K24, perGram: k24 };
+  return { kelas: LM_RUSAK_K23, perGram: t.karat['K23'] ?? null };
 }
 
 export function hargaItem(tx: Priced, it: ItemHarga, p: PhaseData): { kelas: string | null; perGram: number | null } {
@@ -1148,6 +1185,32 @@ export function hargaItem(tx: Priced, it: ItemHarga, p: PhaseData): { kelas: str
   const kelas = kelasKarat(k);
   return { kelas, perGram: kelas && t.karat[kelas] != null ? t.karat[kelas] : null };
 }
+
+/** Head Store's answer on the price of a damaged LM. `sidik` = the measurements it was asked for. */
+export interface LmKonfirmasi {
+  status: 'diajukan' | 'disetujui' | 'ditolak';
+  sidik: string;
+  diajukanAt: string;
+  diajukanOleh: string | null;
+  putusanAt?: string | null;
+  putusanOleh?: string | null;
+  alasan?: string | null;
+}
+/** The measurements the price rests on now: the first check until the customer has agreed, then what Validasi measured again. */
+export const faseLm = (tx: Pick<Transaction, 'step'>, it: Item): PhaseData => (['welcome', 'cek', 'persetujuan'].includes(tx.step) ? it.awal : finalPhase(it));
+/** A damaged LM that did not test 99,99% on both: its price (K24* or K23) is confirmed by the Head Store. */
+export const lmPerluKonfirmasi = (tx: Pick<Transaction, 'jenis' | 'hargaMurni' | 'hargaTabel'>, it: Item, p: PhaseData = finalPhase(it)) =>
+  lmJual(tx.jenis, it) && [LM_RUSAK_K24, LM_RUSAK_K23].includes(hargaItem(tx, it, p).kelas ?? '');
+/** What the confirmation is about: the readings, weight and price. Any change makes an earlier answer void. */
+export const sidikLm = (tx: Pick<Transaction, 'hargaMurni' | 'hargaTabel'>, it: Item, p: PhaseData = finalPhase(it)) => {
+  const h = hargaItem(tx, it, p);
+  return [it.lmMerek, p.berat, p.nonEmas, h.kelas, h.perGram, ...p.xrf.map((x) => `${x.id}:${x.au}`), ...(p.airs ?? []).map((a) => `${a.id}:${a.kadar}`)].join('|');
+};
+/** The confirmation that counts for the current measurements; null = none asked, or measured again since. */
+export const lmKonfirmasiKini = (tx: Transaction, it: Item, p: PhaseData = finalPhase(it)): LmKonfirmasi | null => {
+  const k = tx.lmKonfirmasi?.[it.id];
+  return k && k.sidik === sidikLm(tx, it, p) ? k : null;
+};
 
 /** Rp/gram for this item in this phase. */
 export function hargaPerGram(tx: Priced, it: ItemHarga, p: PhaseData): number | null {
@@ -1186,7 +1249,14 @@ export const biayaMeteraiUntuk = (jenis: Transaction['jenis'], biaya: number | u
 
 /** E-meterai fee of this transaction (jual only, and only when the gold is worth at least BATAS_METERAI). */
 export const potonganMeterai = (tx: Transaction, phase: Phase | 'final' = 'final') =>
-  tx.jenis === 'jual' && tx.biayaMeterai ? biayaMeteraiUntuk(tx.jenis, tx.biayaMeterai, nilaiEmasTx(tx, phase)) : 0;
+  tx.jenis === 'jual' && tx.biayaMeterai && !tx.meteraiSendiri ? biayaMeteraiUntuk(tx.jenis, tx.biayaMeterai, nilaiEmasTx(tx, phase)) : 0;
+
+/** The letter carries the customer's own materai (no fee): written on the nota and the sale agreement. */
+export const meteraiMilikPribadi = (tx: Transaction) => tx.jenis === 'jual' && !!tx.meteraiSendiri && perluMeterai(nilaiEmasTx(tx, 'final'));
+
+/** Jual: most that is paid out in cash per transaction (exactly this much is still allowed). Beli has no cash limit. */
+export const BATAS_TUNAI = 10_000_000;
+export const lewatBatasTunai = (total: number) => total > BATAS_TUNAI;
 
 /** Jual: bank admin fee for paying out to an account outside BCA (Rp), for transactions under BATAS_BIAYA_TRANSFER. */
 export const BIAYA_TRANSFER = 6_500;
@@ -1257,7 +1327,7 @@ export function terbilang(n: number): string {
 
 export function pernyataanKepemilikan(o: Ownership): string[] {
   const milik =
-    o.status === 'Milik keluarga'
+    o.status !== 'Milik sendiri'
       ? `adalah milik ${o.pemilik || '(nama pemilik)'}${o.hubungan ? ` (${o.hubungan.toLowerCase()} saya)` : ''}, diperoleh dari ${o.asal.toLowerCase()}, dan saya telah mendapat izin dari pemiliknya untuk menjualnya`
       : `adalah milik saya sendiri yang sah, diperoleh dari ${o.asal.toLowerCase()}`;
   return [

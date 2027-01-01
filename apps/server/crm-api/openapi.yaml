@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Raja Emas — API CRM
-  version: 1.15.0
+  version: 1.16.0
   description: |
     API read-only untuk menarik data pelanggan yang datang ke toko Raja Emas Indonesia
     beserta setiap kunjungannya (transaksi jual emas di counter).
@@ -471,7 +471,7 @@ components:
               type: string
               nullable: true
               description: Null untuk transaksi lama yang ditolak pelanggan tanpa alasan
-              enum: [harga_tidak_cocok, banding_tempat_lain, hasil_tidak_sesuai, stok_tidak_ada, dana_belum_cukup, cara_bayar, pikir_dulu, berubah_pikiran, proses_lama, dokumen_kurang, emas_tidak_memenuhi, salah_input, lainnya, ditolak_head_store, null]
+              enum: [harga_tidak_cocok, banding_tempat_lain, hasil_tidak_sesuai, stok_tidak_ada, dana_belum_cukup, cara_bayar, pikir_dulu, berubah_pikiran, proses_lama, dokumen_kurang, tanpa_surat_kuasa, emas_tidak_memenuhi, salah_input, lainnya, ditolak_head_store, null]
             reason: { type: string, nullable: true, example: Harga belum cocok }
             note: { type: string, nullable: true, example: Minta Rp 2.350.000/g }
             by: { type: string, nullable: true, enum: [customer, staff, head_store, null] }
@@ -787,7 +787,7 @@ components:
               type: string
               nullable: true
               description: Null untuk transaksi lama yang ditolak pelanggan tanpa alasan
-              enum: [harga_tidak_cocok, banding_tempat_lain, hasil_tidak_sesuai, stok_tidak_ada, dana_belum_cukup, cara_bayar, pikir_dulu, berubah_pikiran, proses_lama, dokumen_kurang, emas_tidak_memenuhi, salah_input, lainnya, ditolak_head_store, null]
+              enum: [harga_tidak_cocok, banding_tempat_lain, hasil_tidak_sesuai, stok_tidak_ada, dana_belum_cukup, cara_bayar, pikir_dulu, berubah_pikiran, proses_lama, dokumen_kurang, tanpa_surat_kuasa, emas_tidak_memenuhi, salah_input, lainnya, ditolak_head_store, null]
             reason: { type: string, nullable: true, example: Harga belum cocok }
             note: { type: string, nullable: true, example: Minta Rp 2.350.000/g }
             by: { type: string, nullable: true, enum: [customer, staff, head_store, null] }
@@ -827,7 +827,7 @@ components:
           nullable: true
           description: Dari Surat Keterangan Kepemilikan Emas. Null sebelum pelanggan menandatanganinya.
           properties:
-            status: { type: string, enum: [Milik sendiri, Milik keluarga] }
+            status: { type: string, enum: [Milik sendiri, Bukan milik pribadi, Milik keluarga] }
             owner_name: { type: string, nullable: true }
             relationship: { type: string, nullable: true }
             acquired_from: { type: string, example: Warisan }

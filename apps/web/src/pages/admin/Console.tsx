@@ -69,6 +69,10 @@ import {
   laporanPdfUrl,
   nilaiEmasTx,
   potonganMeterai,
+  USIA_JUAL,
+  dibawahUsiaJual,
+  labelKepemilikan,
+  meteraiMilikPribadi,
   potonganTransfer,
   potonganTx,
   tahapXrf,
@@ -80,6 +84,7 @@ import { CamPanel, FotoBesar, RunClock, ItemTable, Qr, RekeningBadge, ScaleBadge
 import { bukaChat } from '../../components/Chat';
 import { DeviceVideo, ambilBingkai, captureJpeg, captureJpegTunggu, fotoBukti, kecilkanGambar, useVideoDevices } from '../../components/deviceCam';
 import { AmbilPo, BeliDone, BeliItems, MetodeBeli } from './Beli';
+import { SyaratJual } from '../../components/BerkasWajib';
 import { TtdCs } from '../../components/TtdCs';
 import { FotoProfil } from '../../components/FotoProfil';
 import TidakJadi from '../../components/TidakJadi';
@@ -1025,12 +1030,14 @@ function NewTx({
   // Agama and Kota/Kabupaten are required too (not for demo accounts; a passport carries no religion).
   const agamaWajib = !demo && idJenis !== 'paspor';
   const kotaWajib = !demo;
+  // every jual needs the birth date: under 21 a parent's consent is required
+  const tglWajib = !isKtp || idvEnabled || (jenis === 'jual' && !demo);
   // What Dukcapil needs: photo, name, NIK / number, birth date.
   const identitasLengkap =
     (!!ktp || demo) &&
     !!c.nama.trim() &&
     (isKtp
-      ? c.nik.length === 16 && (!idvEnabled || !!c.tglLahir)
+      ? c.nik.length === 16 && (!tglWajib || !!c.tglLahir)
       : idNomorOk && !!c.tglLahir && (idJenis !== 'paspor' || !!c.kewarganegaraan.trim()));
   const filled = identitasLengkap && (demo || c.alamat.trim().length >= 10) && (!agamaWajib || !!c.agama) && (!kotaWajib || !!c.kota.trim());
   // Older SIM / passport: no Dukcapil (no NIK on those documents) — the document itself is the identity
@@ -1044,7 +1051,7 @@ function NewTx({
   if (isKtp && c.nik.length !== 16) kurang.push({ kolom: 'nomor', label: 'NIK (16 angka)' });
   if (!isKtp && !idNomorOk) kurang.push({ kolom: 'nomor', label: idJenis === 'sim' ? 'Nomor SIM (10–16 angka)' : 'Nomor paspor (6–12 huruf/angka)' });
   if (idJenis === 'paspor' && !c.kewarganegaraan.trim()) kurang.push({ kolom: 'kewarganegaraan', label: 'Kewarganegaraan' });
-  if (!c.tglLahir && (!isKtp || idvEnabled)) kurang.push({ kolom: 'tglLahir', label: 'Tanggal lahir' });
+  if (!c.tglLahir && tglWajib) kurang.push({ kolom: 'tglLahir', label: 'Tanggal lahir' });
   if (agamaWajib && !c.agama) kurang.push({ kolom: 'agama', label: 'Agama' });
   if (kotaWajib && !c.kota.trim()) kurang.push({ kolom: 'kota', label: 'Kota/Kabupaten' });
   if (!demo && c.alamat.trim().length < 10) kurang.push({ kolom: 'alamat', label: 'Alamat (minimal 10 karakter)' });
@@ -1323,12 +1330,22 @@ function NewTx({
             </>
           )}
           <label className="f">
-            Tanggal lahir{idvEnabled || !isKtp ? <b className="wajib">*</b> : ''}
+            Tanggal lahir{tglWajib ? <b className="wajib">*</b> : ''}
           </label>
           <div className="row" data-wajib="tglLahir" style={{ alignItems: 'center', gap: 10 }}>
             <TanggalLahir value={c.tglLahir} onChange={(tglLahir) => setC((prev) => ({ ...prev, tglLahir }))} />
             {umur(isoToDmy(c.tglLahir)) != null && <span className="pill">Usia {umur(isoToDmy(c.tglLahir))} tahun</span>}
           </div>
+          {jenis === 'jual' && dibawahUsiaJual(isoToDmy(c.tglLahir)) && (
+            <div className="batas-tunai" role="alert">
+              <span className="ms" aria-hidden>
+                group
+              </span>
+              <div>
+                <b>Di bawah {USIA_JUAL} tahun: wajib surat izin orang tua.</b> Siapkan suratnya; diunggah setelah transaksi dimulai, sebelum tahap Persetujuan.
+              </div>
+            </div>
+          )}
           <label className="f">
             Agama{agamaWajib ? <b className="wajib">*</b> : ''}
           </label>
@@ -1600,7 +1617,7 @@ function ActiveTx({
           {tx.survey && (
             <>
               {' '}
-              · tahu dari <b>{tx.survey.sumber ?? '–'}</b> · {tx.survey.kepemilikan ?? '–'} · bawa {tx.survey.jumlah ?? '–'} item
+              · tahu dari <b>{tx.survey.sumber ?? '–'}</b> · {labelKepemilikan(tx.survey.kepemilikan)} · bawa {tx.survey.jumlah ?? '–'} item
             </>
           )}
         </span>
@@ -1622,6 +1639,8 @@ function ActiveTx({
       )}
     </div>
   );
+
+  const syarat = <SyaratJual tx={tx} run={run} />;
 
   // First check of jual / cek (Figma "Jual Emas V2"): the table with "Selanjutnya", then one item at a time.
   const awal = !beli && (tx.step === 'welcome' || tx.step === 'cek');
@@ -1741,6 +1760,7 @@ function ActiveTx({
     return (
       <>
         {demoBar}
+        {syarat}
         {layarKadar ? acuan : periksa}
         {!layarKadar && ubahKadar && acuan}
         <div className="cs-navigasi cs-navigasi-kiri">
@@ -1760,6 +1780,7 @@ function ActiveTx({
       <>
         <div className="cs-tawar">
           <StepHint tx={tx} />
+          {syarat}
           <div className="card cs-tawar-kartu">
             <div className="cs-tawar-total">
               <small>{cek ? 'Hasil cek' : 'Total penawaran'}</small>
@@ -1815,6 +1836,7 @@ function ActiveTx({
                   {potonganTransfer(tx) > 0 && <> − biaya admin transfer {rupiah(potonganTransfer(tx))}</>}
                 </small>
               )}
+              {meteraiMilikPribadi(tx) && <small>Materai milik pribadi: tanpa biaya materai</small>}
             </div>
             <div className="cs-tawar-aksi">
               <button
@@ -1835,6 +1857,7 @@ function ActiveTx({
     return (
       <>
         <StepHint tx={tx} />
+        {syarat}
         <div className="cs-rincian-lepas">
           <h2>Rincian pemeriksaan</h2>
           <ItemTable
@@ -1870,6 +1893,7 @@ function ActiveTx({
   return (
     <>
       <StepHint tx={tx} />
+      {syarat}
 
       {beli ? (
         tx.step === 'persetujuan' ? <MetodeBeli tx={tx} run={run} /> : <BeliItems tx={tx} run={run} />
@@ -3649,7 +3673,7 @@ function LmInfo({ tx, item, run }: { tx: Transaction; item: Item; run: (fn: () =
     item.lmMerek === 'rei'
       ? 'Diuji XRF dan timbangan air; nomor seri dicocokkan dengan invoice. Harga buyback LM Raja Emas, juga bila kemasan terbuka atau rusak.'
       : item.lmKondisi === 'rusak'
-        ? `Diuji XRF dan timbangan air. XRF 99,99% dan timbangan air 99,99% → K24* + ${rupiah(LM_TAMBAH_K24)}/g; XRF > 99,90% dan timbangan air > 99,50% → K24*; selain itu K23. K24* dan K23 dikonfirmasi ke Leader Area.`
+        ? `Diuji XRF dan timbangan air. XRF 99,99% dan timbangan air 99,99% → K24* + ${rupiah(LM_TAMBAH_K24)}/g; XRF > 99,90% dan timbangan air > 99,50% → K24*; selain itu K23. K24* dan K23 menunggu konfirmasi Head Store.`
         : item.lmMerek && item.lmKondisi
           ? `Cukup dicek kodenya (nomor seri, berat tertera, foto). Harga ${item.lmMerek === 'antam' ? 'dari produk LM ANTAM' : `K24* + ${rupiah(LM_TAMBAH_K24)}/g`}.`
           : 'Merek dan kondisi menentukan cara cek dan harganya.';

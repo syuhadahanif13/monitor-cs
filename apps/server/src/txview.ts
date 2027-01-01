@@ -61,7 +61,7 @@ export async function loadActiveTx(counterId: string): Promise<Transaction | nul
 /** `ids` = result order; null = whatever the condition matched. */
 async function loadWhere(cond: string, param: unknown, ids: string[] | null): Promise<Transaction[]> {
   // Remote database (Layerbase): run the independent queries in parallel.
-  const [txRows, itemRows, xrfRows, logs, docRows, beliRows] = await Promise.all([
+  const [txRows, itemRows, xrfRows, logs, docRows, beliRows, berkasRows] = await Promise.all([
     q(
       `SELECT t.*, b.nama AS b_nama, b.alamat AS b_alamat, b.google_review_url AS b_review_url, b.google_place_nama AS b_place_nama, b.google_place_alamat AS b_place_alamat, b.maps_url AS b_maps_url, c.nama AS c_nama, s.nama AS s_nama, s.foto_path AS s_foto,
               (SELECT count(*)::int FROM tablet_foto f WHERE f.tx_id = t.id) AS n_foto_tablet,
@@ -88,6 +88,7 @@ async function loadWhere(cond: string, param: unknown, ids: string[] | null): Pr
       [param],
     ),
     q(`SELECT * FROM beli_items WHERE tx_id = ${cond} ORDER BY no`, [param]),
+    q(`SELECT tx_id, jenis, oleh, created_at FROM berkas_wajib WHERE tx_id = ${cond} AND diganti_at IS NULL`, [param]),
   ]);
   const byId = new Map(txRows.map((t) => [t.id, t]));
   return (ids ?? txRows.map((t) => t.id)).filter((id) => byId.has(id)).map((id) =>
@@ -98,6 +99,7 @@ async function loadWhere(cond: string, param: unknown, ids: string[] | null): Pr
       logs.filter((l) => l.tx_id === id),
       docRows.filter((d) => d.tx_id === id),
       beliRows.filter((b) => b.tx_id === id),
+      berkasRows.filter((b) => b.tx_id === id),
     ),
   );
 }
@@ -106,7 +108,7 @@ async function loadWhere(cond: string, param: unknown, ids: string[] | null): Pr
 export const tglIso = (d: Date | string) =>
   typeof d === 'string' ? d.slice(0, 10) : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: any[], beliRows: any[]): Transaction {
+function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: any[], beliRows: any[], berkasRows: any[]): Transaction {
   const beli: BeliItem[] = beliRows.map((b) => ({
     id: b.id,
     no: b.no,
@@ -174,6 +176,10 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
     biayaTransfer: Number(t.biaya_transfer ?? 0),
     // e-meterai switched off: paper, except a letter already sent to ezMeterai
     meteraiKertas: !!t.meterai_kertas || (!env.ezMeteraiAktif && !docRows.some((d) => d.m_status === 'proses' || d.m_status === 'selesai')),
+    meteraiSendiri: !!t.meterai_sendiri,
+    milikPribadi: t.milik_pribadi ?? null,
+    berkasWajib: Object.fromEntries(berkasRows.map((b) => [b.jenis, { at: b.created_at.toISOString(), oleh: b.oleh ?? null }])),
+    lmKonfirmasi: Object.fromEntries(itemRows.filter((r) => r.lm_konfirmasi).map((r) => [r.id, r.lm_konfirmasi])),
     emeteraiMati: !env.ezMeteraiAktif,
     hargaTabel: t.harga_tabel ?? null,
     approvedAt: t.approved_at?.toISOString() ?? null,
@@ -256,10 +262,11 @@ function buildTx(t: any, itemRows: any[], xrfRows: any[], logs: any[], docRows: 
   };
 }
 
-/** What the customer tablet receives: same data, NIK masked, without the staff's cancellation note. */
+/** What the customer tablet receives: same data, NIK masked, without what is for staff only. */
 export function forDisplay(tx: Transaction): Transaction {
   const documents = tx.documents.map((d) => (d.meterai ? { ...d, meterai: { ...d.meterai, error: null } } : d));
-  return { ...tx, batal: null, revisi: null, documents, customer: { ...tx.customer, nik: maskNik(tx.customer.nik), idNomor: tx.customer.idNomor && maskNik(tx.customer.idNomor) } };
+  const berkasWajib = Object.fromEntries(Object.entries(tx.berkasWajib ?? {}).map(([k, v]) => [k, { at: v.at, oleh: null }]));
+  return { ...tx, batal: null, revisi: null, berkasWajib, lmKonfirmasi: undefined, documents, customer: { ...tx.customer, nik: maskNik(tx.customer.nik), idNomor: tx.customer.idNomor && maskNik(tx.customer.idNomor) } };
 }
 
 /**

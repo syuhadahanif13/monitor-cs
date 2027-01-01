@@ -28,6 +28,13 @@ import {
   type StepKey,
   type Transaction,
   type TxStatus,
+  type PhaseData,
+  BERKAS_LABEL,
+  USIA_JUAL,
+  berkasKurang,
+  tglLahirKurang,
+  lmKonfirmasiKini,
+  lmPerluKonfirmasi,
   ALASAN_LAINNYA,
   alasanBatalFor,
   type Pembatalan,
@@ -329,6 +336,15 @@ export function cekEstimasi(v: unknown): string | null {
   return d;
 }
 
+/** A damaged LM priced K24* or K23 waits for the Head Store's confirmation of these very measurements. Not for demo. */
+function konfirmasiLm(tx: Transaction, it: Transaction['items'][number], p: PhaseData) {
+  if (tx.demo || !lmPerluKonfirmasi(tx, it, p)) return;
+  const k = lmKonfirmasiKini(tx, it, p);
+  if (k?.status === 'disetujui') return;
+  if (k?.status === 'ditolak') throw bad(`Item ${it.no}: harga LM rusak ditolak Head Store${k.alasan ? ` (${k.alasan})` : ''}`);
+  throw bad(`Item ${it.no}: ${k ? 'menunggu Head Store mengonfirmasi harga LM rusak' : 'ajukan konfirmasi harga LM rusak ke Head Store dulu'}`);
+}
+
 export function stepGuard(tx: Transaction, to: StepKey) {
   const need = (cond: boolean, msg: string) => {
     if (!cond) throw bad(msg);
@@ -370,6 +386,11 @@ export function stepGuard(tx: Transaction, to: StepKey) {
     }
   }
   if (cek) return;
+  if (to === 'persetujuan') {
+    need(!tglLahirKurang(tx), 'Tanggal lahir pelanggan wajib diisi untuk transaksi jual');
+    for (const j of berkasKurang(tx, null)) need(false, `Pelanggan di bawah ${USIA_JUAL} tahun: unggah ${BERKAS_LABEL[j].toLowerCase()} dulu`);
+    for (const it of tx.items) konfirmasiLm(tx, it, it.awal);
+  }
   if (to === 'validasi') need(!!tx.approvedAt, 'Pelanggan belum menyetujui estimasi');
   if (to === 'tinjau') {
     // Validasi = CS confirms the first check. Re-measuring is optional, but once started it must be complete,
@@ -381,6 +402,8 @@ export function stepGuard(tx: Transaction, to: StepKey) {
         need(v.xrf.length > 0 || !!v.airs?.length, `Item ${it.no}: XRF / timbangan air validasi belum ada — lengkapi pengukuran ulang`);
       }
       const p = finalPhase(it);
+      // measured again in Validasi: an earlier confirmation no longer counts (not measured again = confirmed before signing)
+      if (p === v) konfirmasiLm(tx, it, p);
       need(kadarAcuan(p) != null, `Item ${it.no}: pilih pengukuran yang dipakai untuk harga (${labelAcuan(p)})`);
       const h = hargaItem(tx, it, p);
       need(h.perGram != null, `Item ${it.no}: belum ada harga (${h.kelas ?? 'kadar di bawah kelas K5 di daftar harga'})`);

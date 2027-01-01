@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { nilaiEmasTx, perluMeterai, type Transaction } from '@rajaemas/shared';
+import { BIAYA_METERAI, nilaiEmasTx, perluMeterai, rupiah, type Transaction } from '@rajaemas/shared';
 import { api } from '../api';
 
 const LABEL = { antre: 'E-meterai: antre', proses: 'E-meterai: diproses', selesai: 'Surat bermeterai', gagal: 'E-meterai gagal' } as const;
@@ -11,27 +11,35 @@ export default function MeteraiInfo({ tx, run, pilih = false }: { tx: Transactio
   const perlu = tx.jenis === 'jual' && !tx.demo && perluMeterai(nilaiEmasTx(tx, 'final'));
   // e-meterai (default) or the letter signed on paper with a physical meterai: CS picks until the nota is signed.
   // Shown for every running jual (also demo, and before the value is known); below Rp5 juta neither is needed.
-  const bisaPilih = pilih && !tx.emeteraiMati && tx.jenis === 'jual' && tx.status === 'aktif' && !tx.ttdCs && m?.status !== 'proses' && m?.status !== 'selesai';
-  const ubah = (kertas: boolean) => async () => {
+  // With e-meterai switched off only the paper choices remain: whose materai it is.
+  const bisaPilih = pilih && tx.jenis === 'jual' && tx.status === 'aktif' && !tx.ttdCs && m?.status !== 'proses' && m?.status !== 'selesai';
+  const ubah = (kertas: boolean, sendiri = false) => async () => {
     setBusy(true);
-    await run(() => api(`/api/tx/${tx.id}/meterai-kertas`, { body: { kertas } }), kertas ? 'Surat ditandatangani di kertas (meterai tempel)' : 'Surat memakai e-meterai');
+    await run(
+      () => api(`/api/tx/${tx.id}/meterai-kertas`, { body: { kertas, sendiri } }),
+      sendiri ? 'Surat kertas dengan materai milik pelanggan, tanpa biaya materai' : kertas ? 'Surat ditandatangani di kertas (meterai tempel)' : 'Surat memakai e-meterai',
+    );
     setBusy(false);
   };
+  const nilaiCukup = perluMeterai(nilaiEmasTx(tx, 'final'));
+  const pil = (teks: string, on: boolean, klik: () => void, title?: string, mati = false) => (
+    <button type="button" className={`btn sm ${on ? 'gold' : 'ghost'}`} disabled={busy || mati} aria-pressed={on} onClick={klik} title={title}>
+      {teks}
+    </button>
+  );
   const pilihan = bisaPilih && (
     <span className="meterai-pilih" role="group" aria-label="Meterai surat kepemilikan">
-      <button type="button" className={`btn sm ${tx.meteraiKertas ? 'ghost' : 'gold'}`} disabled={busy} aria-pressed={!tx.meteraiKertas} onClick={ubah(false)}>
-        E-meterai
-      </button>
-      <button type="button" className={`btn sm ${tx.meteraiKertas ? 'gold' : 'ghost'}`} disabled={busy} aria-pressed={!!tx.meteraiKertas} onClick={ubah(true)}>
-        TTD kertas
-      </button>
+      {!tx.emeteraiMati && pil('E-meterai', !tx.meteraiKertas, ubah(false))}
+      {pil('TTD kertas', !!tx.meteraiKertas && !tx.meteraiSendiri, ubah(true), 'Meterai tempel dari toko')}
+      {(nilaiCukup || tx.meteraiSendiri) &&
+        pil('Materai bawa sendiri', !!tx.meteraiSendiri, ubah(true, true), `Pelanggan membawa materai sendiri: tanpa biaya materai ${tx.biayaMeterai ? rupiah(BIAYA_METERAI) : ''}`.trim(), !nilaiCukup)}
     </span>
   );
   if (tx.meteraiKertas)
     return (
       <>
         {pilihan}
-        {perlu && <span className="pill wait">Meterai tempel di kertas</span>}
+        {perlu && <span className="pill wait">{tx.meteraiSendiri ? 'Materai milik pribadi di kertas' : 'Meterai tempel di kertas'}</span>}
       </>
     );
   if (!m) return pilihan || null;

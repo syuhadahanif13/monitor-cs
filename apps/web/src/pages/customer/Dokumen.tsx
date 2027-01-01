@@ -53,6 +53,8 @@ interface Doc {
     /** jual: gold value and the fees taken off it (total = nilai_emas − biaya_meterai − biaya_transfer) */
     nilai_emas?: number;
     biaya_meterai?: number;
+    /** jual: the customer's own materai on the paper letter, no fee */
+    meterai_sendiri?: boolean;
     /** jual: bank admin fee, transfer to a non-BCA account under Rp20 juta */
     biaya_transfer?: number;
     terbilang?: string;
@@ -318,16 +320,22 @@ export default function Dokumen({ slug: slugProp }: { slug?: string }) {
         </>}
         {sale && (
           <>
-            {c.biaya_meterai || c.biaya_transfer ? (
+            {c.biaya_meterai || c.biaya_transfer || c.meterai_sendiri ? (
               <>
                 <div className="row" style={{ justifyContent: 'space-between', marginTop: 12, fontSize: 14 }}>
                   <span>Nilai emas</span>
-                  <span>{rupiah(c.nilai_emas)}</span>
+                  <span>{rupiah(c.nilai_emas ?? c.total)}</span>
                 </div>
                 {c.biaya_meterai ? (
                   <div className="row" style={{ justifyContent: 'space-between', fontSize: 14 }}>
                     <span>Biaya materai</span>
                     <span>− {rupiah(c.biaya_meterai)}</span>
+                  </div>
+                ) : null}
+                {c.meterai_sendiri ? (
+                  <div className="row" style={{ justifyContent: 'space-between', fontSize: 14 }}>
+                    <span>Biaya materai</span>
+                    <span>Rp 0 (materai milik pribadi)</span>
                   </div>
                 ) : null}
                 {c.biaya_transfer ? (

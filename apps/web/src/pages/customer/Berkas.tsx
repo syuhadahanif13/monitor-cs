@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { BERKAS_LABEL, type JenisBerkas } from '@rajaemas/shared';
+import { bukaBerkas } from '../../components/BerkasWajib';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { DOC_SHORT, rupiah, type DocRef } from '@rajaemas/shared';
 import { api, getToken, tautanFile } from '../../api';
@@ -30,6 +32,7 @@ interface Lampiran {
   ktp: boolean;
   ktp2: boolean;
   idJenis: string | null;
+  berkas?: JenisBerkas[];
   tunai: { url: string; jumlah: number | null }[];
 }
 const LABEL_ID: Record<string, string> = { ktp: 'KTP', sim: 'SIM', paspor: 'Paspor', kitas: 'KITAS' };
@@ -46,7 +49,7 @@ function useLampiran(txId: string) {
     // plain fetch: an expired login must not send a customer-facing page to the login screen
     fetch(`/api/tx/${txId}/lampiran`, { headers: { authorization: `Bearer ${tok}` } })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d: Lampiran | null) => setL(d && (d.ktp || d.ktp2 || d.tunai.length) ? d : null), () => setL(null));
+      .then((d: Lampiran | null) => setL(d && (d.ktp || d.ktp2 || d.tunai.length || d.berkas?.length) ? d : null), () => setL(null));
   }, [txId]);
   return l;
 }
@@ -77,6 +80,18 @@ function LampiranIsi({ txId, no, l }: { txId: string; no: string; l: Lampiran })
           <div className="lampiran-grid">
             {l.ktp && <FotoKtp txId={txId} judul={`Foto ${id} pelanggan`} />}
             {l.ktp2 && <FotoKtp txId={txId} ke2 judul="Foto identitas pemilik rekening 2" />}
+          </div>
+        </>
+      )}
+      {!!l.berkas?.length && (
+        <>
+          <h3>Surat pendukung</h3>
+          <div className="row noprint" style={{ gap: 8, flexWrap: 'wrap' }}>
+            {l.berkas.map((j) => (
+              <button key={j} type="button" className="btn ghost sm" onClick={() => void bukaBerkas(txId, j)}>
+                {BERKAS_LABEL[j]} ↗
+              </button>
+            ))}
           </div>
         </>
       )}

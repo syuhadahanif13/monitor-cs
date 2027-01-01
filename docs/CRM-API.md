@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| **Versi** | 1.15.0 |
+| **Versi** | 1.16.0 |
 | **Alamat dasar** | `https://monitor-cs.rajaemas.cloud/api/crm/v1` |
 | **Spesifikasi mesin** | [`/api/crm/v1/openapi.yaml`](https://monitor-cs.rajaemas.cloud/api/crm/v1/openapi.yaml) (OpenAPI 3.0). Bisa diimpor ke Postman, Insomnia, atau generator klien. |
 | **Sifat** | Hanya baca (GET). API ini tidak bisa mengubah data toko. |
@@ -926,6 +926,7 @@ Setiap transaksi yang tidak jadi (jual maupun beli) membawa `cancellation`:
 | `berubah_pikiran` | Berubah pikiran | semua |
 | `proses_lama` | Proses terlalu lama | semua |
 | `dokumen_kurang` | Identitas / bukti kepemilikan tidak lengkap (dicatat petugas) | jual, beli |
+| `tanpa_surat_kuasa` | Emas bukan milik pribadi dan tidak ada Surat Kuasa (dicatat petugas) | jual |
 | `emas_tidak_memenuhi` | Emas tidak memenuhi syarat (dicatat petugas) | jual, cek |
 | `salah_input` | Salah input / transaksi ganda (dicatat petugas). **Abaikan dalam analisis.** | semua |
 | `lainnya` | Lihat `note` | semua |
@@ -964,7 +965,7 @@ Setiap item diukur dalam dua tahap:
 Total kunjungan:
 - `estimate_value`: jumlah `value` tahap awal, yaitu estimasi yang disetujui pelanggan.
 - `final_value`: jumlah `value` final (nilai emas, sebelum potongan).
-- `stamp_duty`: jual: biaya e-meterai Rp12.000 yang dipotong dari nilai emas. `0` untuk beli, cek emas, transaksi jual di bawah Rp5.000.000, dan transaksi jual yang dimulai sebelum 22 Des 2026.
+- `stamp_duty`: jual: biaya e-meterai Rp12.000 yang dipotong dari nilai emas. `0` untuk beli, cek emas, surat dengan materai milik pelanggan, transaksi jual di bawah Rp5.000.000, dan transaksi jual yang dimulai sebelum 22 Des 2026.
 - `bank_fee`: jual: biaya admin bank bila dana ditransfer ke rekening selain BCA — Rp6.500, atau Rp2.500 ke blu (Bank Digital BCA) dan BCA Syariah — dan nilai emas di bawah Rp20.000.000 (`nota_total` = `final_value` − `stamp_duty` − `bank_fee`). `0` untuk tunai, rekening BCA, Rp20 juta ke atas, beli, cek emas, dan transaksi yang dimulai sebelum aturan ini.
 - `nota_total`: jumlah di nota yang dibayarkan, dikunci saat BAST ditandatangani. **Pakai `nota_total` untuk nilai transaksi di CRM.**
 
@@ -982,7 +983,7 @@ Kunjungan lama (sebelum daftar harga resmi dipakai) punya `price_list: null` dan
 | `purchased_bars[]` | Khusus `beli`: satu entri per keping — `gold_type` (jenis emas / brand, mis. `LM Raja Emas`, `LM Antam`), `weight_g` (gramasi), `price` (harga per keping), `price_per_gram`, `price_source` (`price_list` = dari daftar harga Raja Emas, `manual` = diketik petugas untuk brand lain), `sku` (`null` untuk brand di luar daftar harga), `name`, `serial_number` (unik per `gold_type` di semua penjualan yang tidak batal; `null` bila emasnya tidak bernomor seri). Total = jumlah `price` = `totals.nota_total` |
 | `google_review.status` | `belum` (belum diminta), `diminta` (link sudah dikirim lewat WA atau ditandai petugas), `sudah` (petugas mengonfirmasi pelanggan sudah mengulas di Google Maps). Konfirmasi dilakukan manual oleh petugas, karena Google tidak memberi tahu siapa yang mengulas. |
 | `rating`, `rating_comment` | Penilaian bintang 1–5 di tablet pelanggan |
-| `ownership` | Isi Surat Keterangan Kepemilikan: `status` (`Milik sendiri` / `Milik keluarga`), `owner_name` dan `relationship` bila milik keluarga, `acquired_from` (`Beli di toko emas`, `Warisan`, `Hadiah / pemberian`, `Mas kawin`, `Lainnya`) |
+| `ownership` | Isi Surat Keterangan Kepemilikan: `status` (`Milik sendiri` / `Bukan milik pribadi`; `Milik keluarga` hanya pada transaksi lama), `owner_name` dan `relationship` bila bukan milik sendiri, `acquired_from` (`Beli di toko emas`, `Warisan`, `Hadiah / pemberian`, `Mas kawin`, `Lainnya`) |
 
 ### 7.5 Dokumen bertanda tangan
 
@@ -1183,6 +1184,7 @@ Belum ada. Tarik berkala dengan `updated_since`. Bila dibutuhkan, hubungi tim Ra
 
 | Versi | Tanggal | Perubahan |
 |---|---|---|
+| 1.16.0 | 2027-01-01 | Kepemilikan: nilai baru `Bukan milik pribadi` di `ownership.status` dan `survey.ownership` (menggantikan `Milik keluarga` untuk transaksi baru); alasan batal baru `tanpa_surat_kuasa`; `stamp_duty` 0 bila pelanggan membawa materai sendiri |
 | 1.15.0 | 2026-12-29 | Jual dipisah menjadi Jual Perhiasan dan Buyback LM: `transaction_subtype` dan filter `subtype` di `/visits`, `service_subtype` dan `visit.subtype` di `/queue-calls`. `transaction_type` tetap `jual`; **isi berubah:** `transaction_type_label` kini `Jual Perhiasan` / `Buyback LM`, jadi pakai `transaction_type`, bukan teks labelnya, untuk logika |
 | 1.14.0 | 2026-12-28 | Jual: biaya admin bank Rp6.500 untuk transfer ke rekening selain BCA di bawah Rp20.000.000 — `totals.bank_fee` |
 | 1.13.0 | 2026-12-22 | Jual: biaya e-meterai Rp12.000 dipotong dari total nota — `totals.stamp_duty`; `final_value` dan `estimate_value` tetap nilai emas sebelum potongan |

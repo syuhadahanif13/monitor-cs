@@ -32,7 +32,7 @@ timbangan digital (kamera, atau kabel data **RS232** mis. Fujitsu FSR-B1200), ti
 | Lampiran di dokumen gabungan | `/berkas/<slug>` menambah halaman *Lampiran* (foto identitas, foto uang tunai) khusus petugas yang masuk dan berhak; link pelanggan tetap tanpa lampiran | [5.9](#59-dokumen-dan-arsip) |
 | Foto uang tunai di Riwayat | Kolom Total di Riwayat menampilkan thumbnail foto uang tunai (Beli tunai, tunai + transfer, split, Jual tunai) | [5.7](#57-pembayaran-tahap-akhir--tanpa-tanda-terima) |
 | E-meterai mulai Rp5 juta | Di bawah Rp5.000.000 surat kepemilikan tidak dibubuhi e-meterai dan Jual tidak dipotong biaya materai | [5.9a](#59a-e-meterai-surat-kepemilikan-ezmeterai) |
-| Jual LM per merek dan kondisi | Sesuai cheatsheet pelatihan REI: CS memilih merek (LM Raja Emas / ANTAM / brand lain) dan kondisi (bagus / rusak) tiap logam mulia di Jual. ANTAM dan brand lain kondisi bagus cukup dicek kodenya (nomor seri, berat tertera, foto); LM Raja Emas (nomor seri dicocokkan dengan invoice) dan LM rusak diuji XRF dan timbangan air. Brand lain bagus K24\* + Rp10.000/g; LM rusak dihargai dari hasil uji (K24\* + Rp10.000, K24\*, atau K23 dengan konfirmasi Leader Area). Migrasi `0039_lm_merek.sql` | [5.5b](#55b-jual-logam-mulia-merek-kondisi-dan-cek-kode-lm) |
+| Jual LM per merek dan kondisi | Sesuai cheatsheet pelatihan REI: CS memilih merek (LM Raja Emas / ANTAM / brand lain) dan kondisi (bagus / rusak) tiap logam mulia di Jual. ANTAM dan brand lain kondisi bagus cukup dicek kodenya (nomor seri, berat tertera, foto); LM Raja Emas (nomor seri dicocokkan dengan invoice) dan LM rusak diuji XRF dan timbangan air. Brand lain bagus K24\* + Rp10.000/g; LM rusak dihargai dari hasil uji (K24\* + Rp10.000, K24\*, atau K23 dengan konfirmasi Head Store). Migrasi `0039_lm_merek.sql` | [5.5b](#55b-jual-logam-mulia-merek-kondisi-dan-cek-kode-lm) |
 | Kode SNI 8880:2025 | Pita karat dan cap kode mengikuti tabel *Standard Cap Kode* SNI 8880:2025 (cheatsheet pelatihan): 916 = K21, 875 = K20, 833 = K19, 750 = K17, 700 = K16, 420 = K9, 375 = K8, 300 = K6; 99,00–99,89% = K23, 99,90% ke atas K24, 99,99% emas murni | [7](#7-aturan-bisnis-berat-kadar-karat-harga) |
 | Beli LM tunai tanpa Finance | Beli yang dibayar tunai saja (tunai, atau split yang semua bagiannya tunai) cukup divalidasi Head Store: begitu divalidasi transaksi `dibayar` dan langsung ke serah terima, tidak masuk *Uang masuk* Finance. Ada transfer → tetap Head Store lalu Finance | [6a](#6a-alur-beli-emas) |
 | Beli LM tanpa batas tunai | Tunai berapa pun untuk Beli (juga bagian tunai di split / tunai + transfer); batas tunai Rp10 juta tetap untuk Jual | [6a](#6a-alur-beli-emas) |
@@ -521,7 +521,7 @@ persetujuan ditolak selama merek dan kondisi belum dipilih.
 | LM Raja Emas (bagus atau rusak) | XRF dan timbangan air; **nomor seri wajib** dicatat dan dicocokkan dengan invoice | produk LM (buyback LM Raja Emas), juga bila kemasan terbuka atau rusak |
 | ANTAM, bagus | kode LM (di bawah) | produk LM ANTAM yang dipilih CS |
 | Brand lain (UBS, King Halim, Lotus Archi, Galeri 24, Hartadinata, …), bagus | kode LM | K24\* + Rp10.000 (`LM_TAMBAH_K24`) |
-| ANTAM atau brand lain, rusak | XRF dan timbangan air | `hargaLmRusak`: rata-rata XRF ≥ 99,99% dan timbangan air ≥ 99,99% → K24\* + Rp10.000; XRF > 99,90% dan timbangan air > 99,50% → K24\*; selain itu K23. K24\* dan K23 tertulis *konfirmasi Leader Area*. Bila timbangan air dilewati, XRF saja yang menentukan |
+| ANTAM atau brand lain, rusak | XRF dan timbangan air | `hargaLmRusak`: rata-rata XRF ≥ 99,99% dan timbangan air ≥ 99,99% → K24\* + Rp10.000; XRF > 99,90% dan timbangan air > 99,50% → K24\*; selain itu K23. K24\* dan K23 menunggu konfirmasi Head Store (lihat Syarat transaksi jual). Bila timbangan air dilewati, XRF saja yang menentukan |
 
 Kode LM tercatat yang berubah menjadi tidak berlaku (merek diganti ke LM Raja Emas, atau kondisi ke rusak) dihapus
 bersama beratnya, dan item harus diuji. Item yang dicek kodenya sebelum aturan ini (tanpa merek) tetap berlaku. Nota
@@ -1061,6 +1061,22 @@ Checker memilih satu atau beberapa item lalu **Cetak label**: halaman dicetak se
 termal yang terpasang di PC, cetak dari browser). Isi label: cabang, no. transaksi, tanggal, item & kode
 laporan, jenis, nama/produk LM, berat bersih, kadar Au, karat, berat kotor, non-emas, kondisi, petugas,
 dan QR ke laporan XRF. Item yang sudah dicetak ditandai (`items.label_printed_at`, audit `item.label`).
+
+
+### Syarat transaksi jual
+
+Berlaku untuk Jual Perhiasan dan Buyback LM, diperiksa server (`stepGuard`, `/approve`, `/finalize`), bukan hanya tampilan.
+
+| Aturan | Isi |
+| --- | --- |
+| Usia di bawah 21 | Tanggal lahir wajib. Di bawah 21 tahun, surat izin orang tua diunggah CS sebelum Persetujuan. |
+| Bukan milik pribadi | Dipilih pelanggan di tablet, tanpa pilihan bawaan. Surat Kuasa dan KTP pemilik diunggah CS sebelum pelanggan bisa tanda tangan; bila tidak ada, batal dengan alasan `tanpa_surat_kuasa`. |
+| Materai bawa sendiri | Nilai emas mulai Rp5 juta: surat di kertas, biaya materai Rp0, nota menulis "Materai milik pribadi". Terkunci setelah pelanggan menandatangani BAST. |
+| LM rusak K24\* / K23 | CS mengajukan, Head Store menyetujui atau menolak di `/headstore`. Hasil ukur yang berubah membatalkan konfirmasi (`sidikLm`). K24\* + Rp10.000 tidak perlu konfirmasi. |
+| Tunai | Maksimal Rp10 juta (`BATAS_TUNAI`), tepat Rp10 juta masih boleh. Beli tidak dibatasi. |
+
+Surat disimpan di tabel `berkas_wajib` sebagai file pribadi (`/api/tx/:id/berkas/:jenis`): hanya petugas, setiap pembukaan
+dicatat, versi lama tetap disimpan. Transaksi demo tidak memerlukan berkas dan konfirmasi.
 
 ## 6. Alur kerja di counter (8 tahap)
 

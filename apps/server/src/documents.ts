@@ -38,6 +38,7 @@ import {
   type Transaction,
   identitas,
   nilaiEmasTx,
+  meteraiMilikPribadi,
   potonganMeterai,
   potonganTransfer,
   potonganTx,
@@ -84,7 +85,7 @@ const docNo = (kind: DocKind, txNo: string) => `${DOC_PREFIX[kind]}/${txNo.repla
 
 /** Ownership form from the tablet → validated Ownership. Throws a message for the customer. */
 export function cleanOwnership(o: any): Ownership {
-  const status = o?.status === 'Milik keluarga' ? 'Milik keluarga' : o?.status === 'Milik sendiri' ? 'Milik sendiri' : null;
+  const status = (['Milik sendiri', 'Bukan milik pribadi', 'Milik keluarga'] as const).find((x) => x === o?.status) ?? null;
   if (!status) throw new Error('Pilih status kepemilikan emas');
   const asal = String(o?.asal ?? '').trim().slice(0, 80);
   if (!asal) throw new Error('Pilih asal perolehan emas');
@@ -195,6 +196,7 @@ export function persetujuanContent(
     // jual: e-meterai fee and bank admin fee taken off the gold value (absent on older transactions)
     ...(potonganTx(txB) ? { nilai_emas: nilaiEmasTx(tx, 'final') } : {}),
     ...(potonganMeterai(tx) ? { biaya_meterai: potonganMeterai(tx) } : {}),
+    ...(meteraiMilikPribadi(tx) ? { meterai_sendiri: true } : {}),
     ...(potonganTransfer(txB) ? { biaya_transfer: potonganTransfer(txB) } : {}),
     total,
     terbilang: terbilang(total) + ' rupiah',

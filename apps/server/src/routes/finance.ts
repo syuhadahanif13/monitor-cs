@@ -60,6 +60,7 @@ export async function financeRoutes(app: FastifyInstance) {
               CASE WHEN t.fin_pegang_at > now() - interval '${PEGANG_MENIT} minutes' THEN t.fin_pegang_nama END AS pegang_nama, t.customer->>'nama' AS nama, t.customer->>'hp' AS hp, b.id AS branch_id, b.nama AS branch, c.nama AS counter,
               s.nama AS staff, (SELECT d.signed_at FROM documents d WHERE d.tx_id = t.id AND d.kind = 'persetujuan') AS signed_at,
               (SELECT count(*)::int FROM items i WHERE i.tx_id = t.id) AS n_item,
+              ARRAY(SELECT w.jenis FROM berkas_wajib w WHERE w.tx_id = t.id AND w.diganti_at IS NULL ORDER BY w.jenis) AS berkas,
               (t.pembayaran->>'metode' = 'tunai' AND c.active_tx_id IS DISTINCT FROM t.id) AS tunai_ditinggal
          FROM transactions t JOIN branches b ON b.id = t.branch_id JOIN counters c ON c.id = t.counter_id JOIN staff s ON s.id = t.staff_id
         WHERE t.jenis <> 'beli' AND t.status = ANY($1::text[])
