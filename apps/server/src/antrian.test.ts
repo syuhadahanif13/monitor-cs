@@ -219,7 +219,7 @@ test('mesin antrian: webhook, urutan, coba lagi, dan API tarik', { skip: TEST_DA
       payload: {
         jenis: 'cek',
         ktpRef: `ktp/uji.jpg|${sign('ktp:ktp/uji.jpg')}`,
-        customer: { nama: 'PELANGGAN DUA', nik: String(Math.random()).slice(2).padEnd(16, '1').slice(0, 16), hp: '081234567891', tglLahir: '01-02-1990', alamat: 'JL. UJI NO. 1 BANDUNG' },
+        customer: { nama: 'PELANGGAN DUA', nik: String(Math.random()).slice(2).padEnd(16, '1').slice(0, 16), hp: '081234567891', tglLahir: '01-02-1990', alamat: 'JL. UJI NO. 1 BANDUNG', agama: 'Islam', kota: 'BANDUNG' },
       },
     });
   const baru = await buka();

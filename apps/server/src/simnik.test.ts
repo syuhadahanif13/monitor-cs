@@ -49,7 +49,7 @@ test('SIM bernomor NIK diverifikasi Dukcapil; SIM lama tidak', { skip: TEST_DATA
   await app.register(routes);
   await app.ready();
   const token = (await app.inject({ method: 'POST', url: '/api/login', payload: { username: `sn-${sfx}`, pin: PIN } })).json().token as string;
-  const buka = async (idNomor: string) => {
+  const buka = async (idNomor: string, lain: Record<string, string> = {}) => {
     const r = await app.inject({
       method: 'POST',
       url: `/api/counters/${await counter()}/transactions`,
@@ -57,12 +57,20 @@ test('SIM bernomor NIK diverifikasi Dukcapil; SIM lama tidak', { skip: TEST_DATA
       payload: {
         jenis: 'cek',
         ktpRef: `ktp/uji.jpg|${sign('ktp:ktp/uji.jpg')}`,
-        customer: { nama: 'PEMEGANG SIM', nik: '', hp: '081234567891', tglLahir: '15-06-1990', alamat: 'JL. UJI NO. 1 BANDUNG', idJenis: 'sim', idNomor },
+        customer: { nama: 'PEMEGANG SIM', nik: '', hp: '081234567891', tglLahir: '15-06-1990', alamat: 'JL. UJI NO. 1 BANDUNG', agama: 'Islam', kota: 'BANDUNG', idJenis: 'sim', idNomor, ...lain },
       },
     });
     const id = r.json().id as string | undefined;
     return { status: r.statusCode, body: r.json(), tx: id ? await one('SELECT customer, idv FROM transactions WHERE id = $1', [id]) : null };
   };
+
+  // religion and city are required like the address
+  const tanpaAgama = await buka('900100000001', { agama: '' });
+  assert.equal(tanpaAgama.status, 400);
+  assert.match(tanpaAgama.body.error, /Agama pelanggan wajib diisi/);
+  const tanpaKota = await buka('900100000001', { kota: '  ' });
+  assert.equal(tanpaKota.status, 400);
+  assert.match(tanpaKota.body.error, /Kota\/Kabupaten pelanggan wajib diisi/);
 
   // the SIM number is a NIK: not verified yet → refused
   const nik = `3273${String(Date.now()).slice(-2)}150690${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`;

@@ -1022,19 +1022,48 @@ function NewTx({
     }
   }
 
-  const filled =
+  // Agama and Kota/Kabupaten are required too (not for demo accounts; a passport carries no religion).
+  const agamaWajib = !demo && idJenis !== 'paspor';
+  const kotaWajib = !demo;
+  // What Dukcapil needs: photo, name, NIK / number, birth date.
+  const identitasLengkap =
     (!!ktp || demo) &&
     !!c.nama.trim() &&
-    (demo || c.alamat.trim().length >= 10) &&
     (isKtp
       ? c.nik.length === 16 && (!idvEnabled || !!c.tglLahir)
       : idNomorOk && !!c.tglLahir && (idJenis !== 'paspor' || !!c.kewarganegaraan.trim()));
+  const filled = identitasLengkap && (demo || c.alamat.trim().length >= 10) && (!agamaWajib || !!c.agama) && (!kotaWajib || !!c.kota.trim());
   // Older SIM / passport: no Dukcapil (no NIK on those documents) — the document itself is the identity
   const waOk = jenis !== 'cek' || demo || !!waNumber(c.hp); // Cek Emas: the result is sent there
-  const canStart =
-    filled &&
-    waOk &&
-    (!pakaiNik || !idvEnabled || knownVerified || idvValid?.result === 'verified' || (idvError?.providerDown && override.trim().length >= 5));
+  const idvOk = !pakaiNik || !idvEnabled || knownVerified || idvValid?.result === 'verified' || (!!idvError?.providerDown && override.trim().length >= 5);
+  const canStart = filled && waOk && idvOk;
+  // What still stops "Mulai transaksi", in form order; `kolom` is the data-wajib of the field to go back to.
+  const kurang: { kolom: string; label: string }[] = [];
+  if (!ktp && !demo) kurang.push({ kolom: 'foto', label: `Foto ${docLabel}` });
+  if (!c.nama.trim()) kurang.push({ kolom: 'nama', label: 'Nama lengkap' });
+  if (isKtp && c.nik.length !== 16) kurang.push({ kolom: 'nomor', label: 'NIK (16 angka)' });
+  if (!isKtp && !idNomorOk) kurang.push({ kolom: 'nomor', label: idJenis === 'sim' ? 'Nomor SIM (10–16 angka)' : 'Nomor paspor (6–12 huruf/angka)' });
+  if (idJenis === 'paspor' && !c.kewarganegaraan.trim()) kurang.push({ kolom: 'kewarganegaraan', label: 'Kewarganegaraan' });
+  if (!c.tglLahir && (!isKtp || idvEnabled)) kurang.push({ kolom: 'tglLahir', label: 'Tanggal lahir' });
+  if (agamaWajib && !c.agama) kurang.push({ kolom: 'agama', label: 'Agama' });
+  if (kotaWajib && !c.kota.trim()) kurang.push({ kolom: 'kota', label: 'Kota/Kabupaten' });
+  if (!demo && c.alamat.trim().length < 10) kurang.push({ kolom: 'alamat', label: 'Alamat (minimal 10 karakter)' });
+  if (!waOk) kurang.push({ kolom: 'hp', label: 'Nomor HP WhatsApp (untuk kirim hasil cek)' });
+  if (identitasLengkap && !idvOk) kurang.push({ kolom: 'verifikasi', label: 'Verifikasi identitas ke Dukcapil' });
+  // Shown once CS presses "Mulai transaksi" with something missing; it goes away when the data is complete.
+  const [tolak, setTolak] = useState(false);
+  useEffect(() => {
+    if (canStart) setTolak(false);
+  }, [canStart]);
+  const kartuRef = useRef<HTMLDivElement>(null);
+  /** Back to the data form: scrolls to the first field still missing and puts the cursor in it. */
+  const kembaliKeData = () => {
+    const kolom = kurang[0]?.kolom;
+    const el = (kolom && (kartuRef.current?.parentElement?.querySelector<HTMLElement>(`[data-wajib="${kolom}"]`) ?? null)) || kartuRef.current;
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const fokus = el?.matches('input, select, textarea, button') ? el : el?.querySelector<HTMLElement>('input, select, textarea, button');
+    setTimeout(() => fokus?.focus({ preventScroll: true }), 350);
+  };
   const chooseDoc = (j: IdJenis) => {
     if (j === idJenis) return;
     setIdJenis(j);
@@ -1047,7 +1076,7 @@ function NewTx({
 
   return (
     <div className="cs-isi">
-      <div className="card cs-ktp">
+      <div className="card cs-ktp" data-wajib="foto">
         <header>
           <span>
             Foto kartu identitas
@@ -1189,12 +1218,16 @@ function NewTx({
         </div>
       </div>
 
-      <div className="card cs-data">
+      <div className="card cs-data" ref={kartuRef}>
         <header>Data pelanggan</header>
         <form
           className="body"
           onSubmit={(e) => {
             e.preventDefault();
+            if (!canStart) {
+              setTolak(true);
+              return;
+            }
             if (mulaiRef.current) return;
             mulaiRef.current = true;
             setMulai(true);
@@ -1262,55 +1295,60 @@ function NewTx({
           <label className="f">
             Nama lengkap<b className="wajib">*</b>
           </label>
-          <input className="in" value={c.nama} placeholder={`Sesuai ${docLabel}`} onChange={(e) => setC({ ...c, nama: e.target.value })} />
+          <input className="in" data-wajib="nama" value={c.nama} placeholder={`Sesuai ${docLabel}`} onChange={(e) => setC({ ...c, nama: e.target.value })} />
           {isKtp ? (
             <>
               <label className="f">
                 NIK<b className="wajib">*</b>
               </label>
-              <input className="in" inputMode="numeric" value={c.nik} placeholder="16 angka" onChange={(e) => setC({ ...c, nik: e.target.value.replace(/\D/g, '').slice(0, 16) })} />
+              <input className="in" data-wajib="nomor" inputMode="numeric" value={c.nik} placeholder="16 angka" onChange={(e) => setC({ ...c, nik: e.target.value.replace(/\D/g, '').slice(0, 16) })} />
             </>
           ) : idJenis === 'sim' ? (
             <>
               <label className="f">
                 Nomor SIM<b className="wajib">*</b>
               </label>
-              <input className="in" inputMode="numeric" value={c.idNomor} onChange={(e) => setC({ ...c, idNomor: e.target.value.replace(/\D/g, '').slice(0, 16) })} />
+              <input className="in" data-wajib="nomor" inputMode="numeric" value={c.idNomor} onChange={(e) => setC({ ...c, idNomor: e.target.value.replace(/\D/g, '').slice(0, 16) })} />
             </>
           ) : (
             <>
               <label className="f">
                 Nomor paspor<b className="wajib">*</b>
               </label>
-              <input className="in" value={c.idNomor} onChange={(e) => setC({ ...c, idNomor: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) })} />
+              <input className="in" data-wajib="nomor" value={c.idNomor} onChange={(e) => setC({ ...c, idNomor: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) })} />
               <label className="f">
                 Kewarganegaraan<b className="wajib">*</b>
               </label>
-              <input className="in" value={c.kewarganegaraan} placeholder="mis. INDONESIA, MALAYSIA" onChange={(e) => setC({ ...c, kewarganegaraan: e.target.value.toUpperCase().slice(0, 60) })} />
+              <input className="in" data-wajib="kewarganegaraan" value={c.kewarganegaraan} placeholder="mis. INDONESIA, MALAYSIA" onChange={(e) => setC({ ...c, kewarganegaraan: e.target.value.toUpperCase().slice(0, 60) })} />
             </>
           )}
           <label className="f">
             Tanggal lahir{idvEnabled || !isKtp ? <b className="wajib">*</b> : ''}
           </label>
-          <div className="row" style={{ alignItems: 'center', gap: 10 }}>
+          <div className="row" data-wajib="tglLahir" style={{ alignItems: 'center', gap: 10 }}>
             <TanggalLahir value={c.tglLahir} onChange={(tglLahir) => setC((prev) => ({ ...prev, tglLahir }))} />
             {umur(isoToDmy(c.tglLahir)) != null && <span className="pill">Usia {umur(isoToDmy(c.tglLahir))} tahun</span>}
           </div>
-          <label className="f">Agama</label>
-          <select className={`in${c.agama ? '' : ' kosong'}`} value={c.agama} onChange={(e) => setC({ ...c, agama: e.target.value })}>
+          <label className="f">
+            Agama{agamaWajib ? <b className="wajib">*</b> : ''}
+          </label>
+          <select className={`in${c.agama ? '' : ' kosong'}`} data-wajib="agama" value={c.agama} onChange={(e) => setC({ ...c, agama: e.target.value })}>
             <option value="">Contoh: Islam</option>
             {AGAMA_OPTIONS.map((a) => (
               <option key={a}>{a}</option>
             ))}
           </select>
-          <label className="f">Kota/Kabupaten</label>
-          <input className="in" value={c.kota} placeholder="Contoh: Jakarta Pusat" onChange={(e) => setC({ ...c, kota: e.target.value.toUpperCase().slice(0, 80) })} />
+          <label className="f">
+            Kota/Kabupaten{kotaWajib ? <b className="wajib">*</b> : ''}
+          </label>
+          <input className="in" data-wajib="kota" value={c.kota} placeholder="Contoh: Jakarta Pusat" onChange={(e) => setC({ ...c, kota: e.target.value.toUpperCase().slice(0, 80) })} />
           <label className="f">
             Alamat{idJenis === 'paspor' ? ' tempat tinggal' : ''}
             {demo ? '' : <b className="wajib">*</b>}
           </label>
           <textarea
             className="in"
+            data-wajib="alamat"
             rows={2}
             value={c.alamat}
             placeholder="Nama jalan, RT/RW, kelurahan"
@@ -1320,7 +1358,7 @@ function NewTx({
           <label className="f">
             Nomor HP{jenis === 'cek' && !demo ? <b className="wajib">*</b> : ''} <small className="muted">· WhatsApp, {jenis === 'cek' ? 'untuk kirim hasil cek' : 'untuk kirim nota & laporan'}</small>
           </label>
-          <input className="in" inputMode="tel" value={c.hp} placeholder="08xxx" onChange={(e) => setC({ ...c, hp: e.target.value })} />
+          <input className="in" data-wajib="hp" inputMode="tel" value={c.hp} placeholder="08xxx" onChange={(e) => setC({ ...c, hp: e.target.value })} />
           {(ionbit || known?.googleReviewSudah) && (
             <div className="pelanggan-lama">
               <span className="ms" aria-hidden>
@@ -1343,7 +1381,7 @@ function NewTx({
           )}
 
           {idvEnabled && pakaiNik && (
-            <div style={{ marginTop: 14, padding: 12, borderRadius: 12, background: '#faf6ee', border: '1px solid var(--line)' }}>
+            <div data-wajib="verifikasi" style={{ marginTop: 14, padding: 12, borderRadius: 12, background: '#faf6ee', border: '1px solid var(--line)' }}>
               <div style={{ fontWeight: 700, marginBottom: 6 }}>3 · Verifikasi ke data kependudukan (Dukcapil)</div>
               {knownVerified && (
                 <div className="pill ok" style={{ fontSize: 13, whiteSpace: 'normal' }}>
@@ -1386,15 +1424,37 @@ function NewTx({
                 </>
               )}
               {!idvValid && !knownVerified && (
-                <button type="button" className="btn gold sm" style={{ marginTop: 8 }} disabled={!filled || idvBusy} onClick={verify}>
+                <button type="button" className="btn gold sm" style={{ marginTop: 8 }} disabled={!identitasLengkap || idvBusy} onClick={verify}>
                   {idvBusy ? 'Memverifikasi…' : 'Verifikasi identitas'}
                 </button>
               )}
-              {!filled && <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>Lengkapi foto KTP, nama, NIK, dan tanggal lahir dulu.</div>}
+              {!identitasLengkap && <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>Lengkapi foto KTP, nama, NIK, dan tanggal lahir dulu.</div>}
             </div>
           )}
 
-          <button className="btn block cs-mulai" disabled={!canStart || mulai}>
+          {tolak && kurang.length > 0 && (
+            <div className="data-kurang" role="alert">
+              <span className="ms" aria-hidden>
+                error
+              </span>
+              <div>
+                <b>Transaksi tidak dapat dimulai</b>
+                <div>Data wajib pelanggan belum lengkap. Lengkapi dulu:</div>
+                <ul>
+                  {kurang.map((k) => (
+                    <li key={k.kolom + k.label}>{k.label}</li>
+                  ))}
+                </ul>
+                <button type="button" className="btn ghost sm" onClick={kembaliKeData}>
+                  <span className="ms" aria-hidden>
+                    arrow_back
+                  </span>
+                  Kembali ke verifikasi data
+                </button>
+              </div>
+            </div>
+          )}
+          <button className={`btn block cs-mulai${canStart ? '' : ' belum-lengkap'}`} disabled={mulai} aria-disabled={!canStart}>
             {mulai ? 'Membuat transaksi…' : 'Mulai transaksi'}
           </button>
         </form>

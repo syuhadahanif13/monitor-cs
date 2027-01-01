@@ -4632,3 +4632,13 @@ body.has-appnav .cs-halaman .karat { background: var(--secondary-50); color: var
 .po-aksi .btn.sm { min-width: 130px; }
 /* e-meterai or paper letter with a physical meterai (CS console) */
 .meterai-pilih { display: inline-flex; gap: 4px; }
+
+/* CS console: "Mulai transaksi" pressed while required customer data is still missing */
+.data-kurang { display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; margin-top: 14px; border-radius: 12px;
+  background: #FDECEC; border: 1px solid #F0A3A3; color: #7A1F1F; font-size: 14px; line-height: 1.45; }
+.data-kurang > .ms { font-size: 26px; color: #C53030; flex: none; }
+.data-kurang b { display: block; font-size: 15px; margin-bottom: 2px; }
+.data-kurang ul { margin: 6px 0 10px; padding-left: 20px; }
+.data-kurang .btn { display: inline-flex; align-items: center; gap: 6px; }
+.data-kurang .btn .ms { font-size: 18px; }
+.btn.cs-mulai.belum-lengkap { opacity: .55; }

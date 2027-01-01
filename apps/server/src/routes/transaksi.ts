@@ -421,6 +421,9 @@ export async function transaksiRoutes(app: FastifyInstance) {
     if (!demo && alamat.length < 10) throw bad(`Alamat pelanggan wajib diisi (sesuai ${idJenis === 'paspor' ? 'tempat tinggal' : docLabel})`);
     const agama = cleanAgama(body.customer?.agama);
     const kota = String(body.customer?.kota ?? '').replace(/\s+/g, ' ').trim().toUpperCase().slice(0, 80);
+    // Religion and city are required too (not for demo accounts; a passport carries no religion).
+    if (!demo && idJenis !== 'paspor' && !agama) throw bad('Agama pelanggan wajib diisi');
+    if (!demo && !kota) throw bad('Kota/Kabupaten pelanggan wajib diisi');
     const tglLahir = cleanDob(body.customer?.tglLahir);
     // A newer SIM whose number is the NIK: keyed by the NIK and checked against Dukcapil like a KTP.
     const simNik = idJenis === 'sim' && simBerNik(idNomor, tglLahir);
